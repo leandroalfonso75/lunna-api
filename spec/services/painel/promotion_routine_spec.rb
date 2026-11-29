@@ -82,6 +82,39 @@ RSpec.describe Painel::PromotionRoutine do
     expect(described_class).to have_received(:call).once
   end
 
+  it "se a execução do dia não aconteceu na hora marcada (conta sem autorização), roda na próxima hora do mesmo dia" do
+    company.update!(promo_routine_enabled: true, promo_routine_mode: "apply", promo_schedule_hour: 1, promo_schedule_days: [ 0, 1, 2, 3, 4, 5, 6 ])
+    zone = Time.find_zone("America/Sao_Paulo")
+    calls = []
+    allow(described_class).to receive(:call) do |acc, **opts|
+      calls << opts
+      acc.ml_promotion_runs.create!(mode: opts[:mode], trigger: "agendada", status: "done", started_at: Time.current)
+    end
+
+    account.update!(status: "reauth_required")
+    travel_to(zone.parse("2026-11-28 01:00")) { Ml::PromotionsRoutineJob.perform_now }
+    expect(calls).to be_empty # conta sem autorização: não roda
+
+    account.update!(status: "active")
+    travel_to(zone.parse("2026-11-28 00:00")) { Ml::PromotionsRoutineJob.perform_now }
+    expect(calls).to be_empty # antes da hora marcada
+    travel_to(zone.parse("2026-11-28 15:00")) { Ml::PromotionsRoutineJob.perform_now }
+    expect(calls).to eq([ { mode: "apply", trigger: "agendada" } ]) # recuperou a execução perdida
+    travel_to(zone.parse("2026-11-28 16:00")) { Ml::PromotionsRoutineJob.perform_now }
+    expect(calls.size).to eq(1) # já rodou hoje
+    travel_to(zone.parse("2026-11-29 01:00")) { Ml::PromotionsRoutineJob.perform_now }
+    expect(calls.size).to eq(2) # dia seguinte, na hora marcada
+  end
+
+  it "execução que falhou é tentada de novo na hora seguinte, até 3 vezes no dia" do
+    company.update!(promo_routine_enabled: true, promo_routine_mode: "apply", promo_schedule_hour: 1, promo_schedule_days: [ 0, 1, 2, 3, 4, 5, 6 ])
+    zone = Time.find_zone("America/Sao_Paulo")
+    allow(described_class).to receive(:call) { |acc, **| acc.ml_promotion_runs.create!(mode: "apply", trigger: "agendada", status: "failed", started_at: Time.current) }
+
+    (1..6).each { |h| travel_to(zone.parse("2026-11-28 #{format('%02d', h)}:00")) { Ml::PromotionsRoutineJob.perform_now } }
+    expect(described_class).to have_received(:call).exactly(3).times
+  end
+
   it "horário, dias, base da margem e alvo têm validação" do
     expect(company.update(promo_schedule_hour: 24)).to be false
     expect(company.update(promo_schedule_days: [ 7 ])).to be false

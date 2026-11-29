@@ -54,6 +54,21 @@ class Company < ApplicationRecord
   def promo_due?(now = Time.current.in_time_zone("America/Sao_Paulo"))
     promo_routine_enabled && now.hour == promo_schedule_hour && promo_schedule_days.include?(now.wday)
   end
+
+  # A rotina desta conta deve rodar agora? Na hora marcada ou, se a execução de hoje não aconteceu (conta do Mercado
+  # Livre sem autorização naquela hora, job parado, falha), na primeira hora cheia seguinte do mesmo dia em que der
+  # (28/11/2026: a parada da sincronização pulou a rotina das 01:00 e anúncios que perderam a promoção ficaram sem ela).
+  # Para depois de PROMO_CATCHUP_TRIES tentativas sem sucesso no dia.
+  PROMO_CATCHUP_TRIES = 3
+  def promo_due_for?(account, now = Time.current.in_time_zone("America/Sao_Paulo"))
+    return false unless promo_routine_enabled && promo_schedule_days.include?(now.wday) && now.hour >= promo_schedule_hour
+
+    since = now.beginning_of_day.change(hour: promo_schedule_hour)
+    runs = account.ml_promotion_runs.where(trigger: "agendada").where(started_at: since..)
+    return false if runs.where(status: "done").exists? || runs.where(status: "running", started_at: (now - 1.hour)..).exists?
+
+    runs.count < PROMO_CATCHUP_TRIES
+  end
   validate :max_margin_above_min
   validate :abc_cut_a_below_abc_cut_b
 

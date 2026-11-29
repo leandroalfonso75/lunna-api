@@ -1,6 +1,7 @@
 # Rotina automática da seção Promoções (config/recurring.yml dispara a cada hora cheia) e "Simular agora" da tela.
 # Agendada: roda para cada conta ativa cuja empresa ligou a rotina e escolheu esta hora e este dia da semana
-# (companies.promo_schedule_hour / promo_schedule_days, horário de Brasília), no modo escolhido.
+# (companies.promo_schedule_hour / promo_schedule_days, horário de Brasília), no modo escolhido. Se a execução do dia
+# não aconteceu na hora marcada (conta sem autorização, falha), roda na próxima hora cheia do mesmo dia (Company#promo_due_for?).
 # Manual (account_id): roda só naquela conta, sempre em simulação.
 module Ml
   class PromotionsRoutineJob < ApplicationJob
@@ -14,7 +15,7 @@ module Ml
       end
 
       MlAccount.active.includes(:company).find_each do |account|
-        next unless account.company.promo_due?
+        next unless account.company.promo_due_for?(account)
 
         Painel::PromotionRoutine.call(account, mode: account.company.promo_routine_mode, trigger: "agendada")
       rescue StandardError => e
