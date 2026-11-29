@@ -43,13 +43,23 @@ module Catalog
         end
       end
 
-      # arte com texto: png = recorte do produto; spec = { kind:, title:, lines:, accent: } => [jpg, accent]
-      def art(png, spec)
+      # arte com texto: png = recorte do produto; spec = { kind:, title:, support:, items:, accent:, measures:, points: };
+      # background = cenário (bytes); parts = [ { png:, label:, qty: } ] (kit) => [jpg, accent, problemas da conferência]
+      def art(png, spec, background: nil, parts: [])
         Dir.mktmpdir do |dir|
           File.binwrite(File.join(dir, "p.png"), png)
-          File.write(File.join(dir, "spec.json"), spec.merge(product: File.join(dir, "p.png")).to_json)
-          out = exec_script!(ART, "art", File.join(dir, "spec.json"), File.join(dir, "out.jpg"))
-          [ File.binread(File.join(dir, "out.jpg")), JSON.parse(out.lines.last.to_s)["accent"] ]
+          full = spec.merge(product: File.join(dir, "p.png"))
+          if background
+            File.binwrite(File.join(dir, "bg.img"), background)
+            full[:background] = File.join(dir, "bg.img")
+          end
+          full[:parts] = parts.each_with_index.map do |pt, i|
+            File.binwrite(File.join(dir, "part#{i}.png"), pt[:png])
+            { png: File.join(dir, "part#{i}.png"), label: pt[:label], qty: pt[:qty] }
+          end
+          File.write(File.join(dir, "spec.json"), full.to_json)
+          out = JSON.parse(exec_script!(ART, "art", File.join(dir, "spec.json"), File.join(dir, "out.jpg")).lines.last.to_s)
+          [ File.binread(File.join(dir, "out.jpg")), out["accent"], Array(out["problems"]) ]
         end
       end
 

@@ -4,8 +4,9 @@ class CatalogProductAsset < ApplicationRecord
 
   belongs_to :catalog_product
 
-  # recorte: o produto recortado da foto real (interno; as artes com texto são redesenhadas a partir dele)
-  validates :kind, inclusion: { in: %w[referencia foto recorte] }
+  # recorte: o produto (ou componente do kit) recortado da foto real; fundo: o cenário das artes. Internos: as artes
+  # com texto são redesenhadas a partir deles quando o usuário edita o texto.
+  validates :kind, inclusion: { in: %w[referencia foto recorte fundo] }
   validates :mime, inclusion: { in: %w[image/png image/jpeg image/webp] }
 
   def data_url = "data:#{mime};base64,#{Base64.strict_encode64(data)}"

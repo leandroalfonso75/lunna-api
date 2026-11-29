@@ -1,69 +1,80 @@
-# Textos das artes da galeria do "Criar Produto com IA" (29/11/2026). Regras do projeto:
-#   - só dados confirmados da ficha (nome, marca, modelo, categoria, ficha técnica, descrição, garantia, observações do
-#     vendedor e, no kit, os componentes): nada de preço, contato, selo ou certificação;
-#   - medidas e "o que vem no kit" saem direto da ficha (código); os demais textos a IA só ESCOLHE e resume a partir da
-#     ficha, e o código confere: número que não está na ficha derruba a linha; arte sem linhas suficientes é pulada com
-#     aviso (nunca se inventa para completar);
+# Textos das artes da galeria do "Criar Produto com IA" (29/11/2026; redação mais vendedora no mesmo dia). Regras:
+#   - só dados confirmados: ficha do produto (nome, marca, modelo, categoria, ficha técnica, descrição, garantia,
+#     observações do vendedor) e, no kit, os componentes e a variação do alvo; nada de preço, contato, selo ou certificação;
+#   - escada característica → utilidade → benefício: título curto de benefício (com uma palavra em destaque entre *),
+#     apoio com um fato da ficha e itens curtos com ícone;
+#   - medidas e "o que vem no kit" saem direto da ficha/componentes (código); nos demais a IA só escolhe e resume, e o
+#     código confere: número que não está nos dados derruba o item (ou o título/apoio); arte com itens de menos é
+#     pulada com aviso — nunca se inventa para completar;
 #   - os textos são desenhados pelo código (bin/catalog_art.py) e o usuário pode editá-los antes de aprovar.
+# Uma arte = { "titulo", "apoio", "itens" => [ { "texto", "detalhe", "icone", "chave" } ], "fontes" }.
 module Catalog
   module Images
     class ArtText
       ARTS = {
         "diferencial" => { label: "Principal diferencial", min: 2 },
-        "medidas" => { label: "Medidas", min: 1 },
-        "beneficio" => { label: "Benefício prático", min: 2 },
+        "beneficio" => { label: "Benefício prático (chamadas)", min: 2 },
         "acompanha" => { label: "O que acompanha", min: 1 },
-        "duvidas" => { label: "Tira-dúvidas", min: 2 },
+        "medidas" => { label: "Medidas", min: 1 },
+        "duvidas" => { label: "Tira-dúvidas", min: 3 },
         "sintese" => { label: "Resumo", min: 3 }
       }.freeze
       AI_ARTS = %w[diferencial beneficio acompanha duvidas sintese].freeze
-      TITLE_MAX = 34
-      LINE_MAX = 42
-      MAX_LINES = 4
+      ICONS = %w[bolt thermostat air check ruler box help power timer drop spa brush star heart settings rotate shield eco
+                 palette home face swap light tune speed weight build].freeze
+      TITLE_MAX = 44
+      SUPPORT_MAX = 80
+      TEXT_MAX = 30
+      DETAIL_MAX = 48
+      MAX_ITEMS = 4
       MEASURE_KEYS = { "altura" => /\baltura\b/i, "largura" => /\blargura\b/i, "comprimento" => /\bcomprimento\b/i,
                        "profundidade" => /\bprofundidade\b/i, "diâmetro" => /\bdi[aâ]metro\b/i, "peso" => /\bpeso\b/i,
-                       "capacidade" => /\b(capacidade|volume|conte[uú]do l[ií]quido)\b/i, "cabo" => /\b(comprimento do )?cabo\b/i }.freeze
-      CONTENT_KEYS = /(itens inclusos|conte[uú]do da embalagem|acompanha|acess[oó]rios inclu[ií]dos|vem com)/i
+                       "capacidade" => /\b(capacidade|volume|conte[uú]do l[ií]quido)\b/i, "cabo" => /\bcabo\b/i }.freeze
+      MEASURE_ICONS = { "peso" => "weight", "capacidade" => "drop", "cabo" => "power" }.freeze
 
       PROMPT = <<~TXT.freeze
-        Você escreve os textos curtos das artes de uma galeria de anúncio de marketplace, em português do Brasil correto.
-        Use SOMENTE os dados do produto abaixo. Não invente nada: nem características, nem números, nem benefícios que não
-        estejam escritos nos dados. Sem preço, contato, selo, certificação, superlativos vazios ou promessas.
-        Para cada arte, um título (até 34 caracteres) e de 2 a 4 linhas (até 42 caracteres cada), e as fontes usadas
-        (bem curtas, ex.: "descrição", "ficha: Potência", "itens do kit").
-        Artes: "diferencial" (o que mais distingue o produto), "beneficio" (o que ele resolve no uso, com base nas
-        características), "acompanha" (itens que vêm na embalagem, só se estiverem nos dados), "duvidas" (respostas
-        objetivas a dúvidas comuns: voltagem, compatibilidade, uso, garantia — só o que estiver nos dados), "sintese"
-        (resumo com 3 ou 4 pontos principais). Se não houver dados para uma arte, devolva null nela.
-        Responda só JSON: {"diferencial":{"titulo":"","linhas":[""],"fontes":[""]},"beneficio":null,...}
+        Você é redator de anúncios de marketplace e escreve os textos das artes de uma galeria, em português do Brasil
+        correto, com tom vendedor e direto. Use SOMENTE os dados do produto abaixo: não invente características, números,
+        benefícios, compatibilidades ou garantias. Sem preço, contato, selo, certificação ou promessas.
+        Siga a escada característica → utilidade → benefício. Para cada arte:
+        - "titulo": benefício curto e forte (até 44 caracteres), marque UMA palavra de destaque entre asteriscos (*assim*);
+        - "apoio": uma frase com um fato confirmado (até 80 caracteres);
+        - "itens": de 2 a 4, cada um com "texto" (até 30 caracteres), "detalhe" (até 48) e "icone" (um destes:
+          #{ICONS.join(', ')}).
+        Artes:
+        - "diferencial": o que mais distingue o produto; itens = 2 ou 3 características curtas (detalhe vazio);
+        - "beneficio": itens = característica (texto) → o que ela resolve para quem usa (detalhe);
+        - "acompanha": itens = cada item que vem na embalagem (só se estiver nos dados);
+        - "duvidas": 3 ou 4 fatos decisivos antes de comprar (voltagem, compatibilidade, uso, garantia...): texto = o
+          assunto ("Voltagem"), detalhe = a resposta ("127 V");
+        - "sintese": resumo final; itens = valor curto em destaque (texto, ex.: "2.100 W") + o que é (detalhe, ex.: "de potência").
+        Se não houver dados para uma arte, devolva null nela. Responda só JSON:
+        {"diferencial":{"titulo":"","apoio":"","itens":[{"texto":"","detalhe":"","icone":""}],"fontes":[""]},"beneficio":null}
       TXT
 
       Result = Struct.new(:arts, :warnings, :cost, keyword_init: true)
 
-      def initialize(product, router: nil, model: nil)
+      # target: a variação (no kit por variação, a dela) — entra nos dados e no título dos itens do kit
+      def initialize(product, router: nil, model: nil, variation: nil, kit_items: nil)
         @product = product
         @router = router
         @model = model
+        @variation = variation
+        @kit_items = kit_items
       end
 
       def call(keys)
         keys = Array(keys) & ARTS.keys
         arts, warnings, cost = {}, [], nil
-        keys.each do |k|
-          case k
-          when "medidas" then arts[k] = measures_art
-          when "acompanha" then arts[k] = kit_art if @product.kind == "kit"
-          end
-        end
-        ai_keys = keys & AI_ARTS
-        ai_keys -= [ "acompanha" ] if arts["acompanha"]
+        arts["medidas"] = measures_art if keys.include?("medidas")
+        arts["acompanha"] = kit_art if keys.include?("acompanha") && kit_items.any?
+        ai_keys = (keys & AI_ARTS) - arts.keys
         if ai_keys.any? && @router
           data, cost = @router.json(@model, "#{PROMPT}\nArtes pedidas: #{ai_keys.join(', ')}\n\nDADOS DO PRODUTO:\n#{corpus}", [])
-          ai_keys.each { |k| arts[k] = clean(k, data[k]) }
+          ai_keys.each { |k| arts[k] = clean(data[k]) }
         end
         keys.each do |k|
-          art = arts[k]
-          next if art && art["linhas"].size >= ARTS[k][:min]
+          next if arts[k] && arts[k]["itens"].size >= ARTS[k][:min]
 
           arts.delete(k)
           warnings << "#{ARTS[k][:label]}: faltam dados confirmados na ficha para esta arte (não foi criada)."
@@ -71,58 +82,60 @@ module Catalog
         Result.new(arts: arts, warnings: warnings, cost: cost)
       end
 
-      # tudo o que conta como dado confirmado do produto
+      # tudo o que conta como dado confirmado do produto (e da variação do alvo)
       def corpus
         @corpus ||= begin
           lines = []
           lines << "Nome: #{@product.name}" if @product.name.present?
           { "Marca" => @product.brand, "Linha" => @product.line, "Modelo" => @product.model, "Categoria" => @product.category,
             "Garantia" => @product.warranty }.each { |k, v| lines << "#{k}: #{v}" if v.present? }
+          lines << "Variação deste conjunto: #{@variation['attrs'].to_h.map { |k, v| "#{k} #{v}" }.join(', ')}" if @variation
           Array(@product.technical_sheet).each { |r| lines << "Ficha · #{r['name']}: #{r['value']}" if r["name"].present? && r["value"].present? }
-          lines << "Descrição: #{plain(@product.description).first(3000)}" if @product.description.present?
+          lines << "Descrição: #{plain(@product.description).first(3500)}" if @product.description.present?
           lines << "Observações do vendedor: #{@product.notes.first(1000)}" if @product.notes.present?
           kit_items.each { |it| lines << "Item do kit: #{it[:qty]}x #{it[:name]}" }
           lines.join("\n")
         end
       end
 
+      def kit_items = @kit_items || []
+
       private
 
       def measures_art
-        lines = MEASURE_KEYS.filter_map do |label, rx|
+        items = MEASURE_KEYS.filter_map do |key, rx|
           row = Array(@product.technical_sheet).find { |r| r["name"].to_s.match?(rx) && r["value"].present? }
           next unless row
-          next if label == "comprimento" && row["name"].to_s.match?(/cabo/i)
+          next if key == "comprimento" && row["name"].to_s.match?(/cabo/i)
 
-          "#{label.capitalize}: #{row['value'].to_s.strip}".first(LINE_MAX)
-        end.uniq.first(MAX_LINES)
-        { "titulo" => "Medidas do produto", "linhas" => lines, "fontes" => [ "ficha técnica" ] }
-      end
-
-      def kit_items
-        return [] unless @product.kind == "kit"
-
-        info = @product.company.olist_products.where(sku: @product.component_skus).pluck(:sku, :description).to_h
-        comps = @product.kit_with_variations ? Array(@product.common_components) : Array(@product.kit_components)
-        comps.filter_map { |c| { qty: c["quantity"].to_f.then { |q| q == q.to_i ? q.to_i : q }, name: info[c["sku"]] || c["sku"] } if c["sku"].present? }
+          { "chave" => key, "texto" => key.capitalize, "detalhe" => row["value"].to_s.strip.first(DETAIL_MAX), "icone" => MEASURE_ICONS.fetch(key, "ruler") }
+        end.uniq { |i| i["chave"] }.first(MAX_ITEMS)
+        { "titulo" => "Medidas do *produto*", "apoio" => "", "itens" => items, "fontes" => [ "ficha técnica" ] }
       end
 
       def kit_art
-        items = kit_items
-        return nil if items.empty?
-
-        { "titulo" => "O que vem no kit", "linhas" => items.map { |i| short("#{i[:qty]}x #{i[:name]}", 60) }.first(MAX_LINES), "fontes" => [ "componentes do kit" ] }
+        items = kit_items.first(MAX_ITEMS).map { |i| { "texto" => short(i[:name], 46), "detalhe" => "#{i[:qty]}x", "icone" => "box", "sku" => i[:sku] } }
+        { "titulo" => "O que vem no *kit*", "apoio" => "", "itens" => items, "fontes" => [ "componentes do kit" ] }
       end
 
-      # confere com a ficha: número que não aparece nos dados derruba a linha
-      def clean(_key, art)
+      # confere com os dados: número que não aparece derruba o item (ou o título/apoio); corta no tamanho máximo
+      def clean(art)
         return nil unless art.is_a?(Hash)
 
-        title = art["titulo"].to_s.strip.first(TITLE_MAX)
-        lines = Array(art["linhas"]).map { |l| l.to_s.strip }.compact_blank.select { |l| l.size <= LINE_MAX && numbers_ok?(l) }.first(MAX_LINES)
-        return nil if title.blank? || !numbers_ok?(title)
+        title = art["titulo"].to_s.strip
+        return nil if title.blank? || title.size > TITLE_MAX + 4 || !numbers_ok?(title)
 
-        { "titulo" => title, "linhas" => lines, "fontes" => Array(art["fontes"]).map(&:to_s).first(6) }
+        support = art["apoio"].to_s.strip
+        support = "" unless support.size <= SUPPORT_MAX + 10 && numbers_ok?(support)
+        items = Array(art["itens"]).filter_map do |it|
+          next unless it.is_a?(Hash)
+
+          t, d = it["texto"].to_s.strip, it["detalhe"].to_s.strip
+          next if t.blank? || t.size > TEXT_MAX + 6 || d.size > DETAIL_MAX + 8 || !numbers_ok?(t) || !numbers_ok?(d)
+
+          { "texto" => t, "detalhe" => d, "icone" => ICONS.include?(it["icone"]) ? it["icone"] : "check" }
+        end.first(MAX_ITEMS)
+        { "titulo" => title, "apoio" => support, "itens" => items, "fontes" => Array(art["fontes"]).map(&:to_s).first(6) }
       end
 
       def numbers_ok?(text)
@@ -133,7 +146,7 @@ module Catalog
 
       def norm(n) = n.delete(".").tr(",", ".").sub(/\.0+\z/, "")
 
-      # corta na palavra (o desenho quebra a linha); nunca deixa número ou palavra pela metade
+      # corta na palavra; nunca deixa número ou palavra pela metade
       def short(text, max)
         return text if text.size <= max
 

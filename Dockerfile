@@ -11,7 +11,7 @@ RUN groupadd --system --gid 1000 rails && \
     chown -R rails:rails /usr/local/bundle /app
 # Recorte das fotos do "Criar Produto com IA" (29/11/2026): rembg + Pillow num venv próprio, com o modelo já baixado.
 ENV U2NET_HOME=/opt/rembg/models REMBG_PYTHON=/opt/rembg/bin/python
-RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv && rm -rf /var/lib/apt/lists/* && \
+RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv fonts-montserrat fonts-material-design-icons-iconfont fonts-dejavu-core && rm -rf /var/lib/apt/lists/* && \
     python3 -m venv /opt/rembg && /opt/rembg/bin/pip install --no-cache-dir "rembg[cpu]" pillow && \
     /opt/rembg/bin/python -c "from rembg import new_session; new_session('isnet-general-use')" && \
     chown -R rails:rails /opt/rembg
@@ -29,7 +29,7 @@ RUN groupadd --system --gid 1000 rails && \
     useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash
 # Recorte das fotos do "Criar Produto com IA" (29/11/2026): rembg + Pillow num venv próprio, com o modelo já baixado.
 ENV U2NET_HOME=/opt/rembg/models REMBG_PYTHON=/opt/rembg/bin/python
-RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv && rm -rf /var/lib/apt/lists/* && \
+RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv fonts-montserrat fonts-material-design-icons-iconfont fonts-dejavu-core && rm -rf /var/lib/apt/lists/* && \
     python3 -m venv /opt/rembg && /opt/rembg/bin/pip install --no-cache-dir "rembg[cpu]" pillow && \
     /opt/rembg/bin/python -c "from rembg import new_session; new_session('isnet-general-use')" && \
     chown -R rails:rails /opt/rembg

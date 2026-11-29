@@ -13,7 +13,10 @@ RSpec.describe Catalog::Images::Generator do
       def self.white(png) = "WHITE:#{png}"
       def self.color(_a, _b) = { "delta_e" => 5.0 }
       def self.compose(parts) = "KIT[#{parts.map { |p| "#{p[:qty]}x#{p[:png]}@#{p[:scale]}" }.join('+')}]"
-      def self.art(png, spec) = [ "ART:#{png}:#{spec[:title]}|#{spec[:lines].join('/')}", [ 10, 20, 30 ] ]
+      def self.art(png, spec, background: nil, parts: [])
+        [ "ART:#{png}:#{spec[:title]}|#{spec[:items].map { |i| i[:text] }.join('/')}|fundo=#{background || '-'}|partes=#{parts.map { |x| x[:label] }.join('+')}|pontos=#{spec[:points].inspect}",
+          [ 10, 20, 30 ], spec[:title].to_s.include?("ERRO") ? [ "texto sobre o produto: \"x\"" ] : [] ]
+      end
     end
   end
 
@@ -24,14 +27,17 @@ RSpec.describe Catalog::Images::Generator do
 
       def initialize(verdicts) = (@verdicts = verdicts) && (@images = 0) && (@prompts = [])
       def image(_model, prompt, refs)
+        return [ "CENARIO", "image/png", 0.039 ] if prompt.include?("Sem produtos, sem pessoas")
+
         @prompts << [ prompt, refs.size ]
         @images += 1
         [ "IMG#{@images}", "image/png", 0.139 ]
       end
       attr_accessor :texts
 
-      def json(_model, prompt, _urls)
-        return [ @texts, 0.02 ] if prompt.include?("textos curtos das artes")
+      def json(_model, prompt, _urls, **)
+        return [ @texts, 0.02 ] if prompt.include?("textos das artes de uma galeria")
+        return [ { "pontos" => [ [ 500, 300 ], nil ] }, 0.001 ] if prompt.include?("ponto [x, y]")
 
         [ { "aprovada" => @verdicts.shift != false, "motivo" => "ok", "textos_gerada" => [ "Marca X" ] }, 0.012 ]
       end
@@ -125,24 +131,39 @@ RSpec.describe Catalog::Images::Generator do
                                          { "name" => "Voltagem", "value" => "Bivolt" } ], description: "Escova que seca e modela.")
     end
 
-    it "textos escritos pelo código com dados da ficha; número que não está na ficha derruba a linha; arte sem dados é pulada com aviso" do
-      texts = { "diferencial" => { "titulo" => "Seca e modela", "linhas" => [ "Potência de 1100 W", "Bivolt", "Motor de 2000 W" ], "fontes" => [ "ficha" ] },
-                "duvidas" => { "titulo" => "Tira-dúvidas", "linhas" => [ "Garantia de 12 meses" ] } }
-      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial medidas duvidas] }, texts: texts)
+    it "textos desenhados pelo código com dados da ficha, cenário único e conferência; número fora da ficha derruba o item; arte sem dados é pulada com aviso" do
+      texts = {
+        "diferencial" => { "titulo" => "Seca e *modela*", "apoio" => "Escova de 1100 W", "fontes" => [ "ficha" ],
+                           "itens" => [ { "texto" => "Potência de 1100 W", "icone" => "bolt" }, { "texto" => "Bivolt", "icone" => "power" }, { "texto" => "Motor de 2000 W", "icone" => "bolt" } ] },
+        "beneficio" => { "titulo" => "Menos *frizz*", "itens" => [ { "texto" => "Íon", "detalhe" => "controla o frizz", "icone" => "spa" }, { "texto" => "Bivolt", "detalhe" => "leve na viagem", "icone" => "inventado" } ] },
+        "duvidas" => { "titulo" => "Antes de comprar", "itens" => [ { "texto" => "Garantia", "detalhe" => "12 meses" } ] }
+      }
+      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial beneficio medidas duvidas] }, texts: texts)
 
       dif = product.assets.find_by(scene: "arte_diferencial")
       expect(dif).to have_attributes(origin: "arte", review_status: "pendente")
-      expect(dif.data.force_encoding("UTF-8")).to eq("ART:CUT:REAL:Seca e modela|Potência de 1100 W/Bivolt") # "2000 W" não está na ficha: saiu
-      expect(product.assets.find_by(scene: "arte_medidas").check.dig("arte", "linhas")).to eq([ "Altura: 38 cm" ])
+      expect(dif.data.force_encoding("UTF-8")).to start_with("ART:CUT:REAL:Seca e *modela*|Potência de 1100 W/Bivolt|fundo=CENARIO") # "2000 W" saiu
+      expect(dif.check).to include("aprovada" => true)
+      ben = product.assets.find_by(scene: "arte_beneficio")
+      expect(ben.check.dig("arte", "itens").map { |i| i["icone"] }).to eq(%w[spa check]) # ícone fora da lista vira "check"
+      expect(ben.data.force_encoding("UTF-8")).to include("pontos=[[500, 300], nil]")
+      expect(product.assets.find_by(scene: "arte_medidas").check.dig("arte", "itens").first).to include("chave" => "altura", "detalhe" => "38 cm")
       expect(product.assets.find_by(scene: "arte_duvidas")).to be_nil
       expect(product.reload.images_job["warnings"]).to include(a_string_including("Tira-dúvidas: faltam dados"))
-      expect(product.images_job["accent"]).to eq([ 10, 20, 30 ]) # mesma cor nas próximas artes
-      expect(product.assets.find_by(kind: "recorte").data).to eq("CUT:REAL")
-      expect(CatalogImageGeneration.find_by(purpose: "texto")).to have_attributes(cost_usd: 0.02)
+      expect(product.images_job["accent"]).to eq([ 10, 20, 30 ])
+      expect(product.assets.where(kind: "fundo").count).to eq(1) # um cenário para a galeria toda
+      expect(CatalogImageGeneration.where(scene: "fundo").sum(:cost_usd).to_f).to eq(0.039)
+      expect(CatalogImageGeneration.find_by(purpose: "texto", scene: "artes")).to have_attributes(cost_usd: 0.02)
     end
 
-    it "só medidas e kit não chamam a IA" do
-      r = run({ "white" => false, "scenes" => [], "arts" => %w[medidas] })
+    it "arte com problema na conferência (texto sobre o produto) fica marcada" do
+      texts = { "diferencial" => { "titulo" => "ERRO *x*", "itens" => [ { "texto" => "Bivolt" }, { "texto" => "Potência de 1100 W" } ] } }
+      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial] }, texts: texts)
+      expect(product.assets.find_by(scene: "arte_diferencial").check).to include("aprovada" => false, "motivo" => a_string_including("texto sobre o produto"))
+    end
+
+    it "só medidas, sem cenário, não chamam a IA" do
+      r = run({ "white" => false, "scenes" => [], "arts" => %w[medidas], "cenario" => false })
       expect(r.images).to eq(0)
       expect(CatalogImageGeneration.count).to eq(0)
     end

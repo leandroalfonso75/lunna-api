@@ -22,6 +22,10 @@ module Catalog
       def check_model = company.catalog_image_check_model.presence || DEFAULT_CHECK_MODEL
       # textos das artes: o mesmo modelo forte da conferência (português correto, segue a regra de não inventar)
       def text_model = check_model
+      # cenário das artes (sem produto, sem texto): modelo de imagem barato basta
+      def background_model = "google/gemini-2.5-flash-image"
+      # onde fica cada característica no recorte (chamadas da arte de benefício): visão com coordenadas
+      def locate_model = "google/gemini-3.8-flash"
       def daily_limit = company.image_daily_limit.to_i
 
       def key

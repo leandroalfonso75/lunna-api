@@ -175,7 +175,7 @@ class CatalogProductsController < ApplicationController
       return render_errors([ "Anexe ao menos uma foto real do produto em Referências." ], status: :unprocessable_content)
     end
 
-    opts = params.permit(:white, scenes: [], arts: [], variation_keys: []).to_h
+    opts = params.permit(:white, :cenario, scenes: [], arts: [], variation_keys: []).to_h
     # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
     opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
     start_images_job(@product, opts)
@@ -204,18 +204,15 @@ class CatalogProductsController < ApplicationController
   # texto da arte editado pelo usuário: redesenha a partir do recorte real (sem IA) e volta a aguardar aprovação
   def edit_art
     a = asset_scope.where(kind: "foto", origin: "arte").find(params[:id])
-    product = a.catalog_product
-    rec = product.assets.find_by(id: a.source_asset_id, kind: "recorte")
-    return render_errors([ "O recorte desta arte não existe mais; gere a arte de novo." ], status: :unprocessable_content) unless rec
+    title = params[:title].to_s.strip.first(Catalog::Images::ArtText::TITLE_MAX + 6)
+    items = Array(params[:items]).first(Catalog::Images::ArtText::MAX_ITEMS).map do |it|
+      it = it.respond_to?(:permit) ? it.permit(:text, :detail).to_h : it.to_h
+      { text: it["text"].to_s.strip.first(60), detail: it["detail"].to_s.strip.first(60) }
+    end
+    return render_errors([ "Escreva o título e ao menos um item." ], status: :unprocessable_content) if title.blank? || items.none? { |i| i[:text].present? }
 
-    title = params[:title].to_s.strip.first(Catalog::Images::ArtText::TITLE_MAX)
-    lines = Array(params[:lines]).map { |l| l.to_s.strip.first(Catalog::Images::ArtText::LINE_MAX) }.compact_blank.first(Catalog::Images::ArtText::MAX_LINES)
-    return render_errors([ "Escreva o título e ao menos uma linha." ], status: :unprocessable_content) if title.blank? || lines.empty?
-
-    jpg, = Catalog::Images::Tools.art(rec.data, { kind: "lista", title: title, lines: lines, accent: product.images_job["accent"] })
-    arte = a.check.to_h["arte"].to_h.merge("titulo" => title, "linhas" => lines, "editado" => true)
-    a.update!(data: jpg, mime: "image/jpeg", review_status: "pendente", check: a.check.merge("arte" => arte, "motivo" => "texto editado por você"))
-    render json: detail(product)
+    Catalog::Images::ArtRender.edit!(a, title: title, support: params[:support].to_s.strip.first(90), items: items)
+    render json: detail(a.catalog_product)
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Arte não encontrada." ], status: :not_found)
   rescue Catalog::Images::Tools::Error => e

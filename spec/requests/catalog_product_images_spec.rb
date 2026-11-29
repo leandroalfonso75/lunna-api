@@ -53,13 +53,16 @@ RSpec.describe "/api/catalog_products/:id/images", type: :request do
   it "editar o texto da arte redesenha a partir do recorte (sem IA) e volta a aguardar aprovação" do
     rec = product.assets.create!(kind: "recorte", mime: "image/png", data: "CUT", position: 0)
     art = product.assets.create!(kind: "foto", origin: "arte", review_status: "aprovada", scene: "arte_diferencial", source_asset_id: rec.id,
-                                 check: { "arte" => { "titulo" => "Antigo", "linhas" => [ "a" ] } }, mime: "image/jpeg", data: "x", position: 1)
-    allow(Catalog::Images::Tools).to receive(:art).and_return([ "NOVA", [ 1, 2, 3 ] ])
+                                 check: { "arte" => { "titulo" => "Antigo", "itens" => [ { "texto" => "a", "detalhe" => "", "icone" => "bolt" } ] } }, mime: "image/jpeg", data: "x", position: 1)
+    product.assets.create!(kind: "fundo", mime: "image/png", data: "BG", position: 0)
+    allow(Catalog::Images::Tools).to receive(:art).and_return([ "NOVA", [ 1, 2, 3 ], [] ])
 
-    post "/api/catalog_product_assets/#{art.id}/art", params: { title: "Seca e modela", lines: [ "Bivolt", "" ] }, headers: auth_headers(admin), as: :json
+    post "/api/catalog_product_assets/#{art.id}/art", params: { title: "Seca e modela", support: "Escova 1100 W", items: [ { text: "Bivolt", detail: "chave seletora" }, { text: "", detail: "" } ] },
+                                                     headers: auth_headers(admin), as: :json
 
     expect(response).to have_http_status(:ok)
-    expect(Catalog::Images::Tools).to have_received(:art).with("CUT", hash_including(title: "Seca e modela", lines: [ "Bivolt" ]))
+    expect(Catalog::Images::Tools).to have_received(:art)
+      .with("CUT", hash_including(title: "Seca e modela", support: "Escova 1100 W", items: [ hash_including(text: "Bivolt", detail: "chave seletora", icon: "bolt") ]), background: "BG", parts: [])
     expect(art.reload).to have_attributes(data: "NOVA", review_status: "pendente")
     expect(art.check["arte"]).to include("titulo" => "Seca e modela", "editado" => true)
   end

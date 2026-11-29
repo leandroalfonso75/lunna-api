@@ -29,6 +29,8 @@ module Catalog
         @tools = tools
         @kit_source = kit_source
         @cutouts = {}
+        @parts = {}
+        @points = {}
       end
 
       # options: "white" (bool), "arts" ([chaves]), "scenes" ([chaves]), "variation_keys" ([nil = produto, chaves]),
@@ -60,10 +62,13 @@ module Catalog
         keys = opts.key?("variation_keys") ? Array(opts["variation_keys"]) : [ nil ] + @product.variations.map { |v| v["key"] }
         scenes = Array(opts["scenes"] || Gallery::DEFAULT_SCENES) & Gallery::SCENES.keys
         art_keys = Array(opts["arts"]) & ArtText::ARTS.keys
-        texts = art_keys.any? ? art_texts(art_keys) : {}
+        @use_scenery = opts.fetch("cenario", true)
         keys.flat_map do |key|
           src = source_for(key)
           next [] unless src
+
+          # textos por alvo: cada variação (ou kit da variação) com os dados e a voltagem/cor dela
+          texts = art_keys.any? ? art_texts(art_keys, key) : {}
 
           list = []
           if opts.fetch("white", true)
@@ -98,7 +103,9 @@ module Catalog
           kit_source.missing.each { |sku| warn!("Componente #{sku} sem foto real (nem na ficha do ERP nem no anúncio): ficou fora da montagem do kit.") }
           return nil if parts.empty?
 
-          png = @tools.compose(parts.map { |p| { png: @tools.cutout(p.photo), qty: p.qty, scale: p.scale } })
+          cuts = parts.map { |p| { png: @tools.cutout(p.photo), qty: p.qty, scale: p.scale, label: p.name, sku: p.sku } }
+          @parts[key] = cuts
+          png = @tools.compose(cuts)
           @cutouts[key] = png
           montage = RefImage.new(nil, @tools.white(png), "image/jpeg")
           return Source.new(key: key, kit: true, refs: [ montage ] + parts.map { |p| RefImage.new(nil, p.photo, p.mime) })
@@ -142,25 +149,86 @@ module Catalog
 
       def art(t)
         rec = recorte_asset(t)
-        jpg, accent = @tools.art(rec.data, { kind: "lista", title: t[:art]["titulo"], lines: t[:art]["linhas"], accent: accent })
-        @accent ||= accent
-        progress(accent: accent) unless @product.images_job["accent"]
-        save(t, jpg, "image/jpeg", origin: "arte", source_id: rec.id,
-                                   check: { "aprovada" => true, "motivo" => "texto escrito pelo Lunna com dados da ficha; confira e edite se quiser",
-                                            "arte" => t[:art].merge("tipo" => t[:art_key], "rotulo" => ArtText::ARTS.dig(t[:art_key], :label)) })
+        arte = normalize_art(t[:art])
+        parts = t[:art_key] == "acompanha" ? part_assets(t) : []
+        arte["pontos"] ||= points_for(t, rec, arte) if t[:art_key] == "beneficio"
+        jpg, color, problems = ArtRender.call(rec.data, arte, t[:art_key], accent: accent, background: scenery, parts: parts, tools: @tools)
+        @accent ||= color
+        progress(accent: color) unless @product.images_job["accent"]
+        arte = arte.merge("tipo" => t[:art_key], "rotulo" => ArtText::ARTS.dig(t[:art_key], :label), "partes" => parts.map(&:id))
+        motivo = problems.any? ? "conferência da arte: #{problems.join('; ')}" : "texto escrito pelo Lunna com dados da ficha; confira e edite se quiser"
+        save(t, jpg, "image/jpeg", origin: "arte", source_id: rec.id, check: { "aprovada" => problems.empty?, "motivo" => motivo, "problemas" => problems, "arte" => arte })
+      end
+
+      # arte gravada no formato antigo (linhas) vira o novo (itens)
+      def normalize_art(arte)
+        arte = arte.to_h.deep_dup
+        arte["itens"] ||= Array(arte.delete("linhas")).map { |l| { "texto" => l, "detalhe" => "", "icone" => "check" } }
+        arte["apoio"] ||= ""
+        arte
+      end
+
+      # componentes do kit recortados (guardados para redesenhar a arte "o que acompanha" ao editar o texto)
+      def part_assets(t)
+        Array(@parts[t[:key]]).map do |pt|
+          a = @product.assets.find_or_initialize_by(kind: "recorte", variation_key: t[:key], name: "componente: #{pt[:label]}".first(120))
+          a.update!(mime: "image/png", data: pt[:png], origin: "recorte", position: 0, check: { "qtd" => pt[:qty], "sku" => pt[:sku] })
+          a
+        end
+      end
+
+      # Cenário das artes: um só por produto (identidade da galeria), gerado sem produto e sem texto, com área livre;
+      # guardado como asset "fundo". Sem ele (desligado ou falha), a arte usa um fundo em degradê da cor do produto.
+      def scenery
+        return nil unless @use_scenery.nil? || @use_scenery
+
+        @scenery ||= @product.assets.find_by(kind: "fundo")&.data || begin
+          prompt = "Fotografia publicitária quadrada, fotorrealista, do ambiente onde se usa este produto no dia a dia " \
+                   "(#{[ @product.name, @product.category ].compact_blank.join(' · ')}). A superfície em primeiro plano fica VAZIA e " \
+                   "ocupa a metade de baixo da imagem, como área livre para colocar um produto. Fundo bem desfocado, luz natural " \
+                   "suave, tons claros e neutros. Sem produtos, sem pessoas, sem texto, sem logotipos."
+          gen = record("cena", { key: nil, scene: "fundo" }, 1, model: @config.background_model)
+          bytes, mime, cost = router.image(@config.background_model, prompt, [])
+          gen.update!(cost_usd: cost)
+          add_cost(cost)
+          @product.assets.create!(kind: "fundo", mime: mime, data: bytes, origin: "ia", name: "cenario-das-artes", position: 0)
+          bytes
+        end
+      rescue OpenRouter::Error => e
+        warn!("O cenário das artes não foi gerado (#{e.message}); as artes usaram fundo liso.")
+        @use_scenery = false
+        nil
+      end
+
+      # Onde fica cada característica no produto (pontas das chamadas). Sem resposta, as chamadas apontam para as laterais.
+      def points_for(t, rec, arte)
+        return @points[t[:key]] if @points.key?(t[:key])
+
+        q = "A imagem mostra um produto recortado. Para cada característica abaixo, diga onde ela fica no produto, como " \
+            "ponto [x, y] de 0 a 1000 (x da esquerda, y de cima), ou null se não der para ver. Responda só JSON: " \
+            "{\"pontos\": [[x, y] ou null, ...]} na mesma ordem.\n" + arte["itens"].each_with_index.map { |i, n| "#{n + 1}. #{i['texto']} — #{i['detalhe']}" }.join("\n")
+        data, cost = router.json(@config.locate_model, q, [ "data:image/png;base64,#{Base64.strict_encode64(rec.data)}" ], max_tokens: 400)
+        record("texto", { key: t[:key], scene: "chamadas" }, 1, model: @config.locate_model, status: "conferida", cost: cost)
+        add_cost(cost)
+        @points[t[:key]] = Array(data["pontos"]).map { |pt| pt.is_a?(Array) && pt.size == 2 && pt.all? { |v| v.is_a?(Numeric) && v.between?(0, 1000) } ? pt : nil }
+      rescue OpenRouter::Error
+        @points[t[:key]] = []
       end
 
       # mesma cor de destaque em todas as artes do produto (identidade da galeria)
       def accent = @accent || @product.images_job["accent"]
 
-      def art_texts(keys)
-        needs_ai = (keys & ArtText::AI_ARTS).any?
-        result = ArtText.new(@product, router: needs_ai ? router : nil, model: @config.text_model).call(keys)
+      def art_texts(keys, key)
+        variation = key && @product.variations.find { |v| v["key"] == key }
+        items = Array(@parts[key]).map { |pt| { sku: pt[:sku], name: pt[:label], qty: pt[:qty] } }
+        needs_ai = (keys & ArtText::AI_ARTS - (items.any? ? [ "acompanha" ] : [])).any?
+        result = ArtText.new(@product, router: needs_ai ? router : nil, model: @config.text_model, variation: variation, kit_items: items).call(keys)
         if needs_ai
-          record("texto", { key: nil, scene: "artes" }, 1, model: @config.text_model, status: "conferida", cost: result.cost)
+          record("texto", { key: key, scene: "artes" }, 1, model: @config.text_model, status: "conferida", cost: result.cost)
           add_cost(result.cost)
         end
-        result.warnings.each { |w| warn!(w) }
+        label = variation ? " (#{variation['attrs'].to_h.values.join(' / ')})" : ""
+        result.warnings.each { |w| warn!(w.sub(":", "#{label}:")) }
         result.arts
       end
 
