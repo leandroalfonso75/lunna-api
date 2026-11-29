@@ -49,4 +49,24 @@ RSpec.describe "/api/catalog_products/:id/images", type: :request do
     expect(response).to have_http_status(:created)
     expect(product.assets.last).to have_attributes(kind: "referencia", variation_key: "v1", origin: "real")
   end
+
+  it "editar o texto da arte redesenha a partir do recorte (sem IA) e volta a aguardar aprovação" do
+    rec = product.assets.create!(kind: "recorte", mime: "image/png", data: "CUT", position: 0)
+    art = product.assets.create!(kind: "foto", origin: "arte", review_status: "aprovada", scene: "arte_diferencial", source_asset_id: rec.id,
+                                 check: { "arte" => { "titulo" => "Antigo", "linhas" => [ "a" ] } }, mime: "image/jpeg", data: "x", position: 1)
+    allow(Catalog::Images::Tools).to receive(:art).and_return([ "NOVA", [ 1, 2, 3 ] ])
+
+    post "/api/catalog_product_assets/#{art.id}/art", params: { title: "Seca e modela", lines: [ "Bivolt", "" ] }, headers: auth_headers(admin), as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(Catalog::Images::Tools).to have_received(:art).with("CUT", hash_including(title: "Seca e modela", lines: [ "Bivolt" ]))
+    expect(art.reload).to have_attributes(data: "NOVA", review_status: "pendente")
+    expect(art.check["arte"]).to include("titulo" => "Seca e modela", "editado" => true)
+  end
+
+  it "kit com componentes gera mesmo sem foto anexada (usa as fotos dos componentes)" do
+    product.update_columns(kind: "kit", kit_components: [ { "sku" => "A", "quantity" => 1 } ])
+    post "/api/catalog_products/#{product.id}/images", params: { arts: %w[medidas], scenes: [] }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:accepted)
+  end
 end

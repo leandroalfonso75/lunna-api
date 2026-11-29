@@ -30,11 +30,12 @@ module Catalog
       end
 
       # => [hash, cost_usd]
-      def json(model, prompt, image_urls, max_tokens: 2500)
+      def json(model, prompt, image_urls, max_tokens: 4000)
         data = post(model: model, max_tokens: max_tokens, messages: [ { role: "user", content: content(prompt, image_urls) } ])
-        text = data.dig("choices", 0, "message", "content").to_s
+        text = data.dig("choices", 0, "message", "content").to_s.gsub(/```(?:json)?/i, "")
         [ JSON.parse(text[/\{.*\}/m] || "{}"), cost_of(data) ]
       rescue JSON::ParserError
+        Rails.logger.warn("[catalog images] resposta sem JSON válido (#{data&.dig('choices', 0, 'finish_reason')}): #{text.to_s.first(300)}")
         [ {}, cost_of(data) ]
       end
 

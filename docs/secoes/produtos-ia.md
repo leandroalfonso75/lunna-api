@@ -147,8 +147,18 @@ Aprovado pelo dono depois do teste comparativo (`lunna/relatorios/teste-imagens-
 - **Aprovação foto a foto**: tudo entra "aguardando aprovação"; o usuário aprova, reprova, gera de novo, troca por uma
   foto dele, muda a ordem e escolhe a capa (a primeira). Cada variação usa a foto real dela (até 3, anexadas na própria
   variação dentro da seção de fotos).
-- Sequência da galeria: 1 capa (recorte) · 2–3 outros ângulos em fundo branco (as demais fotos reais) · cenas.
-  Artes com texto (benefícios, medidas) ficam para depois, com o texto escrito por código a partir de dados confirmados.
+- Sequência da galeria: 1 capa (recorte) · 2–3 outros ângulos em fundo branco (as demais fotos reais) · artes com texto ·
+  cenas.
+- **Artes com texto** (29/11/2026): principal diferencial, medidas, benefício prático, o que acompanha, tira-dúvidas e
+  resumo. O produto é o recorte real; o texto é desenhado pelo código (`bin/catalog_art.py`), nunca pela IA, com a mesma
+  identidade em todas (fundo, cor de destaque tirada do produto, tipografia). Só dados confirmados da ficha: medidas e
+  "o que vem no kit" saem direto da ficha/componentes; os demais a IA só escolhe e resume (`ArtText`) e o código
+  confere — número que não está na ficha derruba a linha; arte sem dados suficientes não é criada e aparece como aviso.
+  Sem preço, contato, selo ou certificação. O usuário edita o texto de cada arte antes de aprovar (redesenha sem custo).
+- **Kit** (29/11/2026): capa, artes e cenas partem das fotos reais dos componentes (ficha do ERP com o SKU, senão o
+  anúncio mais vendido do SKU), recortadas e montadas com as quantidades e tamanhos relativos (maior medida da
+  embalagem). Kit por variação: um conjunto por variação, com os componentes daquela variação. A montagem é a
+  referência das cenas e da conferência.
 - Nada vai ao marketplace nem ao ERP.
 
 **Venda a outras lojas (só o caminho; cobrança não feita)**

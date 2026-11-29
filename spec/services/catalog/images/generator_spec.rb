@@ -12,6 +12,8 @@ RSpec.describe Catalog::Images::Generator do
       def self.cutout(bytes) = "CUT:#{bytes}"
       def self.white(png) = "WHITE:#{png}"
       def self.color(_a, _b) = { "delta_e" => 5.0 }
+      def self.compose(parts) = "KIT[#{parts.map { |p| "#{p[:qty]}x#{p[:png]}@#{p[:scale]}" }.join('+')}]"
+      def self.art(png, spec) = [ "ART:#{png}:#{spec[:title]}|#{spec[:lines].join('/')}", [ 10, 20, 30 ] ]
     end
   end
 
@@ -26,15 +28,22 @@ RSpec.describe Catalog::Images::Generator do
         @images += 1
         [ "IMG#{@images}", "image/png", 0.139 ]
       end
-      def json(_model, _prompt, _urls) = [ { "aprovada" => @verdicts.shift != false, "motivo" => "ok", "textos_gerada" => [ "Marca X" ] }, 0.012 ]
+      attr_accessor :texts
+
+      def json(_model, prompt, _urls)
+        return [ @texts, 0.02 ] if prompt.include?("textos curtos das artes")
+
+        [ { "aprovada" => @verdicts.shift != false, "motivo" => "ok", "textos_gerada" => [ "Marca X" ] }, 0.012 ]
+      end
     end.new(verdicts)
   end
 
   before { allow(Erp::ImageOptimizer).to receive(:call) { |b, m| [ b, m ] } }
 
-  def run(opts, verdicts: [])
+  def run(opts, verdicts: [], texts: {}, kit_source: nil)
     r = router(verdicts)
-    described_class.new(product, user: user, router: r, tools: tools).call(opts)
+    r.texts = texts
+    described_class.new(product, user: user, router: r, tools: tools, kit_source: kit_source).call(opts)
     r
   end
 
@@ -87,7 +96,7 @@ RSpec.describe Catalog::Images::Generator do
     run({ "white" => false, "scenes" => %w[uso ambiente detalhe] })
 
     expect(product.assets.where(kind: "foto").count).to eq(1)
-    expect(product.reload.images_job["message"]).to include("Limite diário")
+    expect(product.reload.images_job["warnings"]).to include(a_string_including("Limite diário"))
   end
 
   it "chave da plataforma por padrão: sem ela configurada, avisa e não gera nada" do
@@ -108,5 +117,69 @@ RSpec.describe Catalog::Images::Generator do
     expect(novo.id).not_to eq(old.id)
     expect(novo.position).to eq(old.position)
     expect(product.assets.where(kind: "foto").count).to eq(2)
+  end
+
+  describe "artes com texto" do
+    before do
+      product.update!(technical_sheet: [ { "name" => "Potência", "value" => "1100 W" }, { "name" => "Altura", "value" => "38 cm" },
+                                         { "name" => "Voltagem", "value" => "Bivolt" } ], description: "Escova que seca e modela.")
+    end
+
+    it "textos escritos pelo código com dados da ficha; número que não está na ficha derruba a linha; arte sem dados é pulada com aviso" do
+      texts = { "diferencial" => { "titulo" => "Seca e modela", "linhas" => [ "Potência de 1100 W", "Bivolt", "Motor de 2000 W" ], "fontes" => [ "ficha" ] },
+                "duvidas" => { "titulo" => "Tira-dúvidas", "linhas" => [ "Garantia de 12 meses" ] } }
+      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial medidas duvidas] }, texts: texts)
+
+      dif = product.assets.find_by(scene: "arte_diferencial")
+      expect(dif).to have_attributes(origin: "arte", review_status: "pendente")
+      expect(dif.data.force_encoding("UTF-8")).to eq("ART:CUT:REAL:Seca e modela|Potência de 1100 W/Bivolt") # "2000 W" não está na ficha: saiu
+      expect(product.assets.find_by(scene: "arte_medidas").check.dig("arte", "linhas")).to eq([ "Altura: 38 cm" ])
+      expect(product.assets.find_by(scene: "arte_duvidas")).to be_nil
+      expect(product.reload.images_job["warnings"]).to include(a_string_including("Tira-dúvidas: faltam dados"))
+      expect(product.images_job["accent"]).to eq([ 10, 20, 30 ]) # mesma cor nas próximas artes
+      expect(product.assets.find_by(kind: "recorte").data).to eq("CUT:REAL")
+      expect(CatalogImageGeneration.find_by(purpose: "texto")).to have_attributes(cost_usd: 0.02)
+    end
+
+    it "só medidas e kit não chamam a IA" do
+      r = run({ "white" => false, "scenes" => [], "arts" => %w[medidas] })
+      expect(r.images).to eq(0)
+      expect(CatalogImageGeneration.count).to eq(0)
+    end
+  end
+
+  describe "kit" do
+    let(:kit_source) do
+      Class.new do
+        def parts(comps) = comps.map { |c| Catalog::Images::KitSource::Part.new(sku: c["sku"], name: c["sku"], qty: c["quantity"].to_i, scale: c["sku"] == "SEC" ? 30 : 10, photo: "FOTO-#{c['sku']}", mime: "image/jpeg") }
+        def missing = []
+      end.new
+    end
+
+    it "capa montada com os recortes reais dos componentes (quantidade e tamanho), e a cena usa a montagem como referência" do
+      product.update!(kind: "kit", kit_components: [ { "sku" => "SEC", "quantity" => 1 }, { "sku" => "DIF", "quantity" => 2 } ], use_component_photos: true)
+      allow(CatalogProduct).to receive(:valid_gtin?).and_return(true)
+
+      r = run({ "scenes" => %w[ambiente] }, kit_source: kit_source)
+
+      capa = product.assets.find_by(scene: "capa")
+      expect(capa.data).to eq("WHITE:KIT[1xCUT:FOTO-SEC@30+2xCUT:FOTO-DIF@10]")
+      expect(capa.check["motivo"]).to include("montagem dos recortes reais")
+      expect(r.prompts.first.first).to include("É um KIT")
+      expect(r.prompts.first.last).to eq(3) # montagem + 2 componentes
+    end
+
+    it "kit por variação: um conjunto por variação, com os componentes daquela variação" do
+      product.update!(kind: "kit", kit_with_variations: true, kit_simple_sku: "DIF", variation_axes: [ "Voltagem" ],
+                      common_components: [ { "sku" => "DIF", "quantity" => 1 } ],
+                      variations: [ { "key" => "v110", "sku" => "KIT-110", "kit" => true, "attrs" => { "Voltagem" => "110V" }, "components" => [ { "sku" => "SEC-110", "quantity" => 1 } ] },
+                                    { "key" => "v220", "sku" => "KIT-220", "kit" => true, "attrs" => { "Voltagem" => "220V" }, "components" => [ { "sku" => "SEC-220", "quantity" => 1 } ] } ])
+      run({ "scenes" => [] }, kit_source: kit_source)
+
+      capas = product.assets.where(scene: "capa").index_by(&:variation_key)
+      expect(capas.keys).to contain_exactly(nil, "v110", "v220")
+      expect(capas["v110"].data).to include("FOTO-SEC-110", "FOTO-DIF")
+      expect(capas["v220"].data).to include("FOTO-SEC-220")
+    end
   end
 end

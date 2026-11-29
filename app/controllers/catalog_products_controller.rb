@@ -16,13 +16,14 @@
 #   POST   /api/catalog_products/:id/images        → gera as fotos (recorte real + cenas pela IA) em segundo plano (admin)
 #   POST   /api/catalog_products/:id/images/order  → ordem das fotos (a primeira é a capa) (admin)
 #   POST   /api/catalog_product_assets/:id/review  → aprova ou reprova uma foto gerada (admin)
+#   POST   /api/catalog_product_assets/:id/art     → muda o texto de uma arte e redesenha (sem IA, sem custo) (admin)
 #   POST   /api/catalog_product_assets/:id/regenerate → gera de novo uma foto (mesma cena e variação) (admin)
 #   GET    /api/catalog_products/erp/:erp_id     → a ficha completa vinda do ERP de um produto (pelo id dele no ERP; a
 #                                                   variação abre a ficha do pai), com estoque e custo PEPS da cópia
 # A lista mostra os produtos criados no Lunna; ?source=erp lista os vindos do ERP (migração de 27/11/2026).
 class CatalogProductsController < ApplicationController
   before_action :require_admin!, only: [ :create, :update, :destroy, :generate, :add_asset, :remove_asset, :reimport, :erp_edit, :reset_override, :add_photo,
-                                             :generate_images, :order_images, :review_image, :regenerate_image ]
+                                             :generate_images, :order_images, :review_image, :regenerate_image, :edit_art ]
   before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 
@@ -169,11 +170,12 @@ class CatalogProductsController < ApplicationController
   # Fotos com IA (29/11/2026): recorte da foto real (capa, fundo branco) e cenas geradas a partir dela, com conferência.
   def generate_images
     return render_errors([ "Já há uma geração de fotos em andamento." ], status: :unprocessable_content) if images_running?(@product)
-    if @product.assets.where(kind: "referencia").none?
+    kit = @product.kind == "kit" && !@product.no_reference_skus && @product.component_skus.any? # kit: fotos dos componentes
+    if @product.assets.where(kind: "referencia").none? && !kit
       return render_errors([ "Anexe ao menos uma foto real do produto em Referências." ], status: :unprocessable_content)
     end
 
-    opts = params.permit(:white, scenes: [], variation_keys: []).to_h
+    opts = params.permit(:white, scenes: [], arts: [], variation_keys: []).to_h
     # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
     opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
     start_images_job(@product, opts)
@@ -197,6 +199,27 @@ class CatalogProductsController < ApplicationController
     render json: detail(a.catalog_product)
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Imagem não encontrada." ], status: :not_found)
+  end
+
+  # texto da arte editado pelo usuário: redesenha a partir do recorte real (sem IA) e volta a aguardar aprovação
+  def edit_art
+    a = asset_scope.where(kind: "foto", origin: "arte").find(params[:id])
+    product = a.catalog_product
+    rec = product.assets.find_by(id: a.source_asset_id, kind: "recorte")
+    return render_errors([ "O recorte desta arte não existe mais; gere a arte de novo." ], status: :unprocessable_content) unless rec
+
+    title = params[:title].to_s.strip.first(Catalog::Images::ArtText::TITLE_MAX)
+    lines = Array(params[:lines]).map { |l| l.to_s.strip.first(Catalog::Images::ArtText::LINE_MAX) }.compact_blank.first(Catalog::Images::ArtText::MAX_LINES)
+    return render_errors([ "Escreva o título e ao menos uma linha." ], status: :unprocessable_content) if title.blank? || lines.empty?
+
+    jpg, = Catalog::Images::Tools.art(rec.data, { kind: "lista", title: title, lines: lines, accent: product.images_job["accent"] })
+    arte = a.check.to_h["arte"].to_h.merge("titulo" => title, "linhas" => lines, "editado" => true)
+    a.update!(data: jpg, mime: "image/jpeg", review_status: "pendente", check: a.check.merge("arte" => arte, "motivo" => "texto editado por você"))
+    render json: detail(product)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Arte não encontrada." ], status: :not_found)
+  rescue Catalog::Images::Tools::Error => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   def regenerate_image
@@ -297,6 +320,8 @@ class CatalogProductsController < ApplicationController
   def images_info(p)
     cfg = Catalog::Images::Config.new(Current.company)
     { job: p.images_job, daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
+      arts: Catalog::Images::ArtText::ARTS.map { |k, v| { key: k, label: v[:label] } },
+      kit: p.kind == "kit" && p.component_skus.any? && !p.no_reference_skus,
       scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k) } } }
   end
 

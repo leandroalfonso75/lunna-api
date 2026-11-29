@@ -14,18 +14,27 @@ module Catalog
         "conteudo" => { label: "O que vem na caixa", text: "todos os itens que aparecem nas fotos do produto organizados lado a lado sobre uma superfície clara, vistos de cima" }
       }.freeze
       DEFAULT_SCENES = %w[uso detalhe ambiente].freeze
+      KIT_NOTE = " É um KIT: a primeira foto é a montagem com todos os itens do kit, nas quantidades certas; as outras " \
+                 "são cada item. Mostre TODOS os itens juntos, nas quantidades da montagem, com tamanhos proporcionais entre " \
+                 "si; não junte nem invente itens."
       MAX_WHITE_EXTRA = 2
 
       module_function
 
-      def label(scene) = scene == "capa" ? "Capa (fundo branco)" : scene == "branco" ? "Fundo branco" : SCENES.dig(scene, :label) || scene
+      def label(scene)
+        return "Capa (fundo branco)" if scene == "capa"
+        return "Fundo branco" if scene == "branco"
+        return "Arte · #{ArtText::ARTS.dig(scene.delete_prefix('arte_'), :label)}" if scene.to_s.start_with?("arte_")
 
-      def prompt(product, scene, variation: nil)
+        SCENES.dig(scene, :label) || scene
+      end
+
+      def prompt(product, scene, variation: nil, kit: false)
         facts = { "produto" => product.name, "marca" => product.brand, "categoria" => product.category }.compact_blank
         facts["variação"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(", ") if variation
         <<~TXT
           Crie UMA fotografia publicitária quadrada (1:1), fotorrealista, para anúncio de marketplace.
-          As fotos anexadas são o produto REAL#{facts.any? ? " (#{facts.map { |k, v| "#{k}: #{v}" }.join('; ')})" : ''}.
+          As fotos anexadas são o produto REAL#{facts.any? ? " (#{facts.map { |k, v| "#{k}: #{v}" }.join('; ')})" : ''}.#{kit ? KIT_NOTE : ''}
           O produto deve ficar IDÊNTICO ao das fotos: mesmo formato, mesmas cores e tonalidade, mesmos textos, rótulos e
           logotipos (letra por letra), mesmas peças e proporções. Não invente botões, peças, textos nem acessórios.
           Cena: #{SCENES.fetch(scene)[:text]}.

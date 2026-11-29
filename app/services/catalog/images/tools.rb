@@ -27,6 +27,32 @@ module Catalog
         end
       end
 
+      ART = Rails.root.join("bin/catalog_art.py").to_s
+
+      # kit: parts = [ { png:, qty:, scale: } ] (recortes dos componentes) => PNG com transparência do kit montado
+      def compose(parts)
+        Dir.mktmpdir do |dir|
+          spec = parts.each_with_index.map do |p, i|
+            path = File.join(dir, "p#{i}.png")
+            File.binwrite(path, p[:png])
+            { path: path, qty: p[:qty], scale: p[:scale] }
+          end
+          File.write(File.join(dir, "spec.json"), { parts: spec }.to_json)
+          exec_script!(ART, "compose", File.join(dir, "spec.json"), File.join(dir, "out.png"))
+          File.binread(File.join(dir, "out.png"))
+        end
+      end
+
+      # arte com texto: png = recorte do produto; spec = { kind:, title:, lines:, accent: } => [jpg, accent]
+      def art(png, spec)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          File.write(File.join(dir, "spec.json"), spec.merge(product: File.join(dir, "p.png")).to_json)
+          out = exec_script!(ART, "art", File.join(dir, "spec.json"), File.join(dir, "out.jpg"))
+          [ File.binread(File.join(dir, "out.jpg")), JSON.parse(out.lines.last.to_s)["accent"] ]
+        end
+      end
+
       def run(cmd, input:, ext:, input_ext: "img")
         Dir.mktmpdir do |dir|
           src, dst = File.join(dir, "in.#{input_ext}"), File.join(dir, "out.#{ext}")
@@ -36,9 +62,11 @@ module Catalog
         end
       end
 
-      def exec!(*args)
+      def exec!(*args) = exec_script!(SCRIPT, *args)
+
+      def exec_script!(script, *args)
         python = ENV.fetch("REMBG_PYTHON", "/opt/rembg/bin/python")
-        out, err, status = Timeout.timeout(TIMEOUT) { Open3.capture3(python, SCRIPT, *args) }
+        out, err, status = Timeout.timeout(TIMEOUT) { Open3.capture3(python, script, *args) }
         raise Error, "falha ao tratar a imagem (#{args.first}): #{err.to_s.lines.last.to_s.strip.first(200)}" unless status.success?
 
         out

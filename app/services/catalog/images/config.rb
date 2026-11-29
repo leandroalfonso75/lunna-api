@@ -20,6 +20,8 @@ module Catalog
       def key_source = company.image_key_source == "company" ? "company" : "platform"
       def image_model = company.catalog_image_model.presence || DEFAULT_IMAGE_MODEL
       def check_model = company.catalog_image_check_model.presence || DEFAULT_CHECK_MODEL
+      # textos das artes: o mesmo modelo forte da conferência (português correto, segue a regra de não inventar)
+      def text_model = check_model
       def daily_limit = company.image_daily_limit.to_i
 
       def key
