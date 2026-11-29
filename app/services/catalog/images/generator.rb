@@ -63,19 +63,36 @@ module Catalog
         scenes = Array(opts["scenes"] || Gallery::DEFAULT_SCENES) & Gallery::SCENES.keys
         art_keys = Array(opts["arts"]) & ArtText::ARTS.keys
         @use_scenery = opts.fetch("cenario", true)
+        # artes v3 (padrão): o diretor de arte projeta a galeria uma vez; cada alvo (produto/variação) recebe as páginas
+        director = art_keys.any? && opts.fetch("diretor", true)
+        @v3_pages = nil
+        @v3_first = nil
         keys.flat_map do |key|
           src = source_for(key)
           next [] unless src
 
-          # textos por alvo: cada variação (ou kit da variação) com os dados e a voltagem/cor dela
-          texts = art_keys.any? ? art_texts(art_keys, key) : {}
+          # textos por alvo: cada variação (ou kit da variação) com os dados e a voltagem/cor dela (artes v2)
+          texts = art_keys.any? && !director ? art_texts(art_keys, key) : {}
+          if director
+            @v3_first ||= key.nil? ? :produto : key
+            pages = v3_plan(src, key, art_keys, opts["artes_qtd"])
+            first = (@v3_first == :produto ? nil : @v3_first) == key
+            pages.each_with_index do |pg, i|
+              next if pg["template"] == "compare" && !first
+
+              texts["v3_#{i}"] = pg.merge("review" => first)
+            end
+          end
 
           list = []
           if opts.fetch("white", true)
             list << { kind: :white, key: key, scene: "capa", src: src }
             src.refs[1..Gallery::MAX_WHITE_EXTRA].to_a.each { |r| list << { kind: :white_extra, key: key, scene: "branco", src: src, ref: r } } unless src.kit
           end
-          texts.each { |k, art| list << { kind: :art, key: key, scene: "arte_#{k}", src: src, art: art, art_key: k } }
+          texts.each do |k, art|
+            list << (k.start_with?("v3_") ? { kind: :art3, key: key, scene: "arte_#{art['template']}_#{k.delete_prefix('v3_')}", src: src, page: art.except("review"), review: art["review"] } :
+                                            { kind: :art, key: key, scene: "arte_#{k}", src: src, art: art, art_key: k })
+          end
           list + scenes.map { |s| { kind: :scene, key: key, scene: s, src: src } }
         end
       end
@@ -88,7 +105,12 @@ module Catalog
         when "capa" then [ { kind: :white, key: a.variation_key, scene: "capa", src: src, replace: a } ]
         when "branco" then [ { kind: :white_extra, key: a.variation_key, scene: "branco", src: src, replace: a,
                                ref: src.refs.find { |r| r.id == a.source_asset_id } || src.refs.first } ]
-        when /\Aarte_/ then [ { kind: :art, key: a.variation_key, scene: a.scene, src: src, art: a.check["arte"], art_key: a.scene.delete_prefix("arte_"), replace: a } ]
+        when /\Aarte_/
+          if a.check.dig("arte", "versao") == 3
+            [ { kind: :art3, key: a.variation_key, scene: a.scene, src: src, page: a.check["arte"].except("versao", "itens", "titulo", "apoio"), review: true, replace: a } ]
+          else
+            [ { kind: :art, key: a.variation_key, scene: a.scene, src: src, art: a.check["arte"], art_key: a.scene.delete_prefix("arte_"), replace: a } ]
+          end
         else [ { kind: :scene, key: a.variation_key, scene: a.scene, src: src, replace: a } ]
         end
       end
@@ -126,13 +148,16 @@ module Catalog
 
       # recorte do produto do alvo (guardado como asset "recorte": as artes são redesenhadas a partir dele ao editar)
       def cutout_for(t)
-        @cutouts[t[:key]] ||= @tools.cutout(t[:src].refs.first.data)
+        @cutouts[t[:key]] ||= begin
+          stored = @product.assets.find_by(kind: "recorte", variation_key: t[:key], name: "recorte#{t[:key] ? "-#{t[:key]}" : ''}.png")
+          stored && !t[:src].kit && stored.source_asset_id == t[:src].refs.first.id ? stored.data : @tools.cutout(t[:src].refs.first.data)
+        end
       end
 
       def recorte_asset(t)
         png = cutout_for(t)
-        rec = @product.assets.find_or_initialize_by(kind: "recorte", variation_key: t[:key])
-        rec.update!(mime: "image/png", data: png, origin: "recorte", name: "recorte#{t[:key] ? "-#{t[:key]}" : ''}.png", position: 0) if rec.new_record? || rec.data != png
+        rec = @product.assets.find_or_initialize_by(kind: "recorte", variation_key: t[:key], name: "recorte#{t[:key] ? "-#{t[:key]}" : ''}.png")
+        rec.update!(mime: "image/png", data: png, origin: "recorte", position: 0, source_asset_id: t[:src].refs.first.id) if rec.new_record? || rec.data != png
         rec
       end
 
@@ -217,6 +242,98 @@ module Catalog
 
       # mesma cor de destaque em todas as artes do produto (identidade da galeria)
       def accent = @accent || @product.images_job["accent"]
+
+      # ---------- artes v3: diretor de arte (Sonnet) + moldes do bin/catalog_art3.py + revisão visual (até 2 voltas)
+      V3_REVIEW_ROUNDS = 2
+
+      def v3_plan(src, key, topics, qty)
+        return @v3_pages if @v3_pages
+
+        variation = key && @product.variations.find { |v| v["key"] == key }
+        items = Array(@parts[key]).map { |pt| { sku: pt[:sku], name: pt[:label], qty: pt[:qty] } }
+        corpus = ArtText.new(@product, variation: variation, kit_items: items).corpus
+        with_photo = @product.variations.select { |v| @product.assets.where(kind: "referencia", variation_key: v["key"]).exists? || kit_components(v["key"]).any? }
+        @director = ArtDirector.new(@product, router: router, model: @config.check_model, corpus: corpus, kit: src.kit,
+                                    variations: with_photo.map { |v| { key: v["key"], label: v["attrs"].to_h.values.join(" / ") } })
+        @v3_cutout = cutout_for({ key: key, src: src })
+        @v3_thumb = @tools.thumb(@v3_cutout)
+        result = @director.plan(@v3_thumb, topics: topics.map { |t| ArtText::ARTS.dig(t, :label) }.compact, count: (qty || 6).to_i.clamp(3, 8))
+        record("texto", { key: key, scene: "diretor" }, 1, model: @config.check_model, status: "conferida", cost: result.cost)
+        add_cost(result.cost)
+        result.warnings.each { |w| warn!(w) }
+        raise Config::Error, "O diretor de arte não devolveu um projeto válido; tente de novo." if result.pages.empty?
+
+        @v3_palette = @tools.palette(@v3_cutout)
+        progress(palette3: @v3_palette)
+        @v3_pages = result.pages.map { |pg| locate_parts(pg, key) }
+      end
+
+      # caixas das partes citadas em chamadas/lupas (uma chamada de visão para a galeria)
+      def locate_parts(pg, key)
+        parts = (pg["callouts"].to_a + pg["zooms"].to_a).map { |x| x["part"] }
+        return pg if parts.empty?
+
+        @located ||= {}
+        missing = parts - @located.keys
+        if missing.any?
+          boxes, cost = Locator.call(router, @config.locate_model, @v3_thumb || @tools.thumb(@v3_cutout), missing)
+          record("texto", { key: key, scene: "localizar" }, 1, model: @config.locate_model, status: "conferida", cost: cost)
+          add_cost(cost)
+          missing.each { |m| @located[m] = boxes[m] }
+        end
+        pg.merge("locate" => parts.to_h { |pt| [ pt, @located[pt] ] })
+      end
+
+      def v3_spec(page, t)
+        spec = page.except("locate", "review").deep_dup
+        loc = page["locate"].to_h
+        spec["callouts"] = Array(spec["callouts"]).map { |c| (b = loc[c["part"]]) ? c.merge("point" => [ (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 ]) : c }
+        spec["zooms"] = Array(spec["zooms"]).filter_map { |z| (b = loc[z["part"]]) ? z.merge("box" => b) : nil }
+        spec["compare"] = Array(spec["compare"]).filter_map do |cmp|
+          rec = variation_cutout(cmp["variation_key"]) or next
+          v = @product.variations.find { |x| x["key"] == cmp["variation_key"] }
+          { "png_bytes" => rec.data, "name" => v ? v["attrs"].to_h.map { |k, val| "#{k} #{val}" }.join(" · ") : cmp["variation_key"], "items" => cmp["items"] }
+        end
+        spec["parts"] = Array(@parts[t[:key]]).map { |pt| { "png_bytes" => pt[:png], "label" => pt[:label], "qty" => pt[:qty] } } if page["template"] == "whats_in"
+        variation = t[:key] && @product.variations.find { |v| v["key"] == t[:key] }
+        spec["badge"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(" · ") if variation
+        spec["palette"] = @v3_palette || @product.images_job["palette3"]
+        spec.compact
+      end
+
+      def variation_cutout(key)
+        rec = @product.assets.find_by(kind: "recorte", variation_key: key, name: "recorte-#{key}.png")
+        return rec if rec
+
+        src = source_for(key) or return nil
+        recorte_asset({ key: key, src: src })
+      end
+
+      def art3(t)
+        rec = recorte_asset(t)
+        @v3_revised ||= {}
+        idx = t[:scene].to_s.split("_").last
+        page = t[:review] ? t[:page] : (@v3_revised[idx] || t[:page])
+        jpg, _, problems = @tools.art3(rec.data, v3_spec(page, t))
+        reviews = []
+        if t[:review] && @director
+          V3_REVIEW_ROUNDS.times do
+            revised, motivos, cost = @director.review(page.except("locate"), @tools.thumb(jpg, 900), problems)
+            record("texto", { key: t[:key], scene: "revisao" }, 1, model: @config.check_model, status: "conferida", cost: cost)
+            add_cost(cost)
+            break unless revised
+
+            reviews << motivos
+            page = locate_parts(revised, t[:key])
+            jpg, _, problems = @tools.art3(rec.data, v3_spec(page, t))
+          end
+        end
+        @v3_revised[idx] = page if t[:review]
+        arte = page.merge("versao" => 3).merge(ArtRender.v3_editable(page))
+        motivo = problems.any? ? "conferência da arte: #{problems.join('; ')}" : "projeto do diretor de arte com dados da ficha; texto desenhado pelo Lunna"
+        save(t, jpg, "image/jpeg", origin: "arte", source_id: rec.id,
+                                   check: { "aprovada" => problems.empty?, "motivo" => motivo, "problemas" => problems, "revisoes" => reviews, "arte" => arte })
+      end
 
       def art_texts(keys, key)
         variation = key && @product.variations.find { |v| v["key"] == key }

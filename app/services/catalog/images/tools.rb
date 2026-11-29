@@ -63,6 +63,46 @@ module Catalog
         end
       end
 
+      ART3 = Rails.root.join("bin/catalog_art3.py").to_s
+
+      # artes v3: página do diretor de arte (template, textos, lupas, números...) sobre o recorte real.
+      # Imagens extras do projeto (compare[].png, parts[].png) chegam como bytes e viram arquivos aqui.
+      # => [jpg, nil, problemas da conferência]
+      def art3(png, spec)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          full = spec.deep_dup.deep_symbolize_keys.merge(product: File.join(dir, "p.png"))
+          %i[compare parts].each do |k|
+            full[k] = Array(full[k]).each_with_index.map do |el, i|
+              next el unless el[:png_bytes]
+
+              path = File.join(dir, "#{k}#{i}.png")
+              File.binwrite(path, el[:png_bytes])
+              el.except(:png_bytes).merge(png: path)
+            end
+          end
+          File.write(File.join(dir, "spec.json"), full.to_json)
+          out = JSON.parse(exec_script!(ART3, "render", File.join(dir, "spec.json"), File.join(dir, "out.jpg")).lines.last.to_s)
+          [ File.binread(File.join(dir, "out.jpg")), nil, Array(out["problems"]) ]
+        end
+      end
+
+      # miniatura JPG em fundo branco (para mandar o recorte à IA sem pesar)
+      def thumb(png, size = 768)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          exec_script!(ART3, "thumb", File.join(dir, "p.png"), File.join(dir, "t.jpg"), size.to_s)
+          File.binread(File.join(dir, "t.jpg"))
+        end
+      end
+
+      def palette(png)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          JSON.parse(exec_script!(ART3, "palette", File.join(dir, "p.png")))
+        end
+      end
+
       def run(cmd, input:, ext:, input_ext: "img")
         Dir.mktmpdir do |dir|
           src, dst = File.join(dir, "in.#{input_ext}"), File.join(dir, "out.#{ext}")

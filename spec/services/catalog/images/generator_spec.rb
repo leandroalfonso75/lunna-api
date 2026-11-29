@@ -138,7 +138,7 @@ RSpec.describe Catalog::Images::Generator do
         "beneficio" => { "titulo" => "Menos *frizz*", "itens" => [ { "texto" => "Íon", "detalhe" => "controla o frizz", "icone" => "spa" }, { "texto" => "Bivolt", "detalhe" => "leve na viagem", "icone" => "inventado" } ] },
         "duvidas" => { "titulo" => "Antes de comprar", "itens" => [ { "texto" => "Garantia", "detalhe" => "12 meses" } ] }
       }
-      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial beneficio medidas duvidas] }, texts: texts)
+      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial beneficio medidas duvidas], "diretor" => false }, texts: texts)
 
       dif = product.assets.find_by(scene: "arte_diferencial")
       expect(dif).to have_attributes(origin: "arte", review_status: "pendente")
@@ -158,12 +158,12 @@ RSpec.describe Catalog::Images::Generator do
 
     it "arte com problema na conferência (texto sobre o produto) fica marcada" do
       texts = { "diferencial" => { "titulo" => "ERRO *x*", "itens" => [ { "texto" => "Bivolt" }, { "texto" => "Potência de 1100 W" } ] } }
-      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial] }, texts: texts)
+      run({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "diretor" => false }, texts: texts)
       expect(product.assets.find_by(scene: "arte_diferencial").check).to include("aprovada" => false, "motivo" => a_string_including("texto sobre o produto"))
     end
 
     it "só medidas, sem cenário, não chamam a IA" do
-      r = run({ "white" => false, "scenes" => [], "arts" => %w[medidas], "cenario" => false })
+      r = run({ "white" => false, "scenes" => [], "arts" => %w[medidas], "cenario" => false, "diretor" => false })
       expect(r.images).to eq(0)
       expect(CatalogImageGeneration.count).to eq(0)
     end
