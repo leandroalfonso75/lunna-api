@@ -60,6 +60,12 @@ class Company < ApplicationRecord
   # (28/11/2026: a parada da sincronização pulou a rotina das 01:00 e anúncios que perderam a promoção ficaram sem ela).
   # Para depois de PROMO_CATCHUP_TRIES tentativas sem sucesso no dia.
   PROMO_CATCHUP_TRIES = 3
+
+  # Verificação de hora em hora dos anúncios que ficaram sem promoção: só com a rotina ligada em aplicação real e nos
+  # dias escolhidos (em simulação nada é aplicado sozinho).
+  def promo_lost_check?(now = Time.current.in_time_zone("America/Sao_Paulo"))
+    promo_routine_enabled && promo_routine_mode == "apply" && promo_schedule_days.include?(now.wday)
+  end
   def promo_due_for?(account, now = Time.current.in_time_zone("America/Sao_Paulo"))
     return false unless promo_routine_enabled && promo_schedule_days.include?(now.wday) && now.hour >= promo_schedule_hour
 

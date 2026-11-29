@@ -29,6 +29,53 @@ module Painel
       new(account, mode, trigger, user).call
     end
 
+    # Verificação de hora em hora (29/11/2026, opção (b) escolhida pelo usuário): só o anúncio que ficou SEM PROMOÇÃO
+    # (a campanha acabou ou o ML encerrou, a relâmpago terminou...) entra já na melhor oferta que caiba nas regras, pela
+    # mesma decisão da rotina diária (margem, "não automatizar", catálogo, regra própria, prejuízo, sem custo, trava da
+    # escada, preço não crível). Não troca nem tira promoção existente: isso continua só na rotina diária.
+    # Usa as promoções que a sincronização já lê a cada hora (nada a mais no ML só para ver); se estão velhas, não age.
+    # Só grava a execução (e no relatório) quando aplica ou tenta aplicar; o resto não deixa registro a cada hora.
+    LOST_RECENT_ACTION = 2.hours # anúncio mexido há pouco (inclusive retentativa "No candidates" em curso): espera
+    LOST_FRESH_DATA = 90.minutes
+    LOST_ACTED = %w[aplicado erro].freeze
+
+    def self.lost_check(account)
+      new(account, "apply", "sem_promocao_hora", nil).lost_check
+    end
+
+    def lost_check
+      return nil unless @account.promotions_synced_at.present? && @account.promotions_synced_at > LOST_FRESH_DATA.ago
+
+      actions = @account.ml_promotion_actions.where.not(source: "simulacao")
+      recent = actions.where(created_at: LOST_RECENT_ACTION.ago..).distinct.pluck(:item_id)
+      # catálogo que a conferência de 1 h tirou da promoção (não ganhou a disputa): não volta a cada hora, só na diária
+      recent |= actions.where(source: "catalogo", kind: "sair", created_at: 24.hours.ago..).distinct.pluck(:item_id)
+      lost = PromotionsQuery.evaluate_all(@account).select do |ev|
+        # prejuízo (limite por valor abaixo do custo): fora da verificação de hora em hora; fica para a rotina diária
+        !ev[:error] && ev[:current].nil? && !recent.include?(ev[:item].item_id) && (ev[:best].nil? || ev[:best][:profit].to_f >= 0)
+      end
+      return nil if lost.empty?
+
+      run = @account.ml_promotion_runs.create!(mode: "apply", trigger: @trigger, started_at: Time.current)
+      totals = Hash.new(0)
+      lost.each do |ev|
+        before = run.actions.where(item_id: ev[:item].item_id).pluck(:id)
+        outcome = handle(run, ev)
+        if LOST_ACTED.include?(outcome)
+          totals[outcome] += 1
+        else
+          run.actions.where(item_id: ev[:item].item_id).where.not(id: before).delete_all # não age: sem registro de hora em hora
+        end
+      rescue StandardError => e
+        Rails.logger.error("PromotionRoutine.lost_check #{ev[:item].item_id}: #{e.class}: #{e.message}")
+        totals["erro"] += 1
+      end
+      return run.destroy && nil if totals.empty?
+
+      run.update!(status: "done", finished_at: Time.current, totals: totals.merge("anuncios" => totals.values.sum))
+      run
+    end
+
     def initialize(account, mode, trigger, user)
       @account = account
       @mode = mode

@@ -115,6 +115,64 @@ RSpec.describe Painel::PromotionRoutine do
     expect(described_class).to have_received(:call).exactly(3).times
   end
 
+  describe "verificação de hora em hora (só anúncio que ficou sem promoção)" do
+    before do
+      account.update!(promotions_synced_at: 10.minutes.ago)
+      company.update!(max_margin_pct: 20) # preço cheio (25%) acima da máxima: a promoção entra (como no Gloss de 28/11)
+      MlPromotionOffer.where(item_id: item.item_id, promotion_id: "C-1").delete_all # o item perdeu a promoção
+      allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))
+    end
+
+    it "coloca na melhor oferta só o anúncio sem promoção; não mexe em quem tem promoção e registra só o que aplicou" do
+      run = described_class.lost_check(account)
+
+      expect(Painel::PromotionActions).to have_received(:apply).once
+      expect(Painel::PromotionActions).to have_received(:apply)
+        .with(account, item.item_id, source: "rotina", run: run, target: { promotion_id: "P-2", promotion_type: "DEAL", action: "aderir" })
+      expect(run).to have_attributes(trigger: "sem_promocao_hora", mode: "apply", status: "done")
+      expect(run.totals).to include("aplicado" => 1)
+    end
+
+    it "respeita \"não automatizar\" e não deixa execução nem registro quando não há o que fazer" do
+      MlPromotionSetting.create!(ml_account: account, item_id: item.item_id, automation_enabled: false)
+
+      expect { expect(described_class.lost_check(account)).to be_nil }.not_to change(MlPromotionRun, :count)
+      expect(Painel::PromotionActions).not_to have_received(:apply)
+      expect(MlPromotionAction.count).to eq(0)
+    end
+
+    it "não entra com prejuízo (limite por valor abaixo do custo)" do
+      OlistProduct.where(sku: "SKU-A").update_all(cost_price: 95)
+      MlPromotionSetting.create!(ml_account: account, item_id: item.item_id, limit_mode: "price", min_price: 50, max_price: 95)
+
+      expect(described_class.lost_check(account)).to be_nil
+      expect(Painel::PromotionActions).not_to have_received(:apply)
+    end
+
+    it "não age com promoções velhas (sincronização parada) nem em anúncio mexido há pouco" do
+      account.update!(promotions_synced_at: 3.hours.ago)
+      expect(described_class.lost_check(account)).to be_nil
+
+      account.update!(promotions_synced_at: 5.minutes.ago)
+      account.ml_promotion_actions.create!(item_id: item.item_id, kind: "aderir", source: "rotina", ok: false, error: "No candidates found")
+      expect(described_class.lost_check(account)).to be_nil
+      expect(Painel::PromotionActions).not_to have_received(:apply)
+    end
+
+    it "o job roda a verificação nas outras horas só com a rotina em aplicação real" do
+      allow(described_class).to receive(:lost_check)
+      zone = Time.find_zone("America/Sao_Paulo")
+      company.update!(promo_routine_enabled: true, promo_routine_mode: "simulation", promo_schedule_hour: 1, promo_schedule_days: [ 0, 1, 2, 3, 4, 5, 6 ])
+      account.ml_promotion_runs.create!(mode: "simulation", trigger: "agendada", status: "done", started_at: zone.parse("2026-11-28 01:00"))
+      travel_to(zone.parse("2026-11-28 10:00")) { Ml::PromotionsRoutineJob.perform_now }
+      expect(described_class).not_to have_received(:lost_check)
+
+      company.update!(promo_routine_mode: "apply")
+      travel_to(zone.parse("2026-11-28 10:00")) { Ml::PromotionsRoutineJob.perform_now }
+      expect(described_class).to have_received(:lost_check).with(account).once
+    end
+  end
+
   it "horário, dias, base da margem e alvo têm validação" do
     expect(company.update(promo_schedule_hour: 24)).to be false
     expect(company.update(promo_schedule_days: [ 7 ])).to be false
