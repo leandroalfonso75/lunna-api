@@ -1,0 +1,62 @@
+# Chamadas à OpenRouter das fotos do "Criar Produto com IA": imagem (com as fotos reais anexadas) e conferência (JSON).
+# Sempre pede o custo real da chamada (usage.include) para o registro de cada geração.
+module Catalog
+  module Images
+    class OpenRouter
+      URL = "https://openrouter.ai/api/v1/chat/completions"
+
+      class Error < StandardError
+        attr_reader :cost
+
+        def initialize(msg, cost: nil)
+          super(msg)
+          @cost = cost
+        end
+      end
+
+      def initialize(key, http: nil)
+        @key = key
+        @http = http || Faraday.new { |f| f.options.timeout = 240; f.options.open_timeout = 15 }
+      end
+
+      # => [bytes, mime, cost_usd]
+      def image(model, prompt, ref_urls)
+        data = post(model: model, modalities: %w[image text], messages: [ { role: "user", content: content(prompt, ref_urls) } ])
+        url = data.dig("choices", 0, "message", "images", 0, "image_url", "url").to_s
+        m = url.match(%r{\Adata:(image/[a-z+]+);base64,(.+)\z}m)
+        raise Error.new("o modelo #{model} não devolveu imagem", cost: cost_of(data)) unless m
+
+        [ Base64.decode64(m[2]), m[1], cost_of(data) ]
+      end
+
+      # => [hash, cost_usd]
+      def json(model, prompt, image_urls, max_tokens: 2500)
+        data = post(model: model, max_tokens: max_tokens, messages: [ { role: "user", content: content(prompt, image_urls) } ])
+        text = data.dig("choices", 0, "message", "content").to_s
+        [ JSON.parse(text[/\{.*\}/m] || "{}"), cost_of(data) ]
+      rescue JSON::ParserError
+        [ {}, cost_of(data) ]
+      end
+
+      private
+
+      def content(text, urls) = [ { type: "text", text: text } ] + Array(urls).map { |u| { type: "image_url", image_url: { url: u } } }
+
+      def cost_of(data) = data.dig("usage", "cost")&.to_f
+
+      def post(body)
+        response = @http.post(URL) do |req|
+          req.headers["Authorization"] = "Bearer #{@key}"
+          req.headers["Content-Type"] = "application/json"
+          req.headers["X-Title"] = "Lunna"
+          req.body = body.merge(usage: { include: true }).to_json
+        end
+        raise Error, "a IA não respondeu (status #{response.status})" unless (200...300).cover?(response.status)
+
+        JSON.parse(response.body)
+      rescue Faraday::TimeoutError, Faraday::ConnectionFailed
+        raise Error, "a IA demorou demais para responder"
+      end
+    end
+  end
+end

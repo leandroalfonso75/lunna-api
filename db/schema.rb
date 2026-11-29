@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -37,6 +37,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
     t.index ["ml_account_id", "item_id"], name: "index_ai_plans_on_ml_account_id_and_item_id", unique: true
   end
 
+  create_table "catalog_image_generations", force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "user_id"
+    t.bigint "catalog_product_id"
+    t.bigint "asset_id"
+    t.string "variation_key"
+    t.string "purpose", null: false
+    t.string "scene"
+    t.string "model", null: false
+    t.string "key_source", null: false
+    t.string "status", null: false
+    t.integer "attempt", default: 1, null: false
+    t.decimal "cost_usd", precision: 12, scale: 6
+    t.string "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["catalog_product_id"], name: "index_catalog_image_generations_on_catalog_product_id"
+    t.index ["company_id", "created_at"], name: "index_catalog_image_generations_on_company_id_and_created_at"
+    t.index ["company_id"], name: "index_catalog_image_generations_on_company_id"
+    t.index ["user_id"], name: "index_catalog_image_generations_on_user_id"
+  end
+
   create_table "catalog_product_assets", force: :cascade do |t|
     t.bigint "catalog_product_id", null: false
     t.string "kind", default: "referencia", null: false
@@ -48,6 +70,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "source_url"
+    t.string "origin"
+    t.string "review_status"
+    t.string "scene"
+    t.jsonb "check", default: {}, null: false
+    t.bigint "source_asset_id"
     t.index ["catalog_product_id"], name: "index_catalog_product_assets_on_catalog_product_id"
   end
 
@@ -122,6 +149,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
     t.jsonb "erp_payload", default: {}, null: false
     t.jsonb "erp_warnings", default: [], null: false
     t.jsonb "local_overrides", default: {}, null: false
+    t.jsonb "images_job", default: {}, null: false
     t.index ["company_id", "created_at"], name: "index_catalog_products_on_company_id_and_created_at"
     t.index ["company_id", "erp_key", "erp_id"], name: "index_catalog_products_on_erp", unique: true, where: "(erp_id IS NOT NULL)"
     t.index ["company_id"], name: "index_catalog_products_on_company_id"
@@ -156,6 +184,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
     t.integer "ads_cost_days", default: 15, null: false
     t.decimal "ads_daily_budget_max", precision: 12, scale: 2
     t.string "ai_image_model", default: "google/gemini-2.5-flash-image"
+    t.string "catalog_image_model"
+    t.string "catalog_image_check_model"
+    t.string "image_key_source", default: "platform", null: false
+    t.integer "image_daily_limit", default: 60, null: false
   end
 
   create_table "finance_entries", force: :cascade do |t|
@@ -1382,6 +1414,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_190000) do
   end
 
   add_foreign_key "ai_plans", "ml_accounts", on_delete: :cascade
+  add_foreign_key "catalog_image_generations", "catalog_products", on_delete: :nullify
+  add_foreign_key "catalog_image_generations", "companies"
+  add_foreign_key "catalog_image_generations", "users"
   add_foreign_key "catalog_product_assets", "catalog_products", on_delete: :cascade
   add_foreign_key "catalog_products", "companies", on_delete: :cascade
   add_foreign_key "catalog_products", "users", column: "created_by_id", on_delete: :nullify

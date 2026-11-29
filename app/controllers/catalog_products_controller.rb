@@ -13,12 +13,18 @@
 #   POST   /api/catalog_products/:id/erp_edit    → edita a ficha vinda do ERP (admin): mode lunna | erp; dry_run = prévia
 #   POST   /api/catalog_products/:id/reset_override → volta um campo ajustado no Lunna ao valor do ERP (admin)
 #   POST   /api/catalog_products/:id/photos      → adiciona uma foto (otimizada como as importadas; admin)
+#   POST   /api/catalog_products/:id/images        → gera as fotos (recorte real + cenas pela IA) em segundo plano (admin)
+#   POST   /api/catalog_products/:id/images/order  → ordem das fotos (a primeira é a capa) (admin)
+#   POST   /api/catalog_product_assets/:id/review  → aprova ou reprova uma foto gerada (admin)
+#   POST   /api/catalog_product_assets/:id/regenerate → gera de novo uma foto (mesma cena e variação) (admin)
 #   GET    /api/catalog_products/erp/:erp_id     → a ficha completa vinda do ERP de um produto (pelo id dele no ERP; a
 #                                                   variação abre a ficha do pai), com estoque e custo PEPS da cópia
 # A lista mostra os produtos criados no Lunna; ?source=erp lista os vindos do ERP (migração de 27/11/2026).
 class CatalogProductsController < ApplicationController
-  before_action :require_admin!, only: [ :create, :update, :destroy, :generate, :add_asset, :remove_asset, :reimport, :erp_edit, :reset_override, :add_photo ]
-  before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :reset_override, :add_photo ]
+  before_action :require_admin!, only: [ :create, :update, :destroy, :generate, :add_asset, :remove_asset, :reimport, :erp_edit, :reset_override, :add_photo,
+                                             :generate_images, :order_images, :review_image, :regenerate_image ]
+  before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :reset_override, :add_photo,
+                                      :generate_images, :order_images ]
 
   EDITABLE = %i[
     name sku gtin unit price cost_price weight_net weight_gross package_width package_height package_length package_source
@@ -81,7 +87,8 @@ class CatalogProductsController < ApplicationController
     bytes, mime = Erp::ImageOptimizer.call(Base64.decode64(m[2]), m[1])
     return render_errors([ "Imagem maior que 8 MB." ], status: :unprocessable_content) if bytes.bytesize > CatalogProductAsset::MAX_BYTES
 
-    asset = @product.assets.create!(kind: "foto", mime: mime, data: bytes, name: params[:name].to_s.first(120),
+    # foto enviada pelo usuário (inclusive "Trocar" das fotos com IA): já é aprovada
+    asset = @product.assets.create!(kind: "foto", mime: mime, data: bytes, name: params[:name].to_s.first(120), origin: "real", review_status: "aprovada",
                                     variation_key: params[:variation_key].presence, position: @product.assets.where(kind: "foto").maximum(:position).to_i + 1)
     render json: asset_json(asset), status: :created
   end
@@ -135,8 +142,10 @@ class CatalogProductsController < ApplicationController
   end
 
   def add_asset
-    if @product.reference_images.size >= CatalogProduct::MAX_REFERENCE_IMAGES
-      return render_errors([ "No máximo #{CatalogProduct::MAX_REFERENCE_IMAGES} imagens de referência." ], status: :unprocessable_content)
+    vkey = params[:variation_key].presence
+    limit = vkey ? 3 : CatalogProduct::MAX_REFERENCE_IMAGES
+    if @product.reference_images.count { |a| a.variation_key == vkey } >= limit
+      return render_errors([ "No máximo #{limit} fotos #{vkey ? 'por variação' : 'de referência'}." ], status: :unprocessable_content)
     end
     m = params[:data].to_s.match(%r{\Adata:(image/(?:png|jpeg|webp));base64,(.+)\z}m)
     return render_errors([ "Envie uma imagem PNG, JPG ou WEBP." ], status: :unprocessable_content) unless m
@@ -144,8 +153,9 @@ class CatalogProductsController < ApplicationController
     bytes = Base64.decode64(m[2])
     return render_errors([ "Imagem maior que 8 MB." ], status: :unprocessable_content) if bytes.bytesize > CatalogProductAsset::MAX_BYTES
 
-    asset = @product.assets.create!(kind: "referencia", mime: m[1], data: bytes, name: params[:name].to_s.first(120),
-                                    position: @product.assets.maximum(:position).to_i + 1)
+    # variation_key: foto real de uma variação (fotos com IA de cada cor/tom, 29/11/2026)
+    asset = @product.assets.create!(kind: "referencia", mime: m[1], data: bytes, name: params[:name].to_s.first(120), origin: "real",
+                                    variation_key: params[:variation_key].presence, position: @product.assets.maximum(:position).to_i + 1)
     render json: asset_json(asset), status: :created
   end
 
@@ -154,6 +164,50 @@ class CatalogProductsController < ApplicationController
     send_data a.data, type: a.mime, disposition: "inline"
   rescue ActiveRecord::RecordNotFound
     head :not_found
+  end
+
+  # Fotos com IA (29/11/2026): recorte da foto real (capa, fundo branco) e cenas geradas a partir dela, com conferência.
+  def generate_images
+    return render_errors([ "Já há uma geração de fotos em andamento." ], status: :unprocessable_content) if images_running?(@product)
+    if @product.assets.where(kind: "referencia").none?
+      return render_errors([ "Anexe ao menos uma foto real do produto em Referências." ], status: :unprocessable_content)
+    end
+
+    opts = params.permit(:white, scenes: [], variation_keys: []).to_h
+    # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
+    opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
+    start_images_job(@product, opts)
+    render json: detail(@product.reload), status: :accepted
+  end
+
+  def order_images
+    ids = Array(params[:ids]).map(&:to_i)
+    fotos = @product.assets.where(kind: "foto", id: ids)
+    ids.each_with_index { |id, i| fotos.where(id: id).update_all(position: i + 1) }
+    render json: detail(@product.reload)
+  end
+
+  def review_image
+    a = asset_scope.where(kind: "foto").find(params[:id])
+    status = params[:status].to_s
+    return render_errors([ "Situação inválida." ], status: :unprocessable_content) unless %w[aprovada reprovada pendente].include?(status)
+
+    a.update!(review_status: status)
+    CatalogImageGeneration.where(asset_id: a.id, purpose: "cena").update_all(status: { "aprovada" => "aprovada", "reprovada" => "descartada" }.fetch(status, "gerada"), updated_at: Time.current)
+    render json: detail(a.catalog_product)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Imagem não encontrada." ], status: :not_found)
+  end
+
+  def regenerate_image
+    a = asset_scope.where(kind: "foto").find(params[:id])
+    return render_errors([ "Só fotos geradas podem ser geradas de novo." ], status: :unprocessable_content) if a.scene.blank?
+    return render_errors([ "Já há uma geração de fotos em andamento." ], status: :unprocessable_content) if images_running?(a.catalog_product)
+
+    start_images_job(a.catalog_product, { "asset_id" => a.id })
+    render json: detail(a.catalog_product.reload), status: :accepted
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Imagem não encontrada." ], status: :not_found)
   end
 
   def remove_asset
@@ -184,6 +238,17 @@ class CatalogProductsController < ApplicationController
   end
 
   private
+
+  # parado há mais de 20 min (job perdido) não trava uma nova geração
+  def images_running?(product)
+    job = product.images_job
+    job["state"] == "running" && job["started_at"].present? && Time.zone.parse(job["started_at"]) > 20.minutes.ago
+  end
+
+  def start_images_job(product, opts)
+    product.update_columns(images_job: { "state" => "queued", "started_at" => Time.current.iso8601 })
+    Catalog::GenerateImagesJob.perform_later(product.id, Current.user.id, opts)
+  end
 
   def reread_from_erp(product)
     Erp::CatalogImport.call(Current.company, erp_ids: [ product.erp_id ])
@@ -223,11 +288,21 @@ class CatalogProductsController < ApplicationController
       "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : nil,
       # anúncios vinculados ao produto, por canal de venda (28/11/2026)
       "channels" => p.from_erp? ? Catalog::ChannelListings.call(Current.company, p) : nil,
-      "erp_name" => p.from_erp? ? (p.erp_key == "olist" ? "Olist" : p.erp_key) : nil
+      "erp_name" => p.from_erp? ? (p.erp_key == "olist" ? "Olist" : p.erp_key) : nil,
+      "images_info" => p.from_erp? ? nil : images_info(p)
     )
   end
 
-  def asset_json(a) = { id: a.id, kind: a.kind, name: a.name, mime: a.mime, variation_key: a.variation_key, position: a.position, from_erp: a.source_url.present? }
+  # fotos com IA: andamento, cenas da galeria e quanto ainda dá para gerar hoje (limite da conta)
+  def images_info(p)
+    cfg = Catalog::Images::Config.new(Current.company)
+    { job: p.images_job, daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
+      scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k) } } }
+  end
+
+  def asset_json(a) = { id: a.id, kind: a.kind, name: a.name, mime: a.mime, variation_key: a.variation_key, position: a.position, from_erp: a.source_url.present?,
+                         origin: a.origin, review_status: a.review_status, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
+                         check: a.check, source_asset_id: a.source_asset_id }
 
   # nome e custo dos SKUs usados como componentes (para a tela mostrar e somar o custo do kit)
   def components_info(p)

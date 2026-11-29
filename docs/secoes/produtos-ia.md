@@ -132,6 +132,39 @@ título acima de 60). Estoque inicial é opcional; sem ele, o estoque entra depo
 2. Exportar para o ERP: adaptador do Olist (`POST /produtos` da API v3: conferir o que aceita para variações, kit,
    imagens e ficha, e a permissão de escrita em Produtos do aplicativo).
 
+## Fotos do anúncio (etapa 2, 29/11/2026)
+
+Aprovado pelo dono depois do teste comparativo (`lunna/relatorios/teste-imagens-ia/comparacao.html`).
+
+**Regras**
+- O produto nunca é inventado. Capa e fotos em fundo branco usam a **foto real recortada** (rembg no servidor,
+  `bin/catalog_images.py`), centralizada em 1200×1200, fundo branco puro, sem texto, com sombra suave. Sem custo.
+- **Cenas** (em uso, detalhe, ambiente, o que vem na caixa): a IA recebe as fotos reais e monta a cena. O pedido usa só
+  dados confirmados da ficha (nome, marca, categoria, valor da variação) e proíbe textos, medidas e benefícios na imagem.
+- **Conferência automática** de cada cena: modelo forte transcreve os textos letra por letra, lista as peças e compara
+  formato e cor; em produto de cor (variação "Cor"/"Tom"), mede a cor do produto recortado nas duas fotos (Delta E > 18
+  reprova). Reprovada → refeita uma vez; reprovada de novo → fica com o aviso para o usuário decidir.
+- **Aprovação foto a foto**: tudo entra "aguardando aprovação"; o usuário aprova, reprova, gera de novo, troca por uma
+  foto dele, muda a ordem e escolhe a capa (a primeira). Cada variação usa a foto real dela (até 3, anexadas na própria
+  variação dentro da seção de fotos).
+- Sequência da galeria: 1 capa (recorte) · 2–3 outros ângulos em fundo branco (as demais fotos reais) · cenas.
+  Artes com texto (benefícios, medidas) ficam para depois, com o texto escrito por código a partir de dados confirmados.
+- Nada vai ao marketplace nem ao ERP.
+
+**Venda a outras lojas (só o caminho; cobrança não feita)**
+- Chave das imagens: da **plataforma** por padrão (`ENV LUNNA_PLATFORM_OPENROUTER_KEY`); `companies.image_key_source =
+  "company"` usa a chave da empresa (Configurações › IA). Modelos (`catalog_image_model`, padrão
+  `google/gemini-3-pro-image`; `catalog_image_check_model`, padrão `anthropic/claude-sonnet-5.5`) e limite diário de cenas
+  (`image_daily_limit`, padrão 60) são da plataforma: não aparecem na tela.
+- Cada chamada paga fica em `catalog_image_generations` (conta, usuário, produto, variação, cena, modelo, origem da chave,
+  tentativa, situação gerada/aprovada/descartada/reprovada/falhou/conferida e custo real devolvido pela OpenRouter).
+
+**API**: `POST /api/catalog_products/:id/images` (white, scenes, variation_keys; em segundo plano,
+`Catalog::GenerateImagesJob`), `POST /api/catalog_products/:id/images/order`, `POST /api/catalog_product_assets/:id/review`,
+`POST /api/catalog_product_assets/:id/regenerate`; `POST /api/catalog_products/:id/assets` aceita `variation_key`.
+**Arquivos**: `app/services/catalog/images/` (config, tools, open_router, gallery, checker, generator), `bin/catalog_images.py`,
+`app/models/catalog_image_generation.rb`; front `app/components/produtos/CatalogProductPhotos.vue`.
+
 ## API
 
 - `GET/POST /api/catalog_products`, `GET/PATCH/DELETE /api/catalog_products/:id` (escrita: admin).

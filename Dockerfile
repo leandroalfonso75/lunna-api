@@ -9,6 +9,12 @@ WORKDIR /app
 RUN groupadd --system --gid 1000 rails && \
     useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash && \
     chown -R rails:rails /usr/local/bundle /app
+# Recorte das fotos do "Criar Produto com IA" (29/11/2026): rembg + Pillow num venv próprio, com o modelo já baixado.
+ENV U2NET_HOME=/opt/rembg/models REMBG_PYTHON=/opt/rembg/bin/python
+RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv && rm -rf /var/lib/apt/lists/* && \
+    python3 -m venv /opt/rembg && /opt/rembg/bin/pip install --no-cache-dir "rembg[cpu]" pillow && \
+    /opt/rembg/bin/python -c "from rembg import new_session; new_session('isnet-general-use')" && \
+    chown -R rails:rails /opt/rembg
 USER rails:rails
 COPY --chown=rails:rails Gemfile Gemfile.lock ./
 RUN bundle install --jobs 4 --retry 3
@@ -21,6 +27,12 @@ ENV RAILS_ENV=production \
     BUNDLE_PATH="/usr/local/bundle"
 RUN groupadd --system --gid 1000 rails && \
     useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash
+# Recorte das fotos do "Criar Produto com IA" (29/11/2026): rembg + Pillow num venv próprio, com o modelo já baixado.
+ENV U2NET_HOME=/opt/rembg/models REMBG_PYTHON=/opt/rembg/bin/python
+RUN apt-get update -qq && apt-get install --no-install-recommends -y python3 python3-venv && rm -rf /var/lib/apt/lists/* && \
+    python3 -m venv /opt/rembg && /opt/rembg/bin/pip install --no-cache-dir "rembg[cpu]" pillow && \
+    /opt/rembg/bin/python -c "from rembg import new_session; new_session('isnet-general-use')" && \
+    chown -R rails:rails /opt/rembg
 COPY Gemfile Gemfile.lock ./
 # Toolchain instalada e removida no MESMO RUN: numa camada separada ela ficaria
 # na imagem final mesmo depois do purge. ImageMagick fica: otimiza as fotos importadas do ERP (27/11/2026).
