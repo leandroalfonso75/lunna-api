@@ -12,7 +12,29 @@ module Catalog
     #        variations:, catalog: } ] } ]
     def call(company, product)
       skus = product_skus(product)
-      CHANNELS.map { |ch| ch.call(company, skus) }
+      channels = CHANNELS.map { |ch| ch.call(company, skus) }
+      add_published(company, product, channels)
+      channels
+    end
+
+    # Anúncios criados pelo "Anunciar / Publicar" do Lunna (30/11/2026): aparecem já, antes da sincronização com o ML
+    # trazê-los (um por anúncio: o primeiro item, que é o "pai" na tela; os demais contam como variações).
+    def add_published(company, product, channels)
+      ml = channels.find { |c| c[:key] == "mercado_livre" } or return
+      nick = company.ml_accounts.to_h { |a| [ a.id, a.nickname ] }
+      product.publications.where(channel: "mercado_livre", status: %w[publicado parcial]).order(:id).each do |pub|
+        pub.listings.each do |listing|
+          r = pub.results[listing["key"]].to_h
+          items = r["items"].to_h.values.select { |i| i["id"].present? }
+          next if items.empty? || ml[:listings].any? { |l| items.any? { |i| i["id"] == l[:id] } }
+
+          first = items.first
+          ml[:listings] << { id: first["id"], title: first["title"].presence || listing["title"], status: first["status"].presence || "active",
+                             status_label: STATUS_LABELS.fetch(first["status"].to_s, "Publicado"), url: first["permalink"], thumbnail: nil,
+                             account: nick[pub.ml_account_id], skus: product_skus(product), variations: items.size > 1 ? items.size : 0,
+                             catalog: false, published_by_lunna: true }
+        end
+      end
     end
 
     def product_skus(product)

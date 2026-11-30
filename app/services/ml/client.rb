@@ -317,6 +317,60 @@ module Ml
       get("/suggestions/items/#{item_id}/details")
     end
 
+    # --- Anunciar / Publicar (30/11/2026) ---
+
+    # Categorias prováveis para um texto (preditor do ML): [{ domain_id, domain_name, category_id, category_name }].
+    def domain_discovery(query, limit: 6)
+      get("/sites/MLB/domain_discovery/search", q: query, limit: limit)
+    end
+
+    # Valida o anúncio no ML sem criar nada (2xx = ok; 400 com "cause" = o que falta). => { ok:, causes: }
+    def validate_item(body)
+      response = connection.post("/items/validate", body.to_json, "Content-Type" => "application/json")
+      return { ok: true, causes: [] } if success?(response)
+
+      data = (JSON.parse(response.body) rescue {})
+      { ok: false, status: response.status, message: data["message"].to_s, error: data["error"].to_s, causes: Array(data["cause"]) }
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: "/items/validate", body: e.message)
+    end
+
+    # Cria o anúncio (escrita; uma tentativa só).
+    def create_item(body)
+      write(:post, "/items", {}, body)
+    end
+
+    # Descrição do anúncio recém-criado (texto puro).
+    def create_description(item_id, text)
+      write(:post, "/items/#{item_id}/description", {}, { plain_text: text })
+    end
+
+    # Anúncios do vendedor com um SKU (para não duplicar numa nova tentativa).
+    def items_by_seller_sku(seller_id, sku)
+      Array(get("/users/#{seller_id}/items/search", seller_sku: sku)["results"])
+    end
+
+    # Envios Flex: assinaturas da conta (status "in" = ativo) e ativação no anúncio.
+    def flex_subscriptions(seller_id)
+      get("/flex/sites/MLB/users/#{seller_id}/subscriptions/v1")
+    end
+
+    def flex_enable_item(item_id)
+      write(:post, "/flex/sites/MLB/items/#{item_id}/v2", {})
+    end
+
+    # Campanha do vendedor (desconto em %; o ML aceita até 14 dias por campanha).
+    def create_seller_campaign(name:, start_date:, finish_date:)
+      write(:post, "/seller-promotions/promotions", { app_version: "v2" },
+            { promotion_type: "SELLER_CAMPAIGN", sub_type: "FLEXIBLE_PERCENTAGE", name: name, start_date: start_date, finish_date: finish_date })
+    end
+
+    # Custo do frete grátis estimado para um pacote, antes de existir o anúncio: dimensions "AxLxC,gramas".
+    def shipping_free_estimate(seller_id, dimensions:, item_price:, listing_type_id:)
+      get("/users/#{seller_id}/shipping_options/free",
+          dimensions: dimensions, item_price: item_price, listing_type_id: listing_type_id, mode: "me2", condition: "new", verbose: true)
+    end
+
     # --- Publicidade (Product Ads) ---
 
     ADS_METRICS = %w[

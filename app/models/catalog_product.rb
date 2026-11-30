@@ -13,6 +13,7 @@ class CatalogProduct < ApplicationRecord
   belongs_to :company
   belongs_to :created_by, class_name: "User", optional: true
   has_many :assets, -> { order(:position, :id) }, class_name: "CatalogProductAsset", dependent: :delete_all
+  has_many :publications, class_name: "CatalogPublication", dependent: :delete_all
 
   validates :kind, inclusion: { in: KINDS }
   validates :status, inclusion: { in: STATUSES }

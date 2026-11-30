@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -154,6 +154,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_050000) do
     t.index ["company_id", "erp_key", "erp_id"], name: "index_catalog_products_on_erp", unique: true, where: "(erp_id IS NOT NULL)"
     t.index ["company_id"], name: "index_catalog_products_on_company_id"
     t.index ["created_by_id"], name: "index_catalog_products_on_created_by_id"
+  end
+
+  create_table "catalog_publications", force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.bigint "catalog_product_id", null: false
+    t.string "channel", default: "mercado_livre", null: false
+    t.uuid "ml_account_id"
+    t.string "status", default: "rascunho", null: false
+    t.jsonb "data", default: {}, null: false
+    t.jsonb "results", default: {}, null: false
+    t.jsonb "promotion_result", default: {}, null: false
+    t.uuid "created_by_id"
+    t.uuid "published_by_id"
+    t.datetime "published_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["catalog_product_id", "channel"], name: "index_catalog_publications_on_catalog_product_id_and_channel"
+    t.index ["company_id"], name: "index_catalog_publications_on_company_id"
   end
 
   create_table "companies", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1420,6 +1438,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_050000) do
   add_foreign_key "catalog_product_assets", "catalog_products", on_delete: :cascade
   add_foreign_key "catalog_products", "companies", on_delete: :cascade
   add_foreign_key "catalog_products", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "catalog_publications", "catalog_products", on_delete: :cascade
+  add_foreign_key "catalog_publications", "companies", on_delete: :cascade
+  add_foreign_key "catalog_publications", "ml_accounts", on_delete: :nullify
+  add_foreign_key "catalog_publications", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "catalog_publications", "users", column: "published_by_id", on_delete: :nullify
   add_foreign_key "finance_entries", "ml_accounts", on_delete: :cascade
   add_foreign_key "finance_entries", "users", on_delete: :nullify
   add_foreign_key "fixed_expenses", "companies", on_delete: :cascade

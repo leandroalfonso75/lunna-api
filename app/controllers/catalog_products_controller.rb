@@ -307,7 +307,7 @@ class CatalogProductsController < ApplicationController
       "components_info" => components_info(p),
       "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : nil,
       # anúncios vinculados ao produto, por canal de venda (28/11/2026)
-      "channels" => p.from_erp? ? Catalog::ChannelListings.call(Current.company, p) : nil,
+      "channels" => Catalog::ChannelListings.call(Current.company, p), # também os produtos do Lunna (Anunciar, 30/11/2026)
       "erp_name" => p.from_erp? ? (p.erp_key == "olist" ? "Olist" : p.erp_key) : nil,
       "images_info" => p.from_erp? ? nil : images_info(p)
     )

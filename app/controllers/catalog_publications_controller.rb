@@ -1,0 +1,206 @@
+# "Anunciar / Publicar" (30/11/2026): publicação de um produto do Lunna num canal de venda (hoje o Mercado Livre).
+# Escopo: Current.company. Ler: membros; mexer e publicar: admin. Nada vai ao ML antes do clique em Publicar com
+# confirmação; antes disso o ML só é lido (categorias, campos da categoria, buscas, tarifas, validador /items/validate).
+#   GET   /api/catalog_products/:id/publication?channel=   → rascunho do produto no canal (cria com o que o produto tem; peek=1 não cria)
+#   POST  /api/catalog_products/:id/publication            → novo rascunho (depois de uma publicação concluída) (admin)
+#   GET   /api/catalog_publications/:id                    → rascunho + conferência + andamento da publicação
+#   PATCH /api/catalog_publications/:id                    → salva o rascunho (admin)
+#   GET   /api/catalog_publications/:id/categories?q=      → categorias sugeridas pelo ML
+#   POST  /api/catalog_publications/:id/category           → escolhe a categoria (guarda os campos dela) (admin)
+#   POST  /api/catalog_publications/:id/titles             → "Sugerir títulos" (IA; only_empty) (admin)
+#   GET   /api/catalog_publications/:id/sheet?quantity=    → "Baixar modelo de planilha de anúncios" (.xlsx)
+#   POST  /api/catalog_publications/:id/sheet              → "Fazer upload da planilha de anúncios": prévia (não grava) (admin)
+#   POST  /api/catalog_publications/:id/validate           → confere no validador do ML, sem criar nada (admin)
+#   POST  /api/catalog_publications/:id/publish            → publica (admin; confirm: true; só sem pendências)
+#   POST  /api/catalog_publications/:id/promotion          → tenta de novo a promoção dos anúncios publicados (admin)
+class CatalogPublicationsController < ApplicationController
+  before_action :require_admin!, except: [ :for_product, :show, :categories, :sheet ]
+  before_action :set_product, only: [ :for_product, :create ]
+  before_action :set_publication, except: [ :for_product, :create ]
+
+  rescue_from Ml::OAuth::Error do
+    render_errors([ "A conta do Mercado Livre precisa ser autorizada de novo." ], status: :unprocessable_content)
+  end
+
+  def for_product
+    channel = params[:channel].presence || "mercado_livre"
+    return render_errors([ "Canal de venda desconhecido." ], status: :unprocessable_content) unless CatalogPublication::CHANNELS.key?(channel)
+
+    pub = @product.publications.where(channel: channel).where.not(status: "publicado").order(:id).last
+    pub ||= @product.publications.where(channel: channel).order(:id).last if params[:last] == "1"
+    # peek=1: só os canais e o produto (tela de escolha do canal), sem criar o rascunho
+    pub ||= new_draft(channel) if Current.user&.admin? && params[:peek] != "1"
+    return render json: { publication: nil, context: context_json(Catalog::Publishing::Context.new(@product), nil) } unless pub
+
+    render json: payload(pub)
+  end
+
+  def create
+    channel = params[:channel].presence || "mercado_livre"
+    if @product.publications.where(channel: channel, status: %w[rascunho erro parcial publicando]).exists?
+      return render_errors([ "Já há um rascunho de publicação deste produto neste canal." ], status: :unprocessable_content)
+    end
+
+    render json: payload(new_draft(channel)), status: :created
+  end
+
+  def show = render(json: payload(@pub))
+
+  def update
+    return locked unless @pub.editable?
+
+    data = CatalogPublication.clean(params.to_unsafe_h["data"].to_h, @pub.catalog_product, @pub.data)
+    @pub.update!(data: data, ml_account_id: data["account_id"].presence || @pub.ml_account_id)
+    render json: payload(@pub)
+  end
+
+  def categories
+    client = Catalog::Publishing::MlClientFor.call(@pub) or return no_account
+    q = params[:q].presence || @pub.listings.first&.dig("title").presence || @pub.catalog_product.name
+    render json: { categories: Catalog::Publishing::Category.suggest(client, q) }
+  rescue Ml::Client::Error => e
+    render_errors([ "Não foi possível consultar as categorias no Mercado Livre: #{e.message.first(160)}" ], status: :bad_gateway)
+  end
+
+  def category
+    return locked unless @pub.editable?
+
+    client = Catalog::Publishing::MlClientFor.call(@pub) or return no_account
+    cat = Catalog::Publishing::Category.load(client, params[:category_id].to_s.strip)
+    return render_errors([ "Esta categoria não aceita anúncios; escolha uma mais específica." ], status: :unprocessable_content) unless cat["listing_allowed"]
+
+    data = @pub.data.merge("category" => cat)
+    # eixos das variações: o campo do ML com o mesmo nome (ou o palpite) quando a categoria tem
+    ids = cat["attributes"].map { |a| a["id"] }
+    data["variation_attributes"] = Array(@pub.catalog_product.variation_axes).to_h do |axis|
+      current = data.dig("variation_attributes", axis)
+      by_name = cat["attributes"].find { |a| Catalog::Publishing::MlPayload.norm(a["name"]) == Catalog::Publishing::MlPayload.norm(axis) }&.dig("id")
+      [ axis, ids.include?(current) ? current : (by_name || current) ]
+    end.compact
+    @pub.update!(data: data)
+    render json: payload(@pub)
+  rescue Ml::Client::NotFound
+    render_errors([ "Categoria não encontrada no Mercado Livre." ], status: :unprocessable_content)
+  rescue Ml::Client::Error => e
+    render_errors([ "Não foi possível ler a categoria no Mercado Livre: #{e.message.first(160)}" ], status: :bad_gateway)
+  end
+
+  def titles
+    return locked unless @pub.editable?
+
+    result = Catalog::Publishing::Titles.call(@pub, user: Current.user, only_empty: ActiveModel::Type::Boolean.new.cast(params[:only_empty]) != false)
+    render json: result
+  rescue Catalog::Publishing::Titles::Error => e
+    render_errors([ e.message ], status: :unprocessable_content)
+  end
+
+  def sheet
+    ctx = Catalog::Publishing::Context.new(@pub.catalog_product)
+    qty = params[:quantity].presence&.to_i&.clamp(1, CatalogPublication::MAX_LISTINGS)
+    name = "anuncios-#{@pub.catalog_product.sku.presence || @pub.catalog_product.id}.xlsx".gsub(/[^\w.-]/, "-")
+    send_data Catalog::Publishing::Sheet.template(@pub, ctx, quantity: qty), filename: name, disposition: "attachment",
+              type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  end
+
+  def upload_sheet
+    m = params[:data].to_s.match(/\Adata:[^;]*;base64,(.+)\z/m)
+    return render_errors([ "Envie o arquivo .xlsx da planilha de anúncios." ], status: :unprocessable_content) unless m
+
+    bytes = Base64.decode64(m[1])
+    return render_errors([ "Planilha maior que 5 MB." ], status: :unprocessable_content) if bytes.bytesize > 5.megabytes
+
+    render json: Catalog::Publishing::Sheet.parse(bytes, @pub, Catalog::Publishing::Context.new(@pub.catalog_product))
+  end
+
+  def validate
+    return no_account unless @pub.ml_account
+
+    client = Catalog::Publishing::MlClientFor.call(@pub) or return no_account
+    render json: Catalog::Publishing::Validation.call(@pub, client)
+  rescue Ml::Client::Error => e
+    render_errors([ "Não foi possível conferir no Mercado Livre: #{Catalog::Publishing::MlErrors.from_error(e)}" ], status: :bad_gateway)
+  end
+
+  def publish
+    unless ActiveModel::Type::Boolean.new.cast(params[:confirm]) == true
+      return render_errors([ "Confirmação obrigatória: envie confirm=true para publicar no Mercado Livre." ], status: :unprocessable_content)
+    end
+
+    @pub.with_lock do
+      return render_errors([ "A publicação já está em andamento." ], status: :unprocessable_content) if @pub.status == "publicando"
+      return render_errors([ "Esta publicação já foi concluída." ], status: :unprocessable_content) if @pub.status == "publicado"
+
+      checks = Catalog::Publishing::Checks.call(@pub, Catalog::Publishing::Context.new(@pub.catalog_product))
+      return render(json: { errors: [ "Há pendências na conferência." ], checks: checks.as_json }, status: :unprocessable_content) unless checks.ok?
+
+      @pub.update!(status: "publicando", published_by: Current.user, ml_account_id: @pub.data["account_id"])
+    end
+    Catalog::PublishJob.perform_later(@pub.id)
+    render json: payload(@pub.reload), status: :accepted
+  end
+
+  def promotion
+    return render_errors([ "Nada publicado ainda." ], status: :unprocessable_content) unless %w[publicado parcial].include?(@pub.status)
+
+    Catalog::PublicationPromotionJob.perform_later(@pub.id, 1)
+    render json: payload(@pub), status: :accepted
+  end
+
+  private
+
+  def new_draft(channel)
+    ctx = Catalog::Publishing::Context.new(@product)
+    data = Catalog::Publishing::Prefill.call(@product, ctx)
+    @product.publications.create!(company: Current.company, channel: channel, data: data, ml_account_id: data["account_id"], created_by: Current.user)
+  end
+
+  def set_product
+    @product = Current.company.catalog_products.find(params[:id])
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Produto não encontrado." ], status: :not_found)
+  end
+
+  def set_publication
+    @pub = Current.company.catalog_publications.find(params[:id])
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Publicação não encontrada." ], status: :not_found)
+  end
+
+  def locked = render_errors([ "A publicação já foi enviada; não dá para mudar este rascunho." ], status: :unprocessable_content)
+  def no_account = render_errors([ "Escolha uma conta do Mercado Livre conectada." ], status: :unprocessable_content)
+
+  def payload(pub)
+    ctx = Catalog::Publishing::Context.new(pub.catalog_product)
+    { publication: { id: pub.id, channel: pub.channel, status: pub.status, data: pub.data, results: pub.results.except(Catalog::Publishing::Publisher::PICTURES_KEY),
+                     promotion_result: pub.promotion_result, published_at: pub.published_at, updated_at: pub.updated_at,
+                     checks: Catalog::Publishing::Checks.call(pub, ctx).as_json },
+      context: context_json(ctx, pub) }
+  end
+
+  def context_json(ctx, pub)
+    p = ctx.product
+    { product: { id: p.id, name: p.name, kind: p.kind, sku: p.sku, source: p.source, erp_id: p.erp_id, brand: p.brand, model: p.model,
+                 variation_axes: p.variation_axes, condition: p.condition, cost: ctx.cost_for(ctx.slots.first[:key]) },
+      slots: ctx.slots.map do |s|
+        pics = ctx.photos_for(s[:key])
+        { key: s[:key], name: s[:name], sku: s[:sku], gtin: s[:gtin], stock: ctx.stock_for(s[:key]), cost: ctx.cost_for(s[:key]),
+          photos: pics.size, cover_id: pics.first&.id }
+      end,
+      channels: ctx.channels, flex_available: pub ? flex_available(pub) : nil,
+      listing_types: CatalogPublication::LISTING_TYPE_LABELS, max_listings: CatalogPublication::MAX_LISTINGS,
+      company: { min_margin_pct: Current.company.min_margin_pct.to_f } }
+  end
+
+  # Flex só aparece habilitado se a conta tem a assinatura ativa no ML (consulta guardada por 6 h; sem resposta: nil)
+  def flex_available(pub)
+    account = pub.ml_account || Current.company.ml_accounts.first
+    return nil unless account&.status == "active"
+
+    Rails.cache.fetch([ "ml-flex-available", account.id ], expires_in: 6.hours) do
+      client = Catalog::Publishing::MlClientFor.call(pub)
+      Array(client&.flex_subscriptions(account.seller_id)).any? { |s| s["mode"].to_s.upcase == "FLEX" && s["status"] == "in" }
+    end
+  rescue StandardError
+    nil
+  end
+end

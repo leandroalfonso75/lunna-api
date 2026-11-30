@@ -1,0 +1,177 @@
+# "Anunciar / Publicar" (30/11/2026): conferência antes de publicar. O botão Publicar só libera sem pendências.
+#   pending: o que impede a publicação (com a seção da tela onde corrigir); warnings: avisos que não impedem.
+module Catalog
+  module Publishing
+    module Checks
+      TITLE_MAX = 60
+      LINK = %r{https?://|www\.|\b[\w-]+\.(com|net|org|br|io|shop|store)(\.br)?\b}i
+      EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/
+      PHONE = /(\(?\b\d{2}\)?\s?)?\b9?\d{4}[-\s]?\d{4}\b/
+      EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/
+
+      Result = Struct.new(:pending, :warnings, keyword_init: true) do
+        def ok? = pending.empty?
+        def as_json(*) = { ok: ok?, pending: pending, warnings: warnings }
+      end
+
+      module_function
+
+      def call(pub, ctx)
+        pending = []
+        warnings = []
+        add = ->(section, msg) { pending << { section: section, message: msg } }
+        warn = ->(section, msg) { warnings << { section: section, message: msg } }
+        d = pub.data
+
+        account_checks(pub, ctx, add)
+        category = d["category"].to_h
+        add.("categoria", "Escolha a categoria do Mercado Livre.") if category["id"].blank?
+        listing_checks(d, ctx, category, add, warn)
+        description_checks(d["description"].to_s, add)
+        package_checks(d["package"].to_h, add)
+        warranty_checks(d["warranty"].to_h, add)
+        attribute_checks(pub, ctx, category, add)
+        regulatory_checks(d["regulatory"].to_h, category, add)
+        promotion_checks(d["promotion"].to_h, add)
+        photo_and_stock_checks(ctx, add, warn)
+
+        Result.new(pending: pending, warnings: warnings)
+      end
+
+      def account_checks(pub, ctx, add)
+        account = ctx.accounts.find { |a| a.id == pub.data["account_id"] }
+        return add.("conta", "Conecte uma conta do Mercado Livre em Configurações › Contas.") if ctx.accounts.empty?
+        return add.("conta", "Escolha a conta do Mercado Livre.") unless account
+        return add.("conta", "A conta #{account.nickname} precisa ser autorizada de novo no Mercado Livre.") unless account.status == "active"
+
+        add.("conta", "A autorização da conta #{account.nickname} não permite criar anúncios (falta o escopo de escrita).") unless Context.write_scope?(account)
+      end
+
+      def listing_checks(d, ctx, category, add, warn)
+        listings = Array(d["listings"])
+        return add.("anuncios", "Informe ao menos 1 anúncio.") if listings.empty?
+
+        max = (category["max_title_length"].presence || TITLE_MAX).to_i.clamp(1, TITLE_MAX)
+        seen_titles = {}
+        ean_owner = {} # EAN => slot (o mesmo EAN não pode valer para variações diferentes)
+        listings.each_with_index do |l, i|
+          n = "Anúncio #{i + 1}"
+          title = l["title"].to_s.squish
+          if title.blank? then add.("anuncios", "#{n}: escreva o título.")
+          elsif title.length > max then add.("anuncios", "#{n}: título com #{title.length} caracteres (máximo #{max}).")
+          end
+          norm = I18n.transliterate(title.downcase).gsub(/[^a-z0-9 ]/, " ").squish
+          if norm.present? && seen_titles[norm]
+            add.("anuncios", "#{n}: título igual ao do anúncio #{seen_titles[norm]} (o Mercado Livre inativa anúncios duplicados).")
+          end
+          seen_titles[norm] ||= i + 1
+          add.("anuncios", "#{n}: informe o preço.") unless l["price"].to_f.positive?
+          add.("anuncios", "#{n}: escolha o tipo de anúncio.") unless CatalogPublication::LISTING_TYPES.key?(l["type"].to_s)
+
+          in_listing = {}
+          ctx.slots.each do |s|
+            label = s[:name].present? ? "#{n}, #{s[:name]}" : n
+            ean = l.dig("eans", s[:key]).to_s
+            next add.("anuncios", "#{label}: informe o EAN.") if ean.blank?
+            next add.("anuncios", "#{label}: EAN #{ean} inválido (dígito verificador não confere).") unless CatalogProduct.valid_gtin?(ean)
+
+            add.("anuncios", "#{label}: EAN #{ean} repetido em outra variação deste anúncio.") if in_listing[ean]
+            in_listing[ean] = true
+            if ean_owner[ean] && ean_owner[ean] != s[:key]
+              add.("anuncios", "#{label}: EAN #{ean} já usado em outra variação de outro anúncio.")
+            end
+            ean_owner[ean] ||= s[:key]
+          end
+        end
+        reused = listings.flat_map { |l| l["eans"].to_h.values }.tally.select { |_, c| c > 1 }.keys
+        warn.("anuncios", "Os mesmos EANs aparecem em mais de um anúncio: o Mercado Livre agrupa como o mesmo produto em condições de venda diferentes.") if reused.any?
+      end
+
+      def description_checks(text, add)
+        return add.("descricao", "Escreva a descrição.") if text.strip.blank?
+
+        add.("descricao", "A descrição tem marcação HTML (o Mercado Livre aceita só texto simples).") if text.match?(%r{</?(p|br|strong|b|i|em|ul|li|div|span|h[1-6])(\s[^>]*)?/?>}i)
+        add.("descricao", "A descrição tem link ou endereço de site (o Mercado Livre não permite).") if text.match?(LINK)
+        add.("descricao", "A descrição tem e-mail (o Mercado Livre não permite contatos).") if text.match?(EMAIL)
+        add.("descricao", "A descrição parece ter telefone (o Mercado Livre não permite contatos).") if text.gsub(/\d+[.,]\d+/, "").match?(PHONE)
+        add.("descricao", "A descrição tem emojis (use texto simples).") if text.match?(EMOJI)
+      end
+
+      def package_checks(p, add)
+        dims = %w[width height length]
+        add.("embalagem", "Informe largura, altura e comprimento da embalagem em centímetros inteiros.") unless dims.all? { |k| p[k].to_i.positive? }
+        add.("embalagem", "Informe o peso da embalagem (kg).") unless p["weight"].to_f.positive?
+        return unless p["extra"]
+
+        f = p["final"].to_h
+        unless dims.all? { |k| f[k].to_i.positive? } && f["weight"].to_f.positive?
+          add.("embalagem", "Com caixa/proteção extra, informe as medidas e o peso finais do pacote.")
+        end
+      end
+
+      def warranty_checks(w, add)
+        return add.("garantia", "Escolha o tipo de garantia.") unless CatalogPublication::WARRANTY_TYPES.include?(w["type"].to_s)
+        return if w["type"] == "sem"
+
+        add.("garantia", "Informe o prazo da garantia.") unless w["time"].to_i.positive?
+      end
+
+      # obrigatórios da categoria: os que o Lunna preenche sozinho (marca, modelo, EAN, SKU, condição, embalagem, eixos
+      # das variações) e os que o usuário preenche na tela
+      def attribute_checks(pub, ctx, category, add)
+        return if category["id"].blank?
+
+        filled = MlPayload.filled_attribute_ids(pub, ctx)
+        Array(category["attributes"]).select { |a| a["required"] }.each do |a|
+          next if filled.include?(a["id"]) || a["id"].to_s.match?(/ANVISA|CONAMA/)
+
+          add.("ficha", "Preencha \"#{a['name']}\" (obrigatório na categoria).")
+        end
+        axes = ctx.variations? ? Array(ctx.product.variation_axes) : []
+        axes.each do |axis|
+          add.("ficha", "Escolha o campo do Mercado Livre para a variação \"#{axis}\".") if pub.data.dig("variation_attributes", axis).blank?
+        end
+      end
+
+      def regulatory_checks(r, category, add)
+        ids = Array(category["attributes"]).map { |a| a["id"].to_s }
+        if ids.any? { |i| i.include?("ANVISA") } && r["anvisa"].blank? && !r["anvisa_na"]
+          add.("regulatorio", "Informe o registro/notificação na Anvisa ou marque \"não se aplica\".")
+        end
+        if ids.any? { |i| i.include?("CONAMA") } && r["conama"].blank? && !r["conama_na"]
+          add.("regulatorio", "Informe o Conama ou marque \"não se aplica\".")
+        end
+      end
+
+      def promotion_checks(pr, add)
+        return unless pr["active"]
+
+        pct = pr["percent"].to_f
+        add.("promocao", "Informe o desconto da promoção (de 5% a 80%).") unless pct >= 5 && pct < 80
+        today = Time.current.in_time_zone("America/Sao_Paulo").to_date
+        start = pr["start"].present? ? Date.iso8601(pr["start"]) : nil
+        add.("promocao", "Informe a data de início da promoção.") unless start
+        add.("promocao", "A promoção não pode começar antes de hoje.") if start && start < today
+        return unless pr["new_campaign"]
+
+        finish = pr["end"].present? ? Date.iso8601(pr["end"]) : nil
+        add.("promocao", "Informe a data de fim da nova campanha.") unless finish
+        add.("promocao", "O fim da campanha precisa ser depois do início.") if start && finish && finish < start
+      end
+
+      def photo_and_stock_checks(ctx, add, warn)
+        ctx.slots.each do |s|
+          label = s[:name].present? ? "Variação #{s[:name]}" : "Produto"
+          add.("fotos", "#{label}: sem foto aprovada (ao menos a capa).") if ctx.photos_for(s[:key]).empty?
+          stock = ctx.stock_for(s[:key])
+          add.("estoque", "#{label}: sem estoque no Lunna.") unless stock.to_f.positive?
+          add.("anuncios", "#{label}: sem SKU no produto.") if s[:sku].blank?
+        end
+        return unless ctx.variations? && Catalog::Images::Gallery.color_product?(ctx.product)
+
+        without = ctx.slots.reject { |s| ctx.photos.any? { |a| a.variation_key == s[:key] } }
+        warn.("fotos", "Variações sem foto própria (vão com as fotos gerais): #{without.map { |s| s[:name] }.join(', ')}.") if without.any?
+      end
+    end
+  end
+end
