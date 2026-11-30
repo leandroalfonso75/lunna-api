@@ -81,6 +81,10 @@ module Catalog
               el.except(:png_bytes).merge(png: path)
             end
           end
+          if full[:photo_bytes] # foto gerada (artes com pessoa)
+            File.binwrite(File.join(dir, "photo.img"), full.delete(:photo_bytes))
+            full[:photo] = File.join(dir, "photo.img")
+          end
           File.write(File.join(dir, "spec.json"), full.to_json)
           out = JSON.parse(exec_script!(ART3, "render", File.join(dir, "spec.json"), File.join(dir, "out.jpg")).lines.last.to_s)
           [ File.binread(File.join(dir, "out.jpg")), nil, Array(out["problems"]) ]
@@ -93,6 +97,15 @@ module Catalog
           File.binwrite(File.join(dir, "p.png"), png)
           exec_script!(ART3, "thumb", File.join(dir, "p.png"), File.join(dir, "t.jpg"), size.to_s)
           File.binread(File.join(dir, "t.jpg"))
+        end
+      end
+
+      # produto fino e inclinado na foto: endireitado (fica de pé) => png (o mesmo, se não precisar)
+      def straighten(png)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          exec_script!(ART3, "straighten", File.join(dir, "p.png"), File.join(dir, "s.png"))
+          File.binread(File.join(dir, "s.png"))
         end
       end
 

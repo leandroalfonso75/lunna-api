@@ -175,7 +175,7 @@ class CatalogProductsController < ApplicationController
       return render_errors([ "Anexe ao menos uma foto real do produto em Referências." ], status: :unprocessable_content)
     end
 
-    opts = params.permit(:white, :cenario, scenes: [], arts: [], variation_keys: []).to_h
+    opts = params.permit(:white, :cenario, :pessoas, scenes: [], arts: [], variation_keys: []).to_h
     # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
     opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
     start_images_job(@product, opts)

@@ -65,6 +65,7 @@ module Catalog
         @use_scenery = opts.fetch("cenario", true)
         # artes v3 (padrão): o diretor de arte projeta a galeria uma vez; cada alvo (produto/variação) recebe as páginas
         director = art_keys.any? && opts.fetch("diretor", true)
+        @people = ActiveModel::Type::Boolean.new.cast(opts["pessoas"]) == true # artes com pessoa (aprovado em 30/11/2026)
         @v3_pages = nil
         @v3_first = nil
         keys.flat_map do |key|
@@ -78,7 +79,7 @@ module Catalog
             pages = v3_plan(src, key, art_keys, opts["artes_qtd"])
             first = (@v3_first == :produto ? nil : @v3_first) == key
             pages.each_with_index do |pg, i|
-              next if pg["template"] == "compare" && !first
+              next if %w[compare person].include?(pg["template"]) && !first # comparação e pessoa: só na galeria do produto
 
               texts["v3_#{i}"] = pg.merge("review" => first)
             end
@@ -207,7 +208,7 @@ module Catalog
       def scenery
         return nil unless @use_scenery.nil? || @use_scenery
 
-        @scenery ||= @product.assets.find_by(kind: "fundo")&.data || begin
+        @scenery ||= @product.assets.find_by(kind: "fundo", name: "cenario-das-artes")&.data || begin
           prompt = "Fotografia publicitária quadrada, fotorrealista, do ambiente onde se usa este produto no dia a dia " \
                    "(#{[ @product.name, @product.category ].compact_blank.join(' · ')}). A superfície em primeiro plano fica VAZIA e " \
                    "ocupa a metade de baixo da imagem, como área livre para colocar um produto. Fundo bem desfocado, luz natural " \
@@ -253,9 +254,9 @@ module Catalog
         items = Array(@parts[key]).map { |pt| { sku: pt[:sku], name: pt[:label], qty: pt[:qty] } }
         corpus = ArtText.new(@product, variation: variation, kit_items: items).corpus
         with_photo = @product.variations.select { |v| @product.assets.where(kind: "referencia", variation_key: v["key"]).exists? || kit_components(v["key"]).any? }
-        @director = ArtDirector.new(@product, router: router, model: @config.check_model, corpus: corpus, kit: src.kit,
+        @director = ArtDirector.new(@product, router: router, model: @config.check_model, corpus: corpus, kit: src.kit, people: @people,
                                     variations: with_photo.map { |v| { key: v["key"], label: v["attrs"].to_h.values.join(" / ") } })
-        @v3_cutout = cutout_for({ key: key, src: src })
+        @v3_cutout = art_cutout_asset({ key: key, src: src }).data
         @v3_thumb = @tools.thumb(@v3_cutout)
         result = @director.plan(@v3_thumb, topics: topics.map { |t| ArtText::ARTS.dig(t, :label) }.compact, count: (qty || 6).to_i.clamp(3, 8))
         record("texto", { key: key, scene: "diretor" }, 1, model: @config.check_model, status: "conferida", cost: result.cost)
@@ -298,25 +299,110 @@ module Catalog
         variation = t[:key] && @product.variations.find { |v| v["key"] == t[:key] }
         spec["badge"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(" · ") if variation
         spec["palette"] = @v3_palette || @product.images_job["palette3"]
+        if page["template"] == "person"
+          photo = @product.assets.find_by(id: page["photo_asset_id"])
+          spec["photo_bytes"] = photo&.data
+          spec["person_kind"] = page.dig("person", "kind")
+          spec["labels"] = page.dig("person", "labels")
+          spec["ilustrativa"] = "Imagem ilustrativa"
+        end
         spec.compact
       end
 
       def variation_cutout(key)
-        rec = @product.assets.find_by(kind: "recorte", variation_key: key, name: "recorte-#{key}.png")
+        rec = @product.assets.find_by(kind: "recorte", variation_key: key, name: "recorte-arte-#{key}.png")
         return rec if rec
 
         src = source_for(key) or return nil
-        recorte_asset({ key: key, src: src })
+        art_cutout_asset({ key: key, src: src })
+      end
+
+      # recorte usado nas artes: produto fino e inclinado na foto fica de pé (menos espaço vazio; caixas das partes medidas
+      # nele); guardado à parte para a edição de texto redesenhar igual
+      def art_cutout_asset(t)
+        name = "recorte-arte#{t[:key] ? "-#{t[:key]}" : ''}.png"
+        rec = @product.assets.find_by(kind: "recorte", variation_key: t[:key], name: name)
+        src_id = t[:src].refs.first.id
+        return rec if rec && rec.source_asset_id == src_id && src_id
+
+        png = @tools.straighten(cutout_for(t))
+        rec ||= @product.assets.new(kind: "recorte", variation_key: t[:key], name: name)
+        rec.update!(mime: "image/png", data: png, origin: "recorte", position: 0, source_asset_id: src_id)
+        rec
+      end
+
+      # Arte com pessoa (molde "person"): a IA de imagem (Gemini 3 Pro Image) gera a pessoa/cena; se o produto aparece na
+      # mão, as fotos reais vão como referência e a conferência de fidelidade tem de aprovar (2 tentativas); reprovado,
+      # gera a cena sem o produto e o produto real entra recortado na arte. Conta no limite diário de cenas.
+      def person_photo(t, page)
+        pr = page["person"]
+        if @config.remaining_today <= 0
+          warn!("Limite diário de cenas atingido: a arte com pessoa ficou de fora.")
+          return nil
+        end
+
+        router
+        attempts = pr["shows_product"] ? [ true, false ] : [ false ] # 1 tentativa com o produto; reprovada, cena sem ele + produto real
+        attempts.each_with_index do |with_product, i|
+          prompt = person_prompt(pr, with_product)
+          refs = with_product ? t[:src].refs.first(MAX_REFS).map(&:data_url) : []
+          gen = record("cena", { key: t[:key], scene: "arte_pessoa" }, i + 1, model: @config.image_model)
+          bytes, mime, cost = begin
+            router.image(@config.image_model, prompt, refs)
+          rescue OpenRouter::Error => e
+            gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
+            next
+          end
+          gen.update!(cost_usd: cost)
+          add_cost(cost)
+          if with_product
+            result = checker.call(t[:src].refs.first, bytes, mime, color: Gallery.color_product?(@product))
+            record("conferencia", { key: t[:key], scene: "arte_pessoa" }, i + 1, model: @config.check_model, status: "conferida", cost: result.cost)
+            add_cost(result.cost)
+            unless result.approved
+              gen.update!(status: "descartada", error: result.check["motivo"].to_s.first(250))
+              next
+            end
+          end
+          gen.update!(status: "gerada")
+          return { bytes: bytes, mime: mime, with_product: with_product, generation: gen }
+        end
+        warn!("A arte com pessoa não foi gerada (a IA não devolveu uma imagem aprovada).")
+        nil
+      end
+
+      def person_prompt(pr, with_product)
+        base = "Fotografia publicitária fotorrealista, vertical, para anúncio de marketplace: #{pr['scene']}. " \
+               "Pessoa adulta comum, natural, gerada por IA (nunca uma pessoa famosa ou real), pele e mãos realistas, " \
+               "luz suave de estúdio. Sem nenhum texto, logotipo extra, marca d'água ou moldura."
+        if pr["kind"] == "antes_depois"
+          "#{base} A imagem é dividida ao meio na vertical, mesma pessoa e mesmo enquadramento: metade esquerda sem o " \
+            "resultado, metade direita com o resultado do produto (#{@product.name}), diferença realista e discreta."
+        elsif with_product
+          "#{base} A pessoa usa/segura o produto das fotos anexadas, que deve ficar IDÊNTICO às fotos (formato, cores, " \
+            "textos, logotipos, peças), visível e nítido."
+        else
+          "#{base} O produto NÃO aparece na imagem (ele será colocado depois); deixe a pessoa em pose natural de uso."
+        end
       end
 
       def art3(t)
-        rec = recorte_asset(t)
+        rec = art_cutout_asset(t)
         @v3_revised ||= {}
         idx = t[:scene].to_s.split("_").last
         page = t[:review] ? t[:page] : (@v3_revised[idx] || t[:page])
+        if page["template"] == "person"
+          photo = page["photo_asset_id"] && @product.assets.find_by(id: page["photo_asset_id"])
+          unless photo
+            got = person_photo(t, page) or return
+            photo = @product.assets.create!(kind: "fundo", mime: got[:mime], data: got[:bytes], origin: "ia", position: 0,
+                                            name: "pessoa-#{t[:scene]}#{t[:key] ? "-#{t[:key]}" : ''}")
+            page = page.merge("photo_asset_id" => photo.id, "inset" => !got[:with_product])
+          end
+        end
         jpg, _, problems = @tools.art3(rec.data, v3_spec(page, t))
         reviews = []
-        if t[:review] && @director
+        if t[:review] && @director && page["template"] != "person"
           V3_REVIEW_ROUNDS.times do
             revised, motivos, cost = @director.review(page.except("locate"), @tools.thumb(jpg, 900), problems)
             record("texto", { key: t[:key], scene: "revisao" }, 1, model: @config.check_model, status: "conferida", cost: cost)

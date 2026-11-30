@@ -355,10 +355,33 @@ def t_callouts(c, prod):
                 c.text((x + 20, ty), ln, f2, c.p["ink2"])
                 ty += int(s2 * 1.35)
             pt = it.get("point") or [300 if side == "L" else 700, 500]
-            tx, ty2 = box[0] + pt[0] * p.width / 1000, box[1] + pt[1] * p.height / 1000
+            tx, ty2 = snap(p, pt)
+            tx, ty2 = box[0] + tx, box[1] + ty2
             sx, sy = (x + cw, cy + h / 2) if side == "L" else (x, cy + h / 2)
             c.d.line([(sx, sy), (tx, ty2)], fill=c.p["ink2"], width=2)
             c.d.ellipse([tx - 9, ty2 - 9, tx + 9, ty2 + 9], fill=c.p["accent"], outline=WHITE, width=3)
+
+
+def snap(p, pt):
+    """Ponto (0-1000) -> pixel do produto mais próximo que é produto de verdade (alfa alto)."""
+    x, y = int(pt[0] * p.width / 1000), int(pt[1] * p.height / 1000)
+    a = p.getchannel("A")
+    x, y = min(max(x, 0), p.width - 1), min(max(y, 0), p.height - 1)
+    if a.getpixel((x, y)) > 128:
+        return x, y
+    best, dist = (x, y), None
+    step = max(2, min(p.width, p.height) // 80)
+    for r in range(step, max(p.width, p.height), step):
+        for dx in range(-r, r + 1, step):
+            for dy in (-r, r):
+                for (xx, yy) in ((x + dx, y + dy), (x + dy, y + dx)):
+                    if 0 <= xx < p.width and 0 <= yy < p.height and a.getpixel((xx, yy)) > 128:
+                        d = (xx - x) ** 2 + (yy - y) ** 2
+                        if dist is None or d < dist:
+                            best, dist = (xx, yy), d
+        if dist is not None:
+            return best
+    return best
 
 
 def zoom_circle(c, prod, box01, cx, cy, r, prod_box):
@@ -560,7 +583,72 @@ def t_whats_in(c, prod):
             ty += int(s * 1.25)
 
 
-TEMPLATES = {"hero": t_hero, "cards": t_cards, "callouts": t_callouts, "zoom": t_zoom, "numbers": t_numbers,
+def cover(img, w, h):
+    k = max(w / img.width, h / img.height)
+    img = img.resize((int(img.width * k) + 1, int(img.height * k) + 1), Image.LANCZOS)
+    x, y = (img.width - w) // 2, (img.height - h) // 3
+    return img.crop((x, y, x + w, y + h))
+
+
+def t_person(c, prod):
+    sp = c.spec
+    photo = load(sp["photo"]).convert("RGB")
+    kind = sp.get("person_kind", "uso")
+    if kind == "antes_depois":
+        # foto dividida ao meio (sem / com o produto), rótulos desenhados aqui
+        top = 0
+        c.img.paste(cover(photo, S, S).convert("RGBA"), (0, 0))
+        c.refresh()
+        c.d.line([(S // 2, 0), (S // 2, S)], fill=WHITE, width=5)
+        labels = sp.get("labels") or ["Sem", "Com"]
+        for i, lab in enumerate(labels[:2]):
+            f = font("SemiBold", 28)
+            w = f.getlength(lab) + 48
+            x = (S // 4 if i == 0 else 3 * S // 4) - w / 2
+            pill(c, x, M - 30, lab, WHITE, c.p["ink"], size=28, pad=24)
+        if sp.get("title"):
+            band_h = 230
+            veil = Image.new("RGBA", (S, band_h), (0, 0, 0, 0))
+            d = ImageDraw.Draw(veil)
+            for yy in range(band_h):
+                d.line([(0, yy), (S, yy)], fill=tup(c.p["bg1"]) + (int(235 * yy / band_h),))
+            c.img.alpha_composite(veil, (0, S - band_h))
+            c.refresh()
+            f, ls, s2 = fit(sp["title"], "Bold", 54, 36, S - 2 * M - 260, 2)
+            ty = S - 40 - len(ls) * int(s2 * 1.1) - 30
+            for ln in ls:
+                c.text((M, ty), ln, f, c.p["ink"])
+                ty += int(s2 * 1.1)
+        p = fit_img(prod, 200, 300)
+        place(c, p, S - M - p.width, S - M - p.height - 30, shadow=False)
+    else:
+        # pessoa usando o produto: foto à direita, texto à esquerda sobre a paleta do produto
+        pw = 700
+        c.img.paste(cover(photo, pw, S).convert("RGBA"), (S - pw, 0))
+        fade = Image.new("RGBA", (260, S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(fade)
+        for xx in range(260):
+            d.line([(xx, 0), (xx, S)], fill=tup(c.p["bg1"]) + (int(255 * (1 - xx / 260) ** 1.6),))
+        c.img.alpha_composite(fade, (S - pw, 0))
+        c.refresh()
+        y = heading(c, M, M + 20, S - pw - M - 20, title_size=62, max_lines=4)
+        tags = sp.get("tags", [])[:3]
+        ty = y + 30
+        for t in tags:
+            pill(c, M, ty, t, WHITE, c.p["ink"], size=24, dot=c.p["accent"])
+            ty += 64
+        if sp.get("inset", True):
+            p = fit_img(prod, S - pw - M - 40, S - ty - M - 60)
+            if p.height > 140:
+                place(c, p, M + (S - pw - M - 40 - p.width) / 2, S - M - p.height - 30)
+    f = font("Medium", 18)
+    txt = sp.get("ilustrativa") or "Imagem ilustrativa"
+    w = f.getlength(txt) + 24
+    card(c, (S - w - 24, S - 52, S - 24, S - 22), radius=15, fill=(255, 255, 255, 215))
+    c.text((S - w - 12, S - 49), txt, f, c.p["ink2"], check=False)
+
+
+TEMPLATES = {"person": t_person, "hero": t_hero, "cards": t_cards, "callouts": t_callouts, "zoom": t_zoom, "numbers": t_numbers,
              "compare": t_compare, "measures": t_measures, "whats_in": t_whats_in}
 
 
@@ -597,6 +685,58 @@ def cmd_render(spec_path, out):
     print(json.dumps({"problems": sorted(set(PROBLEMS))}, ensure_ascii=False))
 
 
+def axis_angle(prod):
+    small = prod.getchannel("A").copy()
+    small.thumbnail((200, 200))
+    px = small.load()
+    pts = [(x, y) for y in range(small.height) for x in range(small.width) if px[x, y] > 128]
+    if len(pts) < 50:
+        return 0.0
+    mx = sum(q[0] for q in pts) / len(pts)
+    my = sum(q[1] for q in pts) / len(pts)
+    sxx = sum((q[0] - mx) ** 2 for q in pts)
+    syy = sum((q[1] - my) ** 2 for q in pts)
+    sxy = sum((q[0] - mx) * (q[1] - my) for q in pts)
+    return 0.5 * math.degrees(math.atan2(2 * sxy, sxx - syy))
+
+
+def upright(img):
+    """Produto fino fica de pé; das duas posições, a que mantém em cima a ponta que estava mais alta na foto."""
+    a = img.getchannel("A")
+    bb = a.point(lambda v: 255 if v > 128 else 0).getbbox()
+    if not bb:
+        return img
+    ty = bb[1]
+    row = [x for x in range(bb[0], bb[2]) if a.getpixel((x, ty)) > 128]
+    tx = row[len(row) // 2] if row else (bb[0] + bb[2]) / 2
+    ang = axis_angle(img)  # eixo principal em graus (0 = deitado)
+    best = None
+    for rot in (ang + 90, ang - 90):
+        r = img.rotate(rot, expand=True, resample=Image.BICUBIC)
+        # onde a ponta foi parar (rotação anti-horária em torno do centro, com a imagem expandida)
+        t = math.radians(rot)
+        dx, dy = tx - img.width / 2, ty - img.height / 2
+        ny = -math.sin(t) * dx + math.cos(t) * dy + r.height / 2
+        if best is None or ny < best[0]:
+            best = (ny, r)
+    out = best[1]
+    return out.crop(out.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox() or (0, 0, out.width, out.height))
+
+
+def cmd_straighten(src, out):
+    img = load(src)
+    st = straighten(img)
+    if st is not img:
+        major, minor = max(st.size), min(st.size)
+        if major / max(minor, 1) >= 2.0:  # fino: fica de pé, com a ponta que estava mais alta na foto continuando em cima
+            st = upright(img)
+            st.save(out, "PNG")
+            print(json.dumps({"changed": True}))
+            return
+    img.save(out, "PNG")
+    print(json.dumps({"changed": False}))
+
+
 def cmd_thumb(src, out, size="768"):
     img = load(src)
     img.thumbnail((int(size), int(size)))
@@ -611,4 +751,4 @@ def cmd_palette(png):
 
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:]
-    {"render": cmd_render, "palette": cmd_palette, "thumb": cmd_thumb}[cmd](*args)
+    {"render": cmd_render, "palette": cmd_palette, "thumb": cmd_thumb, "straighten": cmd_straighten}[cmd](*args)

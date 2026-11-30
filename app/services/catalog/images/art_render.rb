@@ -16,7 +16,7 @@ module Catalog
       end
 
       # Artes v3: onde ficam os textos editáveis de cada molde (item = [campo do texto, campo do detalhe])
-      V3_LISTS = { "hero" => [ "tags", nil, nil ], "cards" => %w[items title text], "callouts" => %w[callouts title text],
+      V3_LISTS = { "hero" => [ "tags", nil, nil ], "person" => [ "tags", nil, nil ], "cards" => %w[items title text], "callouts" => %w[callouts title text],
                    "zoom" => %w[zooms title text], "numbers" => %w[numbers value label], "measures" => %w[numbers value label],
                    "whats_in" => %w[items title text], "compare" => [ "compare", nil, nil ] }.freeze
 
@@ -63,7 +63,7 @@ module Catalog
         arte.merge!("titulo" => title, "apoio" => support, "editado" => true)
         parts = product.assets.where(id: Array(arte["partes"]), kind: "recorte").sort_by { |a| Array(arte["partes"]).index(a.id) }
         jpg, _color, problems = call(rec.data, arte, arte["tipo"] || asset.scene.to_s.delete_prefix("arte_"), accent: product.images_job["accent"],
-                                     background: product.assets.find_by(kind: "fundo")&.data, parts: parts)
+                                     background: product.assets.find_by(kind: "fundo", name: "cenario-das-artes")&.data, parts: parts)
         motivo = problems.any? ? "conferência da arte: #{problems.join('; ')}" : "texto editado por você"
         asset.update!(data: jpg, mime: "image/jpeg", review_status: "pendente",
                       check: asset.check.merge("arte" => arte, "aprovada" => problems.empty?, "motivo" => motivo, "problemas" => problems))
@@ -78,13 +78,20 @@ module Catalog
         spec["callouts"] = Array(spec["callouts"]).map { |c| (b = loc[c["part"]]) ? c.merge("point" => [ (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 ]) : c }
         spec["zooms"] = Array(spec["zooms"]).filter_map { |z| (b = loc[z["part"]]) ? z.merge("box" => b) : nil }
         spec["compare"] = Array(spec["compare"]).filter_map do |cmp|
-          vr = product.assets.find_by(kind: "recorte", variation_key: cmp["variation_key"], name: "recorte-#{cmp['variation_key']}.png") or next
+          vr = product.assets.find_by(kind: "recorte", variation_key: cmp["variation_key"], name: "recorte-arte-#{cmp['variation_key']}.png") ||
+               product.assets.find_by(kind: "recorte", variation_key: cmp["variation_key"], name: "recorte-#{cmp['variation_key']}.png") or next
           v = product.variations.find { |x| x["key"] == cmp["variation_key"] }
           { "png_bytes" => vr.data, "name" => v ? v["attrs"].to_h.map { |k, val| "#{k} #{val}" }.join(" · ") : cmp["variation_key"], "items" => cmp["items"] }
         end
         variation = asset.variation_key && product.variations.find { |v| v["key"] == asset.variation_key }
         spec["badge"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(" · ") if variation
         spec["palette"] = product.images_job["palette3"]
+        if page["template"] == "person"
+          spec["photo_bytes"] = product.assets.find_by(id: page["photo_asset_id"])&.data
+          spec["person_kind"] = page.dig("person", "kind")
+          spec["labels"] = page.dig("person", "labels")
+          spec["ilustrativa"] = "Imagem ilustrativa"
+        end
         jpg, _, problems = Tools.art3(rec.data, spec.compact)
         arte = page.merge("versao" => 3, "editado" => true).merge(v3_editable(page))
         motivo = problems.any? ? "conferência da arte: #{problems.join('; ')}" : "texto editado por você"

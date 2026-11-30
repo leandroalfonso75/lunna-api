@@ -25,7 +25,12 @@ module Catalog
       end
 
       def call(ref_asset, gen_bytes, gen_mime, color: false)
-        data, cost = @router.json(@model, PROMPT, [ ref_asset.data_url, "data:#{gen_mime};base64,#{Base64.strict_encode64(gen_bytes)}" ])
+        urls = [ ref_asset.data_url, "data:#{gen_mime};base64,#{Base64.strict_encode64(gen_bytes)}" ]
+        data, cost = @router.json(@model, PROMPT, urls)
+        if data.blank? # resposta sem JSON: pergunta de novo uma vez (antes de reprovar por falta de resposta)
+          data, cost2 = @router.json(@model, PROMPT, urls)
+          cost = cost.to_f + cost2.to_f
+        end
         check = data.slice("textos_real", "textos_gerada", "pecas_real", "pecas_gerada", "textos_iguais", "pecas_iguais",
                            "formato_igual", "cor_igual", "motivo").merge("modelo" => @model)
         approved = data["aprovada"] == true

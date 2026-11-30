@@ -7,7 +7,8 @@
 module Catalog
   module Images
     class ArtDirector
-      TEMPLATES = %w[hero cards callouts zoom numbers compare measures whats_in].freeze
+      TEMPLATES = %w[hero cards callouts zoom numbers compare measures whats_in person].freeze
+      MAX_PEOPLE = 2 # artes com pessoa gerada pela IA por galeria (aprovado pelo dono em 30/11/2026)
       LIMITS = { "overline" => 32, "title" => 46, "subtitle" => 90, "tag" => 22, "item_title" => 34, "item_text" => 60,
                  "value" => 12, "label" => 28 }.freeze
 
@@ -16,7 +17,7 @@ module Catalog
         texto deste produto. As imagens anexadas são o produto REAL (recorte) — ele aparece em todas as artes.
         Regras: use SOMENTE os dados do produto abaixo (não invente características, números, compatibilidade, garantia,
         selos ou certificações); sem preço, contato, links; português do Brasil correto; tom vendedor, frases curtas;
-        NUNCA proponha pessoas nas imagens.
+        {pessoas}
         Se houver 2 ou mais variações com foto, uma das páginas DEVE ser "compare".
         Respeite os tamanhos: textos de itens com até 60 caracteres, frases completas.
         Projete de #{"{n}"} páginas, cada uma com UM destes moldes (varie; não repita molde, exceto "cards"):
@@ -31,12 +32,14 @@ module Catalog
         - "measures": régua com a medida principal ("measure": value, orientation "h" ou "v") + até 3 "numbers";
           só se houver medida nos dados;
         - "whats_in": o que vem na caixa / no kit (só se os itens estiverem nos dados).
+        {molde_pessoa}
         Em todas: "overline" (2 a 4 palavras, assunto da página), "title" (até 46 caracteres, benefício), "accent" (UMA
         palavra do título para ficar na cor de destaque, ou "line2" para a 2ª linha), "subtitle" opcional (um fato).
         Ícones possíveis: #{"{icons}"}.
         Responda só JSON: {"pages":[{"template":"","overline":"","title":"","accent":"","subtitle":"","tags":[],
         "items":[{"title":"","text":"","icon":""}],"numbers":[{"value":"","label":""}],"callouts":[{"part":"","title":"","text":""}],
-        "zooms":[{"part":"","title":"","text":""}],"measure":{"value":"","orientation":"h"},"compare":[{"variation_key":"","items":[""]}]}]}
+        "zooms":[{"part":"","title":"","text":""}],"measure":{"value":"","orientation":"h"},"compare":[{"variation_key":"","items":[""]}],
+        "person":{"kind":"uso","scene":"","shows_product":true,"labels":["",""]}}]}
       TXT
 
       REVIEW = <<~TXT.freeze
@@ -49,7 +52,18 @@ module Catalog
 
       Result = Struct.new(:pages, :warnings, :cost, keyword_init: true)
 
-      def initialize(product, router:, model:, corpus:, variations:, kit: false)
+      PEOPLE_OFF = "NUNCA proponha pessoas nas imagens."
+      PEOPLE_ON = "OBRIGATÓRIO: inclua 1 ou 2 páginas com pessoa (molde \"person\"), as que mais despertam desejo: alguém " \
+                  "usando/segurando o produto e, para maquiagem/cuidados com resultado descrito nos dados, um antes e depois."
+      PERSON_TEMPLATE = <<~TXT.freeze
+        - "person": foto de uma pessoa adulta comum (gerada por IA, nunca uma pessoa famosa) — "person": kind "uso" (usando
+          ou segurando o produto; shows_product true se o produto aparece na mão) ou "antes_depois" (rosto/cabelo dividido ao
+          meio sem e com o resultado; labels = 2 rótulos curtos, ex.: "Sem base", "Com base"); "scene" = a cena em uma frase
+          (onde, fazendo o quê, luz), sem texto na imagem. Título curto de desejo; tags opcionais.
+      TXT
+
+      def initialize(product, router:, model:, corpus:, variations:, kit: false, people: false)
+        @people = people
         @product = product
         @router = router
         @model = model
@@ -61,6 +75,7 @@ module Catalog
       # => Result(pages: [page], warnings:, cost:)
       def plan(cutout_png, topics:, count: 6)
         prompt = PROMPT.sub("{n}", count.to_s).sub("{icons}", ArtText::ICONS.join(", "))
+                       .sub("{pessoas}", @people ? PEOPLE_ON : PEOPLE_OFF).sub("{molde_pessoa}", @people ? PERSON_TEMPLATE : "")
         extra = []
         extra << "Variações com foto: #{@variations.map { |v| "#{v[:key]} = #{v[:label]}" }.join('; ')}" if @variations.size >= 2
         extra << "É um KIT: o recorte mostra todos os itens juntos." if @kit
@@ -71,6 +86,8 @@ module Catalog
           clean = sanitize(pg)
           clean || (warnings << "Uma arte proposta (#{pg.is_a?(Hash) ? pg['template'] : '?'}) foi descartada: faltaram dados confirmados." && nil)
         end
+        people = 0
+        pages = pages.select { |pg| pg["template"] != "person" || (people += 1) <= MAX_PEOPLE }
         Result.new(pages: pages.first(count), warnings: warnings, cost: cost)
       end
 
@@ -89,6 +106,7 @@ module Catalog
       # o dado que precisa é descartado (nil).
       def sanitize(pg)
         return nil unless pg.is_a?(Hash) && TEMPLATES.include?(pg["template"])
+        return nil if pg["template"] == "person" && !@people
 
         t = pg["template"]
         title = txt(pg["title"], "title")
@@ -118,6 +136,16 @@ module Catalog
 
           { "variation_key" => cmp["variation_key"], "items" => Array(cmp["items"]).filter_map { |x| txt(x, "item_text") }.first(3) }
         end.uniq { |cmp| cmp["variation_key"] }.first(3)
+        if t == "person"
+          pr = pg["person"].is_a?(Hash) ? pg["person"] : {}
+          scene = pr["scene"].to_s.strip.first(300)
+          return nil if scene.blank?
+
+          kind = pr["kind"] == "antes_depois" ? "antes_depois" : "uso"
+          page["person"] = { "kind" => kind, "scene" => scene, "shows_product" => kind == "uso" && pr["shows_product"] != false,
+                             "labels" => Array(pr["labels"]).filter_map { |x| txt(x, "tag") }.first(2) }
+          return nil if kind == "antes_depois" && page["person"]["labels"].size < 2
+        end
         required = { "cards" => -> { page["items"].size >= 2 }, "callouts" => -> { page["callouts"].size >= 2 },
                      "zoom" => -> { page["zooms"].size >= 1 }, "numbers" => -> { page["numbers"].size >= 2 },
                      "compare" => -> { page["compare"].size >= 2 }, "measures" => -> { page["measure"].present? },

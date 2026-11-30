@@ -54,7 +54,7 @@ RSpec.describe "/api/catalog_products/:id/images", type: :request do
     rec = product.assets.create!(kind: "recorte", mime: "image/png", data: "CUT", position: 0)
     art = product.assets.create!(kind: "foto", origin: "arte", review_status: "aprovada", scene: "arte_diferencial", source_asset_id: rec.id,
                                  check: { "arte" => { "titulo" => "Antigo", "itens" => [ { "texto" => "a", "detalhe" => "", "icone" => "bolt" } ] } }, mime: "image/jpeg", data: "x", position: 1)
-    product.assets.create!(kind: "fundo", mime: "image/png", data: "BG", position: 0)
+    product.assets.create!(kind: "fundo", mime: "image/png", data: "BG", name: "cenario-das-artes", position: 0)
     allow(Catalog::Images::Tools).to receive(:art).and_return([ "NOVA", [ 1, 2, 3 ], [] ])
 
     post "/api/catalog_product_assets/#{art.id}/art", params: { title: "Seca e modela", support: "Escova 1100 W", items: [ { text: "Bivolt", detail: "chave seletora" }, { text: "", detail: "" } ] },

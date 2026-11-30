@@ -25,7 +25,7 @@ module Catalog
       # cenário das artes (sem produto, sem texto): modelo de imagem barato basta
       def background_model = "google/gemini-2.5-flash-image"
       # onde fica cada característica no recorte (chamadas da arte de benefício): visão com coordenadas
-      def locate_model = "google/gemini-3.8-flash"
+      def locate_model = "google/gemini-3.1-pro-preview" # caixas mais justas nas partes (chamadas e lupas)
       def daily_limit = company.image_daily_limit.to_i
 
       def key
