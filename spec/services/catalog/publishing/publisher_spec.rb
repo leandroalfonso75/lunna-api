@@ -4,23 +4,18 @@ require "rails_helper"
 RSpec.describe Catalog::Publishing::Publisher do
   # Cliente do ML de mentira: guarda o que seria enviado e responde como o ML.
   class FakeMlClient
-    attr_reader :created, :uploads, :descriptions, :joined, :campaigns, :flex
-    attr_accessor :fail_titles, :tags, :status, :offers, :by_sku, :multiget, :fee
+    attr_reader :created, :uploads, :descriptions, :flex
+    attr_accessor :fail_titles, :tags, :by_sku, :multiget
 
     def initialize
       @created = []
       @uploads = []
       @descriptions = []
-      @joined = []
-      @campaigns = []
       @flex = []
       @fail_titles = []
       @tags = [ "user_product_seller" ]
-      @status = "active"
-      @offers = []
       @by_sku = []
       @multiget = []
-      @fee = 20.0
     end
 
     def user(_id) = { "tags" => tags }
@@ -39,16 +34,6 @@ RSpec.describe Catalog::Publishing::Publisher do
     def flex_enable_item(id) = @flex << id
     def items_by_seller_sku(_seller, _sku) = by_sku
     def items_multiget(_ids) = multiget
-    def item_info(_id) = { "status" => status }
-    def item_promotions(_id) = offers
-    def listing_prices(price:, listing_type_id:, category_id:) = { "sale_fee_amount" => fee }
-    def shipping_free_estimate(*, **) = { "coverage" => { "all_country" => { "list_cost" => 15.0 } } }
-    def join_promotion(item_id, body) = @joined << [ item_id, body ]
-
-    def create_seller_campaign(name:, start_date:, finish_date:)
-      @campaigns << [ name, start_date, finish_date ]
-      { "id" => "C-MLB#{@campaigns.size}" }
-    end
   end
 
   let(:company) { create(:company, tax_pct: 10, fixed_expenses_pct: 3, min_margin_pct: 9) }
@@ -73,7 +58,7 @@ RSpec.describe Catalog::Publishing::Publisher do
       "variation_attributes" => { "Voltagem" => "VOLTAGE" },
       "package" => { "width" => 20, "height" => 12, "length" => 30, "weight" => 0.8, "extra" => true, "final" => { "width" => 25, "height" => 15, "length" => 35, "weight" => 1.1 } },
       "shipping" => { "free" => true, "flex" => true, "pickup" => false }, "warranty" => { "type" => "fabrica", "time" => 12, "unit" => "meses" },
-      "promotion" => { "active" => true, "percent" => 10, "start" => Date.current.iso8601, "new_campaign" => false } }
+      "promotion" => { "mode" => "margin", "no_automation" => false } }
   end
   let(:pub) { company.catalog_publications.create!(catalog_product: product, channel: "mercado_livre", status: "publicando", data: data, ml_account: account) }
 
@@ -140,49 +125,37 @@ RSpec.describe Catalog::Publishing::Publisher do
     expect(client.created.map { |b| b[:attributes].find { |a| a[:id] == "SELLER_SKU" }[:value_name] }).to eq(%w[SEC-220 SEC-127 SEC-220])
   end
 
-  describe Catalog::Publishing::Promotion do
-    before do
-      described_class.name # carrega
-      Catalog::Publishing::Publisher.call(pub, client: client)
-      pub.reload
-    end
+  it "promoção: grava as regras da seção Promoções em cada anúncio criado (margem ou valor; Não automatizar)" do
+    pub.update!(data: data.merge("promotion" => { "mode" => "margin", "min_margin_pct" => 12.0, "max_margin_pct" => 30.0, "no_automation" => false }))
+    described_class.call(pub, client: client)
+    settings = account.ml_promotion_settings.order(:item_id)
+    expect(settings.map(&:item_id)).to eq(%w[MLB1001 MLB1002 MLB1003 MLB1004])
+    expect(settings.first).to have_attributes(sku: "SEC-127", limit_mode: "margin", min_margin_pct: 12, max_margin_pct: 30, automation_enabled: true, min_price: nil)
+    expect(pub.reload.results.dig("a", "items", "v127", "promotion_rules")).to eq("ok")
 
-    it "entra na campanha do ML compatível com o preço final já calculado (preço × (1 − %))" do
-      client.offers = [ { "id" => "P-1", "type" => "DEAL", "status" => "candidate", "name" => "Black", "start_date" => (Date.current - 1).iso8601,
-                          "finish_date" => (Date.current + 5).iso8601, "min_discounted_price" => 150, "max_discounted_price" => 190 } ]
-      out = described_class.call(pub, client: client)
-      expect(out["state"]).to eq("done")
-      expect(client.joined.first).to eq([ "MLB1001", { promotion_id: "P-1", promotion_type: "DEAL", deal_price: 179.91 } ])
-      expect(out["items"]["MLB1001"]).to include("state" => "aplicada", "final_price" => 179.91)
-      # 219,90 × 0,9 = 197,91 fica acima do máximo da campanha: sem opção (criação não autorizada)
-      expect(out["items"]["MLB1003"]).to include("state" => "sem_opcao")
-      expect(out["items"]["MLB1003"]["message"]).to include("Black")
-    end
+    pub2 = company.catalog_publications.create!(catalog_product: product, status: "publicando", ml_account: account,
+                                                data: data.merge("promotion" => { "mode" => "price", "min_price" => 150.0, "max_price" => nil, "no_automation" => true }))
+    described_class.call(pub2, client: client)
+    expect(account.ml_promotion_settings.find_by(item_id: "MLB1005")).to have_attributes(limit_mode: "price", min_price: 150, max_price: nil, min_margin_pct: nil, automation_enabled: false)
+  end
 
-    it "sem campanha compatível e com autorização: cria campanhas de até 14 dias e entra" do
-      pub.update!(data: pub.data.deep_merge("promotion" => { "new_campaign" => true, "end" => (Date.current + 20).iso8601 }))
-      out = described_class.call(pub, client: client)
-      expect(client.campaigns.size).to eq(2)
-      expect(client.campaigns.first[1..]).to eq([ "#{Date.current.iso8601}T00:00:00", "#{(Date.current + 13).iso8601}T23:59:59" ])
-      expect(client.campaigns.last[1..]).to eq([ "#{(Date.current + 14).iso8601}T00:00:00", "#{(Date.current + 20).iso8601}T23:59:59" ])
-      expect(client.joined.map { |j| j[1][:promotion_id] }.uniq).to eq([ "C-MLB1" ])
-      expect(out["items"].values.map { |i| i["state"] }.uniq).to eq([ "aplicada" ])
-    end
+  it "promoção sem limites na tela: grava vazio (vale a margem padrão da empresa, como na seção Promoções)" do
+    pub.update!(data: data.merge("promotion" => { "mode" => "margin", "no_automation" => false }))
+    described_class.call(pub, client: client)
+    expect(account.ml_promotion_settings.first).to have_attributes(min_margin_pct: nil, max_margin_pct: nil, automation_enabled: true)
+  end
 
-    it "margem abaixo da mínima ou sem custo: não aplica e explica" do
-      client.fee = 90.0 # 179,91 − 60 − 90 − 15 frete − 18 imposto − 5,4 fixas < 0
-      out = described_class.call(pub, client: client)
-      expect(out["items"]["MLB1001"]["state"]).to eq("sem_margem")
-      expect(out["items"]["MLB1001"]["message"]).to match(/prejuízo|abaixo da mínima/)
-      expect(client.joined).to be_empty
-    end
+  it "fotos: só as escolhidas, na ordem do rascunho (a primeira é a capa); tirar não apaga do produto" do
+    pub.update!(data: data.merge("photos" => { "v127" => { "order" => [ cover.id, own127.id ], "off" => [] },
+                                               "v220" => { "order" => [ pending_photo.id, cover.id ], "off" => [] } }))
+    described_class.call(pub, client: client)
+    expect(client.created[0][:pictures]).to eq([ { id: "PIC-foto-#{cover.id}.png" }, { id: "PIC-foto-#{own127.id}.jpg" } ])
+    expect(client.created[1][:pictures]).to eq([ { id: "PIC-foto-#{pending_photo.id}.png" }, { id: "PIC-foto-#{cover.id}.png" } ]) # escolhida pelo usuário
 
-    it "anúncio ainda não ativo: espera a próxima tentativa" do
-      client.status = "under_review"
-      out = described_class.call(pub, client: client)
-      expect(out["state"]).to eq("waiting")
-      expect(out["items"]["MLB1001"]["state"]).to eq("aguardando")
-    end
+    ctx = Catalog::Publishing::Context.new(product, pub.tap { |x| x.data["photos"] = { "v127" => { "order" => [], "off" => [ cover.id ] } } })
+    expect(ctx.kept_for("v127")).to eq([ own127 ])
+    expect(ctx.candidates_for("v127")).to include(cover)
+    expect(product.assets.reload).to include(cover)
   end
 end
 

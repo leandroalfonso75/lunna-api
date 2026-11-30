@@ -16,7 +16,7 @@ module Catalog
       def initialize(pub, client)
         @pub = pub
         @client = client
-        @ctx = Context.new(pub.catalog_product)
+        @ctx = Context.new(pub.catalog_product, pub)
         @account = pub.ml_account
       end
 
@@ -44,6 +44,7 @@ module Catalog
           save(results)
         end
 
+        apply_promotion_rules(results)
         states = @pub.listings.map { |l| results.dig(l["key"], "status") }
         status = if states.all?("publicado") then "publicado" elsif states.include?("publicado") then "parcial" else "erro" end
         @pub.update!(status: status, results: results, published_at: (status == "erro" ? @pub.published_at : Time.current))
@@ -71,6 +72,26 @@ module Catalog
           end
           save(results)
           finish_item(item, results)
+        end
+      end
+
+      # Promoção: as mesmas regras da seção Promoções, gravadas em cada anúncio criado (MlPromotionSetting): margem
+      # mínima/máxima ou valor mínimo/máximo (vazio = padrão da empresa) e "Não automatizar". A rotina de promoções (com a
+      # recuperação e a conferência de hora em hora) cuida do resto quando a sincronização trouxer o anúncio.
+      def apply_promotion_rules(results)
+        pr = @pub.data["promotion"].to_h
+        mode = pr["mode"] == "price" ? "price" : "margin"
+        @pub.listings.each do |listing|
+          results.dig(listing["key"], "items").to_h.each do |slot_key, item|
+            next if item["id"].blank?
+
+            sku = slot_key == "anuncio" ? @ctx.slots.first[:sku] : @ctx.slots.find { |s| s[:key] == slot_key }&.dig(:sku)
+            setting = @account.ml_promotion_settings.find_or_initialize_by(item_id: item["id"])
+            setting.assign_attributes(sku: sku, limit_mode: mode, automation_enabled: !pr["no_automation"], updated_by: @pub.published_by,
+                                      min_margin_pct: mode == "margin" ? pr["min_margin_pct"] : nil, max_margin_pct: mode == "margin" ? pr["max_margin_pct"] : nil,
+                                      min_price: mode == "price" ? pr["min_price"] : nil, max_price: mode == "price" ? pr["max_price"] : nil)
+            item["promotion_rules"] = setting.save ? "ok" : setting.errors.full_messages.join(", ")
+          end
         end
       end
 

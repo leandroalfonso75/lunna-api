@@ -31,7 +31,8 @@ module Catalog
         end
         { "id" => cat["id"], "name" => cat["name"], "path" => Array(cat["path_from_root"]).map { |p| p["name"] }.join(" › "),
           "domain_id" => settings["catalog_domain"], "max_title_length" => settings["max_title_length"],
-          "listing_allowed" => settings["listing_allowed"] != false, "attributes" => attrs }
+          "listing_allowed" => settings["listing_allowed"] != false, "max_pictures_per_item" => settings["max_pictures_per_item"],
+          "max_pictures_per_item_var" => settings["max_pictures_per_item_var"], "attributes" => attrs }
       end
     end
   end

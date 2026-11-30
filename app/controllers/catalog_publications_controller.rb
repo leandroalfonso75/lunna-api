@@ -12,7 +12,6 @@
 #   POST  /api/catalog_publications/:id/sheet              → "Fazer upload da planilha de anúncios": prévia (não grava) (admin)
 #   POST  /api/catalog_publications/:id/validate           → confere no validador do ML, sem criar nada (admin)
 #   POST  /api/catalog_publications/:id/publish            → publica (admin; confirm: true; só sem pendências)
-#   POST  /api/catalog_publications/:id/promotion          → tenta de novo a promoção dos anúncios publicados (admin)
 class CatalogPublicationsController < ApplicationController
   before_action :require_admin!, except: [ :for_product, :show, :categories, :sheet ]
   before_action :set_product, only: [ :for_product, :create ]
@@ -95,7 +94,7 @@ class CatalogPublicationsController < ApplicationController
   end
 
   def sheet
-    ctx = Catalog::Publishing::Context.new(@pub.catalog_product)
+    ctx = Catalog::Publishing::Context.new(@pub.catalog_product, @pub)
     qty = params[:quantity].presence&.to_i&.clamp(1, CatalogPublication::MAX_LISTINGS)
     name = "anuncios-#{@pub.catalog_product.sku.presence || @pub.catalog_product.id}.xlsx".gsub(/[^\w.-]/, "-")
     send_data Catalog::Publishing::Sheet.template(@pub, ctx, quantity: qty), filename: name, disposition: "attachment",
@@ -109,7 +108,7 @@ class CatalogPublicationsController < ApplicationController
     bytes = Base64.decode64(m[1])
     return render_errors([ "Planilha maior que 5 MB." ], status: :unprocessable_content) if bytes.bytesize > 5.megabytes
 
-    render json: Catalog::Publishing::Sheet.parse(bytes, @pub, Catalog::Publishing::Context.new(@pub.catalog_product))
+    render json: Catalog::Publishing::Sheet.parse(bytes, @pub, Catalog::Publishing::Context.new(@pub.catalog_product, @pub))
   end
 
   def validate
@@ -130,20 +129,13 @@ class CatalogPublicationsController < ApplicationController
       return render_errors([ "A publicação já está em andamento." ], status: :unprocessable_content) if @pub.status == "publicando"
       return render_errors([ "Esta publicação já foi concluída." ], status: :unprocessable_content) if @pub.status == "publicado"
 
-      checks = Catalog::Publishing::Checks.call(@pub, Catalog::Publishing::Context.new(@pub.catalog_product))
+      checks = Catalog::Publishing::Checks.call(@pub, Catalog::Publishing::Context.new(@pub.catalog_product, @pub))
       return render(json: { errors: [ "Há pendências na conferência." ], checks: checks.as_json }, status: :unprocessable_content) unless checks.ok?
 
       @pub.update!(status: "publicando", published_by: Current.user, ml_account_id: @pub.data["account_id"])
     end
     Catalog::PublishJob.perform_later(@pub.id)
     render json: payload(@pub.reload), status: :accepted
-  end
-
-  def promotion
-    return render_errors([ "Nada publicado ainda." ], status: :unprocessable_content) unless %w[publicado parcial].include?(@pub.status)
-
-    Catalog::PublicationPromotionJob.perform_later(@pub.id, 1)
-    render json: payload(@pub), status: :accepted
   end
 
   private
@@ -170,9 +162,9 @@ class CatalogPublicationsController < ApplicationController
   def no_account = render_errors([ "Escolha uma conta do Mercado Livre conectada." ], status: :unprocessable_content)
 
   def payload(pub)
-    ctx = Catalog::Publishing::Context.new(pub.catalog_product)
+    ctx = Catalog::Publishing::Context.new(pub.catalog_product, pub)
     { publication: { id: pub.id, channel: pub.channel, status: pub.status, data: pub.data, results: pub.results.except(Catalog::Publishing::Publisher::PICTURES_KEY),
-                     promotion_result: pub.promotion_result, published_at: pub.published_at, updated_at: pub.updated_at,
+                     published_at: pub.published_at, updated_at: pub.updated_at,
                      checks: Catalog::Publishing::Checks.call(pub, ctx).as_json },
       context: context_json(ctx, pub) }
   end
@@ -188,7 +180,20 @@ class CatalogPublicationsController < ApplicationController
       end,
       channels: ctx.channels, flex_available: pub ? flex_available(pub) : nil,
       listing_types: CatalogPublication::LISTING_TYPE_LABELS, max_listings: CatalogPublication::MAX_LISTINGS,
-      company: { min_margin_pct: Current.company.min_margin_pct.to_f } }
+      photos: photos_json(ctx),
+      # vazio na promoção = estas margens (Configurações › Promoções), como na seção Promoções
+      company: { min_margin_pct: Current.company.min_margin_pct&.to_f, max_margin_pct: Current.company.max_margin_pct&.to_f },
+      max_pictures: ctx.max_pictures }
+  end
+
+  # Fotos do produto por variação: as escolhidas (na ordem; a primeira é a capa) e as tiradas desta publicação
+  def photos_json(ctx)
+    info = ->(a) { { id: a.id, name: a.name, origin: a.origin, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
+                     variation_key: a.variation_key, review_status: a.review_status, approved: ctx.approved?(a), clean: ctx.clean_cover?(a) } }
+    ctx.slots.map do |s|
+      kept = ctx.kept_for(s[:key])
+      { key: s[:key], name: s[:name], kept: kept.map(&info), off: (ctx.candidates_for(s[:key]) - kept).map(&info) }
+    end
   end
 
   # Flex só aparece habilitado se a conta tem a assinatura ativa no ML (consulta guardada por 6 h; sem resposta: nil)

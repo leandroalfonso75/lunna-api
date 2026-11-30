@@ -7,7 +7,9 @@
 #   description, technical_sheet [ {name, value} ], ml_attributes { ATTR_ID => { value_id, value_name } },
 #   variation_attributes { eixo => ATTR_ID }, package { width, height, length, weight, extra, final {...} },
 #   shipping { free, flex, pickup }, warranty { type, time, unit }, regulatory { anvisa, anvisa_na, conama, conama_na },
-#   promotion { active, percent, start, new_campaign, end }, notes
+#   promotion { mode (margin|price), min_margin_pct, max_margin_pct, min_price, max_price, no_automation } — as mesmas regras
+#     da seção Promoções (vazio = a margem padrão da empresa), gravadas nos anúncios publicados (MlPromotionSetting),
+#   quantity_set (o usuário já disse quantos anúncios vai publicar), photos { slot_key => { order: [ids], off: [ids] } }
 # slot = variação do produto (key dela) ou "_" no produto sem variações.
 #
 # results { listing_key => { status, error, items { slot_key => { id, permalink, status } }, started_at, finished_at } }
@@ -97,10 +99,19 @@ class CatalogPublication < ApplicationRecord
     end
     if raw.key?("promotion")
       pr = raw["promotion"].to_h
-      out["promotion"] = { "active" => bool(pr["active"]), "percent" => num(pr["percent"]), "start" => date(pr["start"]),
-                           "new_campaign" => bool(pr["new_campaign"]), "end" => date(pr["end"]) }
+      mode = pr["mode"].to_s == "price" ? "price" : "margin"
+      out["promotion"] = { "mode" => mode, "no_automation" => bool(pr["no_automation"]),
+                           "min_margin_pct" => mode == "margin" ? num(pr["min_margin_pct"]) : nil, "max_margin_pct" => mode == "margin" ? num(pr["max_margin_pct"]) : nil,
+                           "min_price" => mode == "price" ? money(pr["min_price"]) : nil, "max_price" => mode == "price" ? money(pr["max_price"]) : nil }
     end
-    out["notes"] = raw["notes"].to_s.strip.first(4000) if raw.key?("notes")
+    out["quantity_set"] = bool(raw["quantity_set"]) if raw.key?("quantity_set")
+    if raw.key?("photos")
+      out["photos"] = raw["photos"].to_h.slice(*keys).to_h do |k, v|
+        v = v.to_h
+        [ k, { "order" => Array(v["order"]).map(&:to_i).uniq.first(60), "off" => Array(v["off"]).map(&:to_i).uniq.first(60) } ]
+      end
+    end
+    out.delete("notes")
     out
   end
 

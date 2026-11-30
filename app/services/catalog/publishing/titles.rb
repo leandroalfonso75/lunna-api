@@ -29,7 +29,6 @@ module Catalog
         6. "Profissional", "original" e "premium" só se os dados disserem isso claramente.
         7. Sem preço, frete, promoção, "novo", estoque ou condição de venda; sem símbolos (! * / | - ,); sem tudo em maiúsculas.
         %<variation_rule>s
-        8. Siga também as orientações do vendedor, quando houver.
 
         Responda só JSON: {"titles":[{"title":"...","foco":"frase curta do foco"}]}
 
@@ -45,7 +44,7 @@ module Catalog
         @only_empty = only_empty
         @http = http
         @product = pub.catalog_product
-        @ctx = Context.new(@product)
+        @ctx = Context.new(@product, pub)
       end
 
       # => { titles: { listing_key => "título" }, rejected: [...], cost_usd: }
@@ -121,7 +120,6 @@ module Catalog
         lines << "Palavras-chave do cadastro (hipóteses, não medidas): #{p.keywords}" if p.keywords.present?
         lines << "Buscas medidas pelo Mercado Livre nesta categoria: #{trends.join(', ')}" if trends.any?
         lines << "Títulos já usados (não repetir): #{taken.join(' | ')}" if taken.any?
-        lines << "Orientações do vendedor: #{@pub.data['notes']}" if @pub.data["notes"].present?
         lines.join("\n")
       end
 

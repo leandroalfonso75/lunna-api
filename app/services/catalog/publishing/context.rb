@@ -4,29 +4,54 @@
 module Catalog
   module Publishing
     class Context
-      MAX_PICTURES = 10 # por variação (o ML aceita até 10 por variação e 12 por anúncio na maioria das categorias)
+      MAX_PICTURES = 10 # por anúncio/variação, quando a categoria não diz (o ML aceita 10 por variação e 12 por anúncio)
+      CLEAN_COVER = %w[recorte].freeze # origem das fotos de fundo limpo (recorte da foto real em fundo branco)
 
-      attr_reader :product, :company
+      attr_reader :product, :company, :pub
 
-      def initialize(product)
+      # pub: a publicação (ordem das fotos e as tiradas desta publicação ficam no rascunho)
+      def initialize(product, pub = nil)
         @product = product
         @company = product.company
+        @pub = pub
       end
 
       def slots = @slots ||= CatalogPublication.slots(product)
       def variations? = slots.first[:key] != CatalogPublication::SIMPLE_SLOT
 
-      # fotos que podem ir ao anúncio: as aprovadas (ou enviadas pelo usuário / vindas do ERP), na ordem da galeria
-      def photos
-        @photos ||= product.assets.select { |a| a.kind == "foto" && (a.review_status.nil? || a.review_status == "aprovada") }
-                           .sort_by { |a| [ a.position.to_i, a.id ] }
+      def max_pictures
+        cat = pub&.data.to_h["category"].to_h
+        (variations? ? cat["max_pictures_per_item_var"] : cat["max_pictures_per_item"]).presence&.to_i || MAX_PICTURES
       end
 
-      # fotos de uma variação: as dela primeiro, depois as gerais do produto
-      def photos_for(slot_key)
-        own = slot_key == CatalogPublication::SIMPLE_SLOT ? [] : photos.select { |a| a.variation_key == slot_key }
-        (own + photos.select { |a| a.variation_key.nil? }).first(MAX_PICTURES)
+      # todas as fotos do produto, na ordem da galeria (inclusive as que ainda aguardam aprovação)
+      def photos
+        @photos ||= product.assets.select { |a| a.kind == "foto" }.sort_by { |a| [ a.position.to_i, a.id ] }
       end
+
+      # fotos que podem ir para uma variação: as dela e as gerais do produto
+      def candidates_for(slot_key)
+        own = slot_key == CatalogPublication::SIMPLE_SLOT ? [] : photos.select { |a| a.variation_key == slot_key }
+        own + photos.select { |a| a.variation_key.nil? }
+      end
+
+      # fotos escolhidas para a variação, na ordem da publicação (a primeira é a capa). Sem escolha salva: as aprovadas (ou
+      # enviadas pelo usuário / vindas do ERP), as da variação primeiro. As que o usuário tirou não entram; foto nova
+      # (gerada depois) entra no fim, se aprovada.
+      def kept_for(slot_key)
+        cands = candidates_for(slot_key)
+        cfg = pub&.data.to_h.dig("photos", slot_key).to_h
+        order = Array(cfg["order"]).map(&:to_i)
+        off = Array(cfg["off"]).map(&:to_i)
+        by_id = cands.index_by(&:id)
+        chosen = order.filter_map { |id| by_id[id] unless off.include?(id) }
+        rest = cands.reject { |a| order.include?(a.id) || off.include?(a.id) || !approved?(a) }
+        chosen + rest
+      end
+
+      def photos_for(slot_key) = kept_for(slot_key).first(max_pictures)
+      def approved?(asset) = asset.review_status.nil? || asset.review_status == "aprovada"
+      def clean_cover?(asset) = CLEAN_COVER.include?(asset.origin.to_s) || asset.scene.to_s == "capa"
 
       def stock_info
         @stock_info ||= begin

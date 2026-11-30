@@ -143,26 +143,30 @@ module Catalog
         end
       end
 
+      # mesmas regras da seção Promoções: margem mínima/máxima OU valor mínimo/máximo (vazio = padrão da empresa)
       def promotion_checks(pr, add)
-        return unless pr["active"]
-
-        pct = pr["percent"].to_f
-        add.("promocao", "Informe o desconto da promoção (de 5% a 80%).") unless pct >= 5 && pct < 80
-        today = Time.current.in_time_zone("America/Sao_Paulo").to_date
-        start = pr["start"].present? ? Date.iso8601(pr["start"]) : nil
-        add.("promocao", "Informe a data de início da promoção.") unless start
-        add.("promocao", "A promoção não pode começar antes de hoje.") if start && start < today
-        return unless pr["new_campaign"]
-
-        finish = pr["end"].present? ? Date.iso8601(pr["end"]) : nil
-        add.("promocao", "Informe a data de fim da nova campanha.") unless finish
-        add.("promocao", "O fim da campanha precisa ser depois do início.") if start && finish && finish < start
+        if pr["mode"] == "price"
+          min, max = pr["min_price"], pr["max_price"]
+          add.("promocao", "O valor mínimo da promoção precisa ser maior que zero.") if min && min.to_f <= 0
+          add.("promocao", "O valor máximo precisa ser maior ou igual ao mínimo.") if min && max && max.to_f < min.to_f
+        else
+          min, max = pr["min_margin_pct"], pr["max_margin_pct"]
+          [ min, max ].compact.each { |v| add.("promocao", "Margem de promoção fora do intervalo (−100% a 100%).") unless v.to_f > -100 && v.to_f < 100 }
+          add.("promocao", "A margem máxima precisa ser maior ou igual à mínima.") if min && max && max.to_f < min.to_f
+        end
       end
 
       def photo_and_stock_checks(ctx, add, warn)
         ctx.slots.each do |s|
           label = s[:name].present? ? "Variação #{s[:name]}" : "Produto"
-          add.("fotos", "#{label}: sem foto aprovada (ao menos a capa).") if ctx.photos_for(s[:key]).empty?
+          kept = ctx.kept_for(s[:key])
+          add.("fotos", "#{label}: nenhuma foto para publicar (ao menos a capa).") if kept.empty?
+          if kept.first && %w[ia arte].include?(kept.first.origin.to_s)
+            warn.("fotos", "#{label}: a capa é uma cena ou arte; o Mercado Livre pede a capa com fundo limpo (branco).")
+          end
+          if kept.size > ctx.max_pictures
+            warn.("fotos", "#{label}: #{kept.size} fotos escolhidas; o Mercado Livre aceita até #{ctx.max_pictures} — vão as #{ctx.max_pictures} primeiras.")
+          end
           stock = ctx.stock_for(s[:key])
           add.("estoque", "#{label}: sem estoque no Lunna.") unless stock.to_f.positive?
           add.("anuncios", "#{label}: sem SKU no produto.") if s[:sku].blank?

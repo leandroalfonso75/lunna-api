@@ -359,12 +359,6 @@ module Ml
       write(:post, "/flex/sites/MLB/items/#{item_id}/v2", {})
     end
 
-    # Campanha do vendedor (desconto em %; o ML aceita até 14 dias por campanha).
-    def create_seller_campaign(name:, start_date:, finish_date:)
-      write(:post, "/seller-promotions/promotions", { app_version: "v2" },
-            { promotion_type: "SELLER_CAMPAIGN", sub_type: "FLEXIBLE_PERCENTAGE", name: name, start_date: start_date, finish_date: finish_date })
-    end
-
     # Custo do frete grátis estimado para um pacote, antes de existir o anúncio: dimensions "AxLxC,gramas".
     def shipping_free_estimate(seller_id, dimensions:, item_price:, listing_type_id:)
       get("/users/#{seller_id}/shipping_options/free",

@@ -196,21 +196,22 @@ Aprovado pelo dono depois do teste comparativo (`lunna/relatorios/teste-imagens-
 Botão "Anunciar" no Criar Produto com IA e na ficha do produto → `/produtos/anunciar/:id`.
 
 1. Canal: só os conectados (hoje o Mercado Livre, botão amarelo com o logo). Outro canal entra em `Catalog::Publishing::Context#channels`.
-2. Anúncios: quantidade e tabela (título com contador, preço, Clássico = gold_special / Premium = gold_pro, EAN por variação).
-   "Sugerir títulos" (IA, chave da plataforma, registrado em `catalog_image_generations` com finalidade `titulo`; o código
-   confere tamanho, repetidos e palavras repetidas). Planilha .xlsx: "Baixar modelo de planilha de anúncios" (já preenchida,
-   uma linha por anúncio × variação) e "Fazer upload da planilha de anúncios" (prévia com erros por linha; não grava).
-3. Descrição (HTML do ERP vira texto simples), ficha técnica e campos obrigatórios da categoria, embalagem (medidas finais
-   com proteção extra), entrega (frete grátis, Flex se a conta tem, retirada), garantia, Anvisa/Conama, promoção e
-   orientações para o Claude. Rascunho salvo sozinho em `catalog_publications`.
-4. Conferência (`Catalog::Publishing::Checks`) e "Conferir no Mercado Livre" (POST /items/validate: não cria nada).
-5. Publicar (admin, confirmação): `Catalog::PublishJob` → `Publisher` (um anúncio por vez; User Products = um item por
-   variação com family_name; modelo anterior = array variations; fotos aprovadas na ordem da galeria; descrição e Flex depois;
-   repetir não duplica). Promoção: `PublicationPromotionJob` → `Promotion` (margem mínima da empresa; campanha do ML
-   compatível; campanha nova só autorizada, em partes de até 14 dias).
+2. "Quantos anúncios você vai publicar?" (passo próprio; `data.quantity_set`). Só depois abre o card Anúncios: tabela com
+   título (contador), preço, Clássico = gold_special / Premium = gold_pro e EAN por variação; "Sugerir títulos" (IA, chave
+   da plataforma, registrado em `catalog_image_generations`, finalidade `titulo`); planilha .xlsx ("Baixar modelo de
+   planilha de anúncios" e "Fazer upload da planilha de anúncios", com prévia por linha).
+3. Fotos do anúncio: todas as fotos do produto por variação; arrastar e soltar (ou setas) define a ordem (a primeira é a
+   capa) e "Tirar" deixa a foto fora só desta publicação (`data.photos[slot] = { order, off }`; a foto continua no produto).
+4. Descrição (HTML do ERP vira texto simples), ficha técnica e campos obrigatórios da categoria, embalagem, entrega,
+   garantia, Anvisa/Conama.
+5. Critérios para promoção: os mesmos da seção Promoções (margem mín./máx. ou valor mín./máx.; vazio = padrão da empresa;
+   "Não automatizar promoções neste(s) anúncio(s)"). Ao publicar, viram o `MlPromotionSetting` de cada anúncio criado e a
+   rotina de promoções (recuperação e conferência de hora em hora) cuida do resto. Sem campanha própria da publicação.
+6. Conferência (`Checks`) e "Conferir no Mercado Livre" (POST /items/validate, não cria nada; margem no preço cheio).
+7. Publicar (admin, confirmação): `Catalog::PublishJob` → `Publisher` (um anúncio por vez; User Products = um item por
+   variação com family_name; modelo anterior = array variations; repetir não duplica).
 
 Caminhos do ML usados: GET /sites/MLB/domain_discovery/search, /categories/:id, /categories/:id/attributes, /users/:id,
 /trends/MLB/:cat, /sites/MLB/listing_prices, /users/:id/shipping_options/free, /flex/sites/MLB/users/:id/subscriptions/v1,
 POST /items/validate; ao publicar: POST /pictures/items/upload, POST /items, POST /items/:id/description,
-POST /flex/sites/MLB/items/:id/v2, GET /seller-promotions/items/:id, POST /seller-promotions/promotions,
-POST /seller-promotions/items/:id, GET /users/:id/items/search?seller_sku= (recuperação sem duplicar).
+POST /flex/sites/MLB/items/:id/v2, GET /users/:id/items/search?seller_sku= (recuperação sem duplicar).

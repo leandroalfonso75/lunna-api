@@ -24,8 +24,9 @@ module Catalog
           "shipping" => { "free" => price.to_f >= FREE_SHIPPING_FROM, "flex" => false, "pickup" => false },
           "warranty" => parse_warranty(product.warranty),
           "regulatory" => { "anvisa" => product.regulatory.to_h["anvisa"].to_s, "anvisa_na" => false, "conama" => product.regulatory.to_h["conama"].to_s, "conama_na" => false },
-          "promotion" => { "active" => false, "percent" => nil, "start" => Time.current.in_time_zone("America/Sao_Paulo").to_date.iso8601, "new_campaign" => false, "end" => nil },
-          "notes" => ""
+          # vazio = margem mínima/máxima padrão da empresa (Configurações › Promoções), como na seção Promoções
+          "promotion" => { "mode" => "margin", "min_margin_pct" => nil, "max_margin_pct" => nil, "min_price" => nil, "max_price" => nil, "no_automation" => false },
+          "quantity_set" => false, "photos" => {}
         }
       end
 

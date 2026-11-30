@@ -60,7 +60,6 @@ Rails.application.routes.draw do
     post "catalog_publications/:id/sheet", to: "catalog_publications#upload_sheet"
     post "catalog_publications/:id/validate", to: "catalog_publications#validate"
     post "catalog_publications/:id/publish", to: "catalog_publications#publish"
-    post "catalog_publications/:id/promotion", to: "catalog_publications#promotion"
     get "olist/products", to: "olist_products#index"
     post "olist/products/remove", to: "olist_products#remove"
     post "olist/products/restore", to: "olist_products#restore"

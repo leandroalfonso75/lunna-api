@@ -61,6 +61,9 @@ RSpec.describe "/api/catalog_publications", type: :request do
     expect(pub["data"]["package"]).to include("width" => 20, "height" => 12, "length" => 30, "weight" => 0.8)
     expect(pub["data"]["shipping"]).to include("free" => true)
     expect(pub["data"]["variation_attributes"]).to eq("Voltagem" => "VOLTAGE")
+    expect(pub["data"]).to include("quantity_set" => false, "promotion" => a_hash_including("mode" => "margin", "min_margin_pct" => nil, "no_automation" => false))
+    expect(pub["data"]).not_to have_key("notes")
+    expect(body["context"]["company"]).to include("min_margin_pct" => 9.0)
     expect(body["context"]["slots"].map { |s| [ s["name"], s["stock"] ] }).to eq([ [ "127V", 5.0 ], [ "220V", 3.0 ] ])
     expect(body["context"]["channels"]).to eq([ { "key" => "mercado_livre", "name" => "Mercado Livre", "connected" => true,
                                                   "accounts" => [ { "id" => account.id, "nickname" => "LOJA TESTE", "status" => "active", "can_write" => true } ] } ])
@@ -82,7 +85,7 @@ RSpec.describe "/api/catalog_publications", type: :request do
     patch "/api/catalog_publications/#{pub['id']}", headers: auth_headers(admin), as: :json, params: { data: {
       listings: listings, description: "Veja em www.loja.com.br ou (11) 99999-8888 😀",
       package: { width: 20, height: 12, length: 30, weight: 0.8, extra: true, final: { width: 25 } },
-      promotion: { active: true, percent: 10, start: Date.current.iso8601, new_campaign: true }
+      promotion: { mode: "margin", min_margin_pct: 20, max_margin_pct: 10 }
     } }
     msgs = json["publication"]["checks"]["pending"].map { |c| c["message"] }
     expect(json["publication"]["checks"]["ok"]).to be(false)
@@ -93,8 +96,8 @@ RSpec.describe "/api/catalog_publications", type: :request do
                             "Anúncio 3, 220V: EAN #{ean_b} repetido em outra variação deste anúncio.",
                             "A descrição tem link ou endereço de site (o Mercado Livre não permite).",
                             "A descrição parece ter telefone (o Mercado Livre não permite contatos).", "A descrição tem emojis (use texto simples).",
-                            "Com caixa/proteção extra, informe as medidas e o peso finais do pacote.", "Informe a data de fim da nova campanha.",
-                            "Variação 127V: sem foto aprovada (ao menos a capa).")
+                            "Com caixa/proteção extra, informe as medidas e o peso finais do pacote.", "A margem máxima precisa ser maior ou igual à mínima.",
+                            "Variação 127V: nenhuma foto para publicar (ao menos a capa).")
   end
 
   it "categoria: lê os campos no ML, liga a variação ao campo do ML e cobra os obrigatórios" do
@@ -153,12 +156,17 @@ RSpec.describe "/api/catalog_publications", type: :request do
         { type: "error", code: "item.listing_type_id.requiresPictures", message: "Item pictures are mandatory" },
         { type: "warning", code: "x", message: "Mandatory free shipping added" }
       ] }.to_json)
+    stub_request(:get, %r{/sites/MLB/listing_prices}).to_return(body: { sale_fee_amount: 25.0 }.to_json)
+    stub_request(:get, %r{/shipping_options/free}).to_return(body: { coverage: { all_country: { list_cost: 20.0 } } }.to_json)
     post "/api/catalog_publications/#{pub['id']}/validate", headers: auth_headers(admin), as: :json
     expect(validate).to have_been_requested.twice # um item por variação (User Products)
     listing = json["listings"][0]
     expect(json["model"]).to eq("user_products")
     expect(listing["errors"]).to eq([ "127V: Falta preencher um campo obrigatório da categoria: HAIR_TYPE.", "220V: Falta preencher um campo obrigatório da categoria: HAIR_TYPE." ])
     expect(listing["warnings"]).to include("127V: O Mercado Livre põe frete grátis neste anúncio (obrigatório nesta faixa de preço).")
+    # margem no preço cheio: 199,90 − 60 custo − 25 tarifa − 20 frete − impostos e fixas da empresa
+    expect(listing["margin"]).to include("mode" => "margin", "min_margin_pct" => 9.0)
+    expect(listing["margin"]["margin_pct"]).to be_a(Numeric)
     expect(WebMock).not_to have_requested(:post, "https://api.mercadolibre.com/items")
   end
 
