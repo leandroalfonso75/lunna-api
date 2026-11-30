@@ -72,16 +72,30 @@ RSpec.describe "/api/finance (seção Financeiro)", type: :request do
     expect(lines["shipping"]["value"]).to eq(-4.0) # só a bonificação do frete no extrato
   end
 
-  it "mês atual compara com os mesmos dias do mês anterior; mês fechado, com o mês anterior inteiro" do
-    month = zone.today.strftime("%Y-%m")
-    get "/api/finance", params: { account_id: account.id, month: month }, headers: auth_headers(member)
-    prev = Date.strptime(month, "%Y-%m").prev_month
-    expect(json["period"]["previous_from"]).to start_with(prev.iso8601)
-    expect(json["period"]["previous_to"]).to start_with([ prev + (zone.today.day - 1), prev.end_of_month ].min.iso8601)
+  # Mês atual: compara com os mesmos dias do mês anterior (limitado ao tamanho dele). No último dia do mês o mês atual
+  # está completo e a comparação é com o mês anterior inteiro (regra do FinanceQuery#previous_window). Datas fixas para
+  # o teste não depender do dia em que roda (falhava todo último dia de mês).
+  {
+    "2026-11-15 10:00" => %w[2026-10-01 2026-10-15], # meio do mês
+    "2026-10-30 10:00" => %w[2026-09-01 2026-09-30], # dia 30 de mês de 31: setembro só tem 30 dias
+    "2026-11-30 10:00" => %w[2026-10-01 2026-10-31], # último dia do mês: mês anterior inteiro
+    "2026-12-31 10:00" => %w[2026-11-01 2026-11-30], # dia 31, último dia
+    "2027-03-30 10:00" => %w[2027-02-01 2027-02-28], # março 30 contra fevereiro (28 dias)
+    "2027-02-28 10:00" => %w[2027-01-01 2027-01-31], # fim de fevereiro: janeiro inteiro
+    "2028-02-29 10:00" => %w[2028-01-01 2028-01-31]  # fim de fevereiro bissexto
+  }.each do |now, (from, to)|
+    it "mês atual em #{now[0, 10]}: compara de #{from} a #{to}" do
+      travel_to(Time.find_zone("America/Sao_Paulo").parse(now)) do
+        get "/api/finance", params: { account_id: account.id, month: now[0, 7] }, headers: auth_headers(member)
+        expect(json["period"]).to include("previous_from" => a_string_starting_with(from), "previous_to" => a_string_starting_with(to))
 
-    get "/api/finance", params: { account_id: account.id, period: "mtd" }, headers: auth_headers(member)
-    expect(json["period"]["previous_from"]).to start_with(prev.iso8601)
+        get "/api/finance", params: { account_id: account.id, period: "mtd" }, headers: auth_headers(member)
+        expect(json["period"]).to include("previous_from" => a_string_starting_with(from), "previous_to" => a_string_starting_with(to))
+      end
+    end
+  end
 
+  it "mês fechado compara com o mês anterior inteiro" do
     closed = zone.today.prev_month.strftime("%Y-%m")
     get "/api/finance", params: { account_id: account.id, month: closed }, headers: auth_headers(member)
     if json["months"].any? { |m| m["value"] == closed }
