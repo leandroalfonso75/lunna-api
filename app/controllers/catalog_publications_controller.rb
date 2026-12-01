@@ -12,6 +12,8 @@
 #   POST  /api/catalog_publications/:id/sheet              → "Fazer upload da planilha de anúncios": prévia (não grava) (admin)
 #   POST  /api/catalog_publications/:id/photo_order        → aplica a ordem das fotos de uma variação nas outras (IA casa as
 #                                                            equivalentes; não grava: a tela revisa e o rascunho salva) (admin)
+#   POST  /api/catalog_publications/:id/spec_fill          → ficha técnica do ML preenchida pela IA (force: true refaz; sem force,
+#                                                            usa o que já foi feito para a categoria) (admin)
 #   POST  /api/catalog_publications/:id/validate           → confere no validador do ML, sem criar nada (admin)
 #   POST  /api/catalog_publications/:id/publish            → publica (admin; confirm: true; só sem pendências)
 class CatalogPublicationsController < ApplicationController
@@ -79,6 +81,7 @@ class CatalogPublicationsController < ApplicationController
       [ axis, ids.include?(current) ? current : (by_name || current) ]
     end.compact
     @pub.update!(data: data)
+    fill_specs(force: false) # a ficha do ML é preenchida pela IA ao escolher a categoria
     render json: payload(@pub)
   rescue Ml::Client::NotFound
     render_errors([ "Categoria não encontrada no Mercado Livre." ], status: :unprocessable_content)
@@ -122,6 +125,16 @@ class CatalogPublicationsController < ApplicationController
     render_errors([ "Não foi possível conferir no Mercado Livre: #{Catalog::Publishing::MlErrors.from_error(e)}" ], status: :bad_gateway)
   end
 
+  def spec_fill
+    return locked unless @pub.editable?
+    return render_errors([ "Escolha a categoria do Mercado Livre primeiro." ], status: :unprocessable_content) if @pub.data.dig("category", "id").blank?
+
+    error = fill_specs(force: ActiveModel::Type::Boolean.new.cast(params[:force]) == true)
+    return render_errors([ error ], status: :unprocessable_content) if error
+
+    render json: payload(@pub)
+  end
+
   def photo_order
     return locked unless @pub.editable?
 
@@ -148,6 +161,19 @@ class CatalogPublicationsController < ApplicationController
   end
 
   private
+
+  # preenche a ficha do ML (ligação direta + IA). Sem force, não paga de novo para a mesma categoria. => erro ou nil
+  def fill_specs(force:)
+    cat = @pub.data.dig("category", "id")
+    return nil if cat.blank? || (!force && @pub.data.dig("spec_fill", "category_id") == cat)
+
+    result = Catalog::Publishing::SpecFill.call(@pub, user: Current.user)
+    @pub.update!(data: @pub.data.merge("ml_attributes" => result.attributes, "ml_variation_attributes" => result.per_variation, "spec_fill" => result.summary))
+    nil
+  rescue Catalog::Publishing::SpecFill::Error => e
+    @pub.update!(data: @pub.data.merge("spec_fill" => { "category_id" => cat, "error" => e.message, "at" => Time.current.iso8601 }))
+    e.message
+  end
 
   def new_draft(channel)
     ctx = Catalog::Publishing::Context.new(@product)

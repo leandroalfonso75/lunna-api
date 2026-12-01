@@ -25,7 +25,8 @@ module Catalog
           { "id" => a["id"], "name" => a["name"], "value_type" => a["value_type"],
             "required" => tags["required"] == true || tags["catalog_required"] == true,
             "variation" => tags["allow_variations"] == true || tags["variation_attribute"] == true,
-            "hidden" => tags["hidden"] == true, "unit" => a["default_unit"],
+            "hidden" => tags["hidden"] == true, "unit" => a["default_unit"], "multivalued" => tags["multivalued"] == true,
+            "relevance" => a["relevance"], "units" => Array(a["allowed_units"]).map { |u| u["id"] },
             "hint" => a["hint"].presence || a["tooltip"].presence,
             "values" => Array(a["values"]).first(MAX_VALUES).map { |v| { "id" => v["id"], "name" => v["name"] } } }
         end

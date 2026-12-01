@@ -255,3 +255,68 @@ RSpec.describe Catalog::Publishing::MlPayload do
     expect(Catalog::Publishing::Checks.call(pub, ctx).pending.map { |c| c[:message] }.grep(/EAN/)).to eq([])
   end
 end
+
+RSpec.describe Catalog::Publishing::SpecFill do
+  class SpecRouter
+    attr_reader :prompt
+
+    def initialize(reply) = @reply = reply
+
+    def json(_model, prompt, _urls, max_tokens:)
+      @prompt = prompt
+      [ @reply, 0.02 ]
+    end
+  end
+
+  let(:company) { create(:company) }
+  let(:product) do
+    company.catalog_products.create!(kind: "variations", name: "Secador Turbo 2100W", brand: "Gama", model: "Eleganza", variation_axes: [ "Voltagem" ],
+                                     technical_sheet: [ { "name" => "Velocidades", "value" => "2" } ], description: "Potência de 2100W. Cabo de 1,8 m.",
+                                     variations: [ { "key" => "v1", "attrs" => { "Voltagem" => "127V" }, "sku" => "A" }, { "key" => "v2", "attrs" => { "Voltagem" => "220V" }, "sku" => "B" } ])
+  end
+  let(:attrs) do
+    [ { "id" => "BRAND", "name" => "Marca", "required" => true }, { "id" => "VOLTAGE", "name" => "Voltagem", "variation" => true },
+      { "id" => "SPEEDS", "name" => "Velocidades", "value_type" => "number" },
+      { "id" => "POWER", "name" => "Potência", "value_type" => "number_unit", "units" => [ "W" ], "required" => true },
+      { "id" => "CABLE_LENGTH", "name" => "Comprimento do cabo", "value_type" => "number_unit", "units" => [ "m", "cm" ] },
+      { "id" => "IS_FOLDABLE", "name" => "É dobrável", "value_type" => "boolean", "values" => [ { "id" => "242085", "name" => "Sim" }, { "id" => "242084", "name" => "Não" } ] },
+      { "id" => "MATERIAL", "name" => "Material", "value_type" => "list", "values" => [ { "id" => "1", "name" => "Plástico" } ] },
+      { "id" => "MAIN_COLOR", "name" => "Cor principal", "value_type" => "list", "variation" => true, "values" => [ { "id" => "9", "name" => "Preto" } ] },
+      { "id" => "MOTOR", "name" => "Motor", "value_type" => "string", "required" => true } ]
+  end
+  let(:pub) do
+    company.catalog_publications.create!(catalog_product: product, data: {
+      "category" => { "id" => "MLB5412", "attributes" => attrs }, "variation_attributes" => { "Voltagem" => "VOLTAGE" },
+      "ml_attributes" => { "MATERIAL" => { "value_id" => "1", "value_name" => "Plástico", "source" => "usuario" } } })
+  end
+
+  it "ligação direta pela ficha, IA para o resto, resposta conferida pelo código e o que o usuário digitou fica" do
+    router = SpecRouter.new({
+      "valores" => { "POWER" => { "value_name" => "2100W", "fonte" => "descricao" }, "CABLE_LENGTH" => { "value_name" => "1,8 m", "fonte" => "descricao" },
+                     "IS_FOLDABLE" => { "value_id" => "-1", "fonte" => "descricao" }, "MATERIAL" => { "value_id" => "1", "fonte" => "descricao" },
+                     "INVENTADO" => { "value_name" => "x" }, "SPEEDS" => { "value_name" => "3" }, "MOTOR" => { "value_name" => "DC", "fonte" => "nada" } },
+      "por_variacao" => { "v1" => { "MAIN_COLOR" => { "value_id" => "9", "fonte" => "variacao" } }, "v9" => { "MAIN_COLOR" => { "value_id" => "9" } },
+                          "v2" => { "MAIN_COLOR" => { "value_id" => "777" } } } })
+    r = described_class.call(pub, user: nil, router: router)
+    expect(r.attributes["SPEEDS"]).to include("value_name" => "2", "source" => "ficha") # a ficha ganha da IA
+    expect(r.attributes["POWER"]).to eq("value_name" => "2100 W", "source" => "ia", "origin" => "descricao")
+    expect(r.attributes["CABLE_LENGTH"]).to include("value_name" => "1.8 m")
+    expect(r.attributes["IS_FOLDABLE"]).to include("value_id" => "-1")
+    expect(r.attributes["MATERIAL"]).to include("source" => "usuario")
+    expect(r.attributes).not_to have_key("INVENTADO")
+    expect(r.attributes).not_to have_key("BRAND") # vai sozinho (marca do produto)
+    expect(r.attributes).not_to have_key("VOLTAGE") # eixo da variação
+    expect(r.per_variation).to eq("v1" => { "MAIN_COLOR" => { "value_id" => "9", "value_name" => "Preto", "source" => "ia", "origin" => "variacao" } })
+    expect(r.summary).to include("total" => 7, "missing_required" => [], "cost_usd" => 0.02)
+    expect(router.prompt).not_to include("BRAND (")
+    expect(CatalogImageGeneration.where(purpose: "ficha").count).to eq(1)
+  end
+
+  it "valor fora da lista fechada ou unidade não aceita é descartado; obrigatório sem dado aparece no resumo" do
+    router = SpecRouter.new({ "valores" => { "POWER" => { "value_name" => "2100 HP" }, "MATERIAL" => { "value_id" => "999" }, "IS_FOLDABLE" => { "value_name" => "Talvez" } } })
+    pub.update!(data: pub.data.merge("ml_attributes" => {}))
+    r = described_class.call(pub, user: nil, router: router)
+    expect(r.attributes.keys).to eq([ "SPEEDS" ])
+    expect(r.summary["missing_required"]).to eq([ "Potência", "Motor" ])
+  end
+end

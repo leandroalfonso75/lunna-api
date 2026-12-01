@@ -46,7 +46,7 @@ module Catalog
               attribute_combinations: variation_attributes(pub, ctx, s),
               picture_ids: pictures.(s[:key]).map { |p| p[:id] || p[:source] },
               attributes: [ listing.dig("eans", s[:key]).present? ? { id: "GTIN", value_name: listing.dig("eans", s[:key]).to_s } : nil,
-                            { id: "SELLER_SKU", value_name: s[:sku].to_s } ].compact }
+                            { id: "SELLER_SKU", value_name: s[:sku].to_s } ].compact + per_variation(pub, s) }
           end
         )
       end
@@ -80,7 +80,9 @@ module Catalog
           list << reason # EAN não é obrigatório: sem ele, o motivo que o ML pede quando a categoria aceita
         end
         list << { id: "SELLER_SKU", value_name: slot[:sku].to_s } if slot[:sku].present?
-        list + variation_attributes(pub, ctx, slot)
+        list += variation_attributes(pub, ctx, slot)
+        taken = list.map { |a| a[:id] }
+        list + per_variation(pub, slot).reject { |a| taken.include?(a[:id]) }
       end
 
       # atributos iguais em todas as variações: marca, modelo, condição, embalagem, ficha técnica e os do usuário
@@ -143,6 +145,11 @@ module Catalog
         end
       end
 
+      # campos de variação preenchidos pela IA ou pelo usuário (cor principal, tom...), por variação
+      def per_variation(pub, slot)
+        pub.data.dig("ml_variation_attributes", slot[:key]).to_h.map { |id, v| { id: id, value_id: v["value_id"], value_name: v["value_name"] }.compact }
+      end
+
       # categoria com o campo "motivo de não ter EAN": o valor de "o produto não tem código cadastrado" (ou o primeiro)
       def empty_gtin_reason(pub)
         attr = Array(pub.data.dig("category", "attributes")).find { |a| a["id"] == "EMPTY_GTIN_REASON" }
@@ -172,6 +179,7 @@ module Catalog
         ids = attributes(pub, ctx, slot, listing).filter_map { |a| a[:id] }
         ids += %w[GTIN SELLER_SKU] # conferidos por variação
         ids += pub.data["variation_attributes"].to_h.values
+        ids += pub.data["ml_variation_attributes"].to_h.values.flat_map(&:keys)
         ids.uniq
       end
 

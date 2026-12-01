@@ -4,7 +4,9 @@
 # data (o que o usuário preenche; o rascunho fica salvo para voltar depois):
 #   account_id, category { id, name, path, domain_id, max_title_length, required: [...] },
 #   listings [ { key, title, price, type (classico|premium), eans { slot_key => EAN } } ],
-#   description, technical_sheet [ {name, value} ], ml_attributes { ATTR_ID => { value_id, value_name } },
+#   description, technical_sheet [ {name, value} ], ml_attributes { ATTR_ID => { value_id, value_name, source, origin } }
+#   (source: usuario | ficha | ia; origin: de onde veio o valor), ml_variation_attributes { slot => { ATTR_ID => {...} } },
+#   spec_fill (resumo do último preenchimento da ficha pela IA, por categoria; gravado pelo servidor),
 #   variation_attributes { eixo => ATTR_ID }, package { width, height, length, weight, extra, final {...} },
 #   shipping { free, flex, pickup }, warranty { type, time, unit }, regulatory { anvisa, anvisa_na, conama, conama_na },
 #   promotion { mode (margin|price), min_margin_pct, max_margin_pct, min_price, max_price, no_automation } — as mesmas regras
@@ -69,11 +71,9 @@ class CatalogPublication < ApplicationRecord
         { "name" => n, "value" => v } if n.present? && v.present?
       end
     end
-    if raw.key?("ml_attributes")
-      out["ml_attributes"] = raw["ml_attributes"].to_h.to_h do |id, v|
-        v = v.to_h
-        [ id.to_s.upcase.gsub(/[^A-Z0-9_]/, ""), { "value_id" => v["value_id"].to_s.presence, "value_name" => v["value_name"].to_s.squish.presence }.compact ]
-      end.reject { |id, v| id.blank? || v.empty? }
+    out["ml_attributes"] = clean_attrs(raw["ml_attributes"]) if raw.key?("ml_attributes")
+    if raw.key?("ml_variation_attributes")
+      out["ml_variation_attributes"] = raw["ml_variation_attributes"].to_h.slice(*keys).transform_values { |v| clean_attrs(v) }
     end
     out["variation_attributes"] = raw["variation_attributes"].to_h.transform_values { |v| v.to_s.upcase.presence }.compact if raw.key?("variation_attributes")
     if raw.key?("package")
@@ -113,6 +113,16 @@ class CatalogPublication < ApplicationRecord
     end
     out.delete("notes")
     out
+  end
+
+  # campos do ML: valor (id da lista e/ou texto), quem preencheu (usuario | ficha | ia) e de onde veio
+  def self.clean_attrs(raw)
+    raw.to_h.to_h do |id, v|
+      v = v.to_h
+      source = %w[usuario ficha ia].include?(v["source"].to_s) ? v["source"].to_s : "usuario"
+      [ id.to_s.upcase.gsub(/[^A-Z0-9_]/, ""), { "value_id" => v["value_id"].to_s.presence, "value_name" => v["value_name"].to_s.squish.presence,
+                                                  "source" => source, "origin" => v["origin"].to_s.presence }.compact ]
+    end.reject { |id, v| id.blank? || (v["value_id"].nil? && v["value_name"].nil?) }
   end
 
   def self.money(v)
