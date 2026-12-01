@@ -151,6 +151,7 @@ Rails.application.routes.draw do
     get "claims/:id/return_cost", to: "claims#return_cost"
     post "claims/:id/reply", to: "claims#reply"
     post "claims/:id/refresh", to: "claims#refresh"
+    get "claims/:id/actions", to: "claims#actions"
     post "claims/:id/return_invoice_declared", to: "claims#declare_return_invoice"
     delete "claims/:id/return_invoice_declared", to: "claims#undeclare_return_invoice"
     get "promotions", to: "promotions#index"

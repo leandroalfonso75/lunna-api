@@ -8,7 +8,7 @@
 # para o vendedor (available_actions), registrada em ml_claim_actions; depois a reclamação é relida.
 module Painel
   class ClaimAction
-    Result = Struct.new(:ok, :message, :record, keyword_init: true)
+    Result = Struct.new(:ok, :message, :record, :stale, keyword_init: true)
     # ação do Lunna => ação que o ML precisa liberar ao vendedor
     REQUIRES = { "allow_return" => "allow_return", "refund" => "refund", "partial_refund" => "allow_partial_refund",
                  "open_dispute" => "open_dispute" }.freeze
@@ -43,8 +43,13 @@ module Painel
 
     def call
       return Result.new(ok: false, message: "Ação desconhecida.") unless REQUIRES.key?(@action)
+
+      # As ações liberadas mudam no ML (01/12/2026: a #5623898366 tinha "Permitir devolução" na lista guardada, mas o ML já
+      # não liberava; a escrita voltou "Not valid action allow_return for player role respondent"). Antes de agir, relê a
+      # reclamação no ML (só leitura) e confere de novo.
+      @claim = Ml::ClaimRefreshJob.refresh_now(@account, @claim.claim_id) || @claim
       unless self.class.available(@claim).include?(@action)
-        return Result.new(ok: false, message: "O Mercado Livre não libera \"#{LABELS[@action]}\" nesta reclamação agora.")
+        return Result.new(ok: false, message: not_available_message, stale: true)
       end
       return Result.new(ok: false, message: "Escolha o percentual do reembolso parcial.") if @action == "partial_refund" && !@percentage
 
@@ -79,10 +84,29 @@ module Painel
       nil
     end
 
+    # o que o ML libera agora, em português, para a mensagem dizer o que dá para fazer
+    def not_available_message
+      now = ClaimsQuery.seller_actions(@claim).map { |a| ClaimsQuery::ACTIONS.fetch(a["action"], a["action"]) }
+      base = "O Mercado Livre não libera mais \"#{LABELS[@action]}\" nesta reclamação (a lista de ações mudou; a tela foi atualizada)."
+      now.any? ? "#{base} Agora você pode: #{now.join(', ')}." : "#{base} No momento o Mercado Livre não libera nenhuma ação para você."
+    end
+
+    # recusas do ML em português, dizendo o que fazer
     def ml_message(error)
       body = error.respond_to?(:body) ? error.body.to_s : error.message.to_s
       parsed = JSON.parse(body[/\{.*\}/m].to_s) rescue {}
-      parsed["message"].presence || parsed["error"].presence || error.message.truncate(160)
+      raw = parsed["message"].presence || parsed["error"].presence || error.message.truncate(160)
+      case raw.to_s
+      when /not valid action (\w+)/i
+        "a ação \"#{ClaimsQuery::ACTIONS.fetch(Regexp.last_match(1), LABELS.fetch(@action, Regexp.last_match(1)))}\" não está liberada para você nesta reclamação agora. A tela foi atualizada com as ações que o Mercado Livre libera."
+      when /mandatory|must.*message|message.*required/i
+        "envie primeiro a mensagem obrigatória ao comprador e depois tente de novo."
+      when /expired|due.?date|deadline/i
+        "o prazo para essa ação já passou no Mercado Livre."
+      when /already|exist/i
+        "essa ação já foi feita nesta reclamação. Atualize a tela."
+      else raw
+      end
     end
   end
 end

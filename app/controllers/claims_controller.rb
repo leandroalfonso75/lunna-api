@@ -79,7 +79,9 @@ class ClaimsController < ApplicationController
     if result.ok
       render json: { ok: true, message: result.message, claim: Painel::ClaimsQuery.detail(Current.account, params[:id].to_i) }, status: :created
     else
-      render json: { ok: false, errors: [ result.message ] }, status: result.record ? :bad_gateway : :unprocessable_content
+      # devolve a reclamação relida para a tela mostrar só as ações que o ML libera agora
+      render json: { ok: false, errors: [ result.message ], claim: Painel::ClaimsQuery.detail(Current.account, params[:id].to_i) },
+             status: result.record ? :bad_gateway : :unprocessable_content
     end
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Reclamação não encontrada." ], status: :not_found)
@@ -132,6 +134,15 @@ class ClaimsController < ApplicationController
     # "Já respondi no Mercado Livre": sai de A atender na hora (volta se chegar mensagem nova do ML ou do comprador)
     claim.update_columns(attended_at: Time.current)
     render json: { ok: true, to_attend: Painel::ClaimsQuery.to_attend?(claim), claim: Painel::ClaimsQuery.detail(Current.account, claim.claim_id) }
+  end
+
+  # Relê a reclamação no ML (só leitura) e devolve as ações liberadas agora, antes de a tela abrir uma ação (01/12/2026).
+  # Diferente de "refresh", não marca a reclamação como atendida.
+  def actions
+    claim = Ml::ClaimRefreshJob.refresh_now(Current.account, params[:id].to_i)
+    return render_errors([ "Reclamação não encontrada." ], status: :not_found) unless claim
+
+    render json: Painel::ClaimsQuery.detail(Current.account, claim.claim_id)
   end
 
   def show

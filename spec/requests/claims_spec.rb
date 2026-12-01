@@ -255,6 +255,35 @@ RSpec.describe "/api/claims", type: :request do
       expect(MlClaimAction.last).to have_attributes(claim_id: 1, action: "refund", status: "done", user_id: admin.id)
     end
 
+    it "lista guardada desatualizada: relê no ML antes de agir e não chama a escrita se a ação saiu (caso #5623898366)" do
+      claim = MlClaim.find_by(claim_id: 1)
+      claim.update!(players: [ { "role" => "respondent", "available_actions" => [ { "action" => "allow_return" }, { "action" => "refund" } ] } ])
+      allow(Ml::OAuth).to receive(:refresh!)
+      fresh_players = [ { "role" => "respondent", "available_actions" => [ { "action" => "send_message_to_complainant" }, { "action" => "refund" }, { "action" => "open_dispute" } ] } ]
+      allow(Ml::Sync::ClaimsCenter).to receive(:fetch_details).and_return({ players: fresh_players })
+      allow_return = stub_request(:post, "#{base}/1/expected-resolutions/allow-return")
+
+      get "/api/claims/1/actions", params: { account_id: account.id }, headers: auth_headers(admin)
+      expect(json["resolve_actions"]).to eq(%w[refund open_dispute])
+
+      claim.update!(players: [ { "role" => "respondent", "available_actions" => [ { "action" => "allow_return" } ] } ])
+      post "/api/claims/1/resolve", params: { account_id: account.id, action_name: "allow_return", confirm: true }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["errors"].first).to eq("O Mercado Livre não libera mais \"Oferecer devolução\" nesta reclamação (a lista de ações mudou; a tela foi atualizada). "                                          "Agora você pode: Mandar mensagem ao comprador, Reembolsar o comprador, Pedir mediação do Mercado Livre.")
+      expect(json["claim"]["resolve_actions"]).to eq(%w[refund open_dispute])
+      expect(allow_return).not_to have_been_made
+      expect(MlClaimAction.count).to eq(0)
+    end
+
+    it "recusa do ML vira português com o que fazer" do
+      allow(Ml::OAuth).to receive(:refresh!)
+      allow(Ml::Sync::ClaimsCenter).to receive(:fetch_details).and_return({})
+      stub_request(:post, "#{base}/1/expected-resolutions/refund").to_return(status: 400, body: { message: "Not valid action refund for player role respondent", error: "bad_request" }.to_json)
+      post "/api/claims/1/resolve", params: { account_id: account.id, action_name: "refund", confirm: true }, headers: auth_headers(admin)
+      expect(json["errors"].first).to eq("O Mercado Livre não aceitou: a ação \"Reembolsar o comprador\" não está liberada para você nesta reclamação agora. A tela foi atualizada com as ações que o Mercado Livre libera.")
+      expect(MlClaimAction.last).to have_attributes(status: "failed")
+    end
+
     it "informa o custo do frete de devolução antes de oferecer a devolução (só leitura)" do
       allow(Ml::OAuth).to receive(:refresh!)
       stub_request(:get, "#{base}/1/charges/return-cost").to_return(status: 200, body: { currency_id: "BRL", amount: 23.45 }.to_json)
