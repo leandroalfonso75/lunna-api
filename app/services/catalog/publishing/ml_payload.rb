@@ -45,7 +45,8 @@ module Catalog
             { price: listing["price"].to_f.round(2), available_quantity: ctx.stock_for(s[:key]).to_f.floor.clamp(0, 99_999),
               attribute_combinations: variation_attributes(pub, ctx, s),
               picture_ids: pictures.(s[:key]).map { |p| p[:id] || p[:source] },
-              attributes: [ { id: "GTIN", value_name: listing.dig("eans", s[:key]).to_s }, { id: "SELLER_SKU", value_name: s[:sku].to_s } ] }
+              attributes: [ listing.dig("eans", s[:key]).present? ? { id: "GTIN", value_name: listing.dig("eans", s[:key]).to_s } : nil,
+                            { id: "SELLER_SKU", value_name: s[:sku].to_s } ].compact }
           end
         )
       end
@@ -73,7 +74,11 @@ module Catalog
 
       def attributes(pub, ctx, slot, listing)
         list = product_attributes(pub, ctx)
-        list << { id: "GTIN", value_name: listing.dig("eans", slot[:key]).to_s } if listing.dig("eans", slot[:key]).present?
+        if listing.dig("eans", slot[:key]).present?
+          list << { id: "GTIN", value_name: listing.dig("eans", slot[:key]).to_s }
+        elsif (reason = empty_gtin_reason(pub))
+          list << reason # EAN não é obrigatório: sem ele, o motivo que o ML pede quando a categoria aceita
+        end
         list << { id: "SELLER_SKU", value_name: slot[:sku].to_s } if slot[:sku].present?
         list + variation_attributes(pub, ctx, slot)
       end
@@ -136,6 +141,16 @@ module Catalog
           id = by_name[norm(row["name"])]
           h[id] ||= row["value"].to_s if id && !AUTO_IDS.include?(id)
         end
+      end
+
+      # categoria com o campo "motivo de não ter EAN": o valor de "o produto não tem código cadastrado" (ou o primeiro)
+      def empty_gtin_reason(pub)
+        attr = Array(pub.data.dig("category", "attributes")).find { |a| a["id"] == "EMPTY_GTIN_REASON" }
+        return nil unless attr
+
+        values = Array(attr["values"])
+        v = values.find { |x| x["name"].to_s.match?(/n[ãa]o (tem|possui).*c[óo]digo/i) } || values.first
+        v ? { id: "EMPTY_GTIN_REASON", value_id: v["id"] } : nil
       end
 
       def variation_attributes(pub, ctx, slot)

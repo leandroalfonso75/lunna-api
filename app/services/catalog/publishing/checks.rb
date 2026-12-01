@@ -72,7 +72,7 @@ module Catalog
           ctx.slots.each do |s|
             label = s[:name].present? ? "#{n}, #{s[:name]}" : n
             ean = l.dig("eans", s[:key]).to_s
-            next add.("anuncios", "#{label}: informe o EAN.") if ean.blank?
+            next if ean.blank? # EAN não é obrigatório (pedido do dono, 30/11/2026); se vier, precisa ser válido
             next add.("anuncios", "#{label}: EAN #{ean} inválido (dígito verificador não confere).") unless CatalogProduct.valid_gtin?(ean)
 
             add.("anuncios", "#{label}: EAN #{ean} repetido em outra variação deste anúncio.") if in_listing[ean]
@@ -84,6 +84,11 @@ module Catalog
           end
         end
         reused = listings.flat_map { |l| l["eans"].to_h.values }.tally.select { |_, c| c > 1 }.keys
+        attrs = Array(d.dig("category", "attributes"))
+        if attrs.any? { |a| a["id"] == "GTIN" && a["required"] } && attrs.none? { |a| a["id"] == "EMPTY_GTIN_REASON" } &&
+           listings.any? { |l| ctx.slots.any? { |s| l.dig("eans", s[:key]).blank? } }
+          warn.("anuncios", "A categoria pede o EAN; sem ele o Mercado Livre pode recusar o anúncio (veja em \"Conferir no Mercado Livre\").")
+        end
         warn.("anuncios", "Os mesmos EANs aparecem em mais de um anúncio: o Mercado Livre agrupa como o mesmo produto em condições de venda diferentes.") if reused.any?
       end
 

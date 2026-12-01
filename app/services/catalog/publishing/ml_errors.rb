@@ -17,6 +17,7 @@ module Catalog
         "item.attribute.invalid.seller.package.dimensions" => "As medidas da embalagem não foram aceitas: use centímetros inteiros e o peso real.",
         "moderations.seller.not_authorized" => "A conta não está autorizada a vender esta marca nesta categoria.",
         "item.gtin.invalid" => "Um EAN não foi aceito pelo Mercado Livre.",
+        "item.attribute.missing_conditional_required" => "O Mercado Livre exige nesta categoria: %{attr}.",
         "item.attribute.gtin.invalid" => "Um EAN não foi aceito pelo Mercado Livre.",
         "shipping.me2_adoption_mandatory" => "A conta precisa usar o Mercado Envios.",
         "item.available_quantity.invalid" => "Estoque inválido para publicar (precisa ser maior que zero).",
@@ -86,7 +87,7 @@ module Catalog
 
       LABELS = { "BRAND" => "Marca", "MODEL" => "Modelo", "GTIN" => "EAN", "SELLER_SKU" => "SKU", "COLOR" => "Cor", "VOLTAGE" => "Voltagem",
                  "SIZE" => "Tamanho", "ITEM_CONDITION" => "Condição" }.freeze
-      def attr_label(id) = id.nil? ? "confira a ficha técnica" : LABELS.fetch(id, id)
+      def attr_label(id) = id.nil? ? "confira a ficha técnica" : (id == "GTIN" ? "EAN (exigência do Mercado Livre para esta categoria)" : LABELS.fetch(id, id))
     end
   end
 end

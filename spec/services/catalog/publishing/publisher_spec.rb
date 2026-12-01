@@ -179,3 +179,79 @@ RSpec.describe Catalog::ChannelListings do
     expect(ml[:listings]).to contain_exactly(a_hash_including(id: "MLB9", url: "https://ml/9", status_label: "Ativo", published_by_lunna: true, account: "LOJA TESTE"))
   end
 end
+
+RSpec.describe Catalog::Publishing::PhotoMatch do
+  # IA de mentira: devolve os pares que o teste mandar e um custo
+  class FakeRouter
+    attr_reader :calls
+
+    def initialize(reply) = (@reply = reply) && (@calls = 0)
+
+    def json(_model, _prompt, urls, max_tokens:)
+      @calls += 1
+      raise Catalog::Images::OpenRouter::Error, "fora do ar" if @reply == :error
+
+      [ @reply, 0.01 * urls.size / 10 ]
+    end
+  end
+
+  let(:company) { create(:company) }
+  let(:product) do
+    company.catalog_products.create!(kind: "variations", name: "Blusa", variation_axes: [ "Cor" ],
+                                     variations: [ { "key" => "az", "attrs" => { "Cor" => "Azul" }, "sku" => "B-AZ" }, { "key" => "am", "attrs" => { "Cor" => "Amarela" }, "sku" => "B-AM" } ])
+  end
+  let(:tools) { Class.new { def self.thumb(bytes, _size) = bytes } }
+  def foto(key, scene, pos) = product.assets.create!(kind: "foto", origin: "ia", review_status: "aprovada", scene: scene, variation_key: key, mime: "image/jpeg", data: "x#{pos}", position: pos)
+
+  before { stub_env("LUNNA_PLATFORM_OPENROUTER_KEY" => "k") }
+
+  it "a IA casa as equivalentes; a ordem e as tiradas da variação 1 valem nas outras; foto geral casa pelo arquivo; sobra vai para o fim" do
+    geral = foto(nil, "capa", 1)
+    az_corrida = foto("az", "uso", 2)
+    az_arte = foto("az", "arte_hero_1", 3)
+    az_tirada = foto("az", "detalhe", 4)
+    am_arte = foto("am", "arte_hero_1", 5)
+    am_corrida = foto("am", "uso", 6)
+    am_detalhe = foto("am", "detalhe", 7)
+    am_extra = foto("am", "pessoa", 8)
+    pub = company.catalog_publications.create!(catalog_product: product, data: { "photos" => {} })
+    # R1 = arte azul, R2 = corrida azul, R3 = detalhe azul (tirada); A1 arte, A2 corrida, A3 detalhe, A4 pessoa (sem par).
+    # A resposta também traz um id inventado (A9) e uma foto repetida (A2 de novo): o código ignora.
+    router = FakeRouter.new({ "pares" => [ { "r" => "R1", "a" => "A1" }, { "r" => "R2", "a" => "A2" }, { "r" => "R3", "a" => "A3" }, { "r" => "R2", "a" => "A9" }, { "r" => "R1", "a" => "A2" } ] })
+    result = described_class.call(pub, source: "az", order: [ geral.id, az_arte.id, az_corrida.id ], off: [ az_tirada.id ], user: nil, router: router, tools: tools)
+
+    expect(result.photos["az"]).to eq("order" => [ geral.id, az_arte.id, az_corrida.id ], "off" => [ az_tirada.id ])
+    expect(result.photos["am"]["order"]).to eq([ geral.id, am_arte.id, am_corrida.id, am_extra.id ])
+    expect(result.photos["am"]["off"]).to eq([ am_detalhe.id ])
+    expect(result.report).to eq([ { slot: "am", name: "Amarela", matched: 3, shared: 1, unmatched: 1, method: "ia", note: nil } ])
+    expect(CatalogImageGeneration.where(purpose: "ordem_fotos").count).to eq(1)
+  end
+
+  it "IA fora do ar: casa pelo papel na galeria e avisa" do
+    az1 = foto("az", "uso", 1)
+    az2 = foto("az", "arte_hero_1", 2)
+    am2 = foto("am", "arte_hero_1", 3)
+    am1 = foto("am", "uso", 4)
+    pub = company.catalog_publications.create!(catalog_product: product, data: {})
+    result = described_class.call(pub, source: "az", order: [ az2.id, az1.id ], off: [], user: nil, router: FakeRouter.new(:error), tools: tools)
+    expect(result.photos["am"]["order"]).to eq([ am2.id, am1.id ])
+    expect(result.report.first).to include(method: "papel", note: a_string_including("A IA não respondeu"))
+  end
+end
+
+RSpec.describe Catalog::Publishing::MlPayload do
+  it "EAN em branco não é pendência; com a categoria pedindo, vai o motivo de não ter EAN" do
+    company = create(:company)
+    create(:ml_account, company: company)
+    product = company.catalog_products.create!(kind: "simple", name: "Escova", sku: "ESC", brand: "X")
+    pub = company.catalog_publications.create!(catalog_product: product, data: {
+      "category" => { "id" => "MLB1", "attributes" => [ { "id" => "GTIN", "name" => "EAN", "required" => true },
+                                                         { "id" => "EMPTY_GTIN_REASON", "name" => "Motivo", "values" => [ { "id" => "17055159", "name" => "Outro motivo" }, { "id" => "17055160", "name" => "O produto não tem código cadastrado" } ] } ] },
+      "listings" => [ { "key" => "a", "title" => "Escova", "price" => 10, "type" => "classico", "eans" => {} } ] })
+    ctx = Catalog::Publishing::Context.new(product, pub)
+    body = described_class.bodies(pub, ctx, pub.listings[0], user_products: true, pictures: ->(_k) { [] }).first[:body]
+    expect(body[:attributes]).to include({ id: "EMPTY_GTIN_REASON", value_id: "17055160" })
+    expect(body[:attributes].map { |a| a[:id] }).not_to include("GTIN")
+    expect(Catalog::Publishing::Checks.call(pub, ctx).pending.map { |c| c[:message] }.grep(/EAN/)).to eq([])
+  end
+end

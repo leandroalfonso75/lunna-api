@@ -10,6 +10,8 @@
 #   POST  /api/catalog_publications/:id/titles             → "Sugerir títulos" (IA; only_empty) (admin)
 #   GET   /api/catalog_publications/:id/sheet?quantity=    → "Baixar modelo de planilha de anúncios" (.xlsx)
 #   POST  /api/catalog_publications/:id/sheet              → "Fazer upload da planilha de anúncios": prévia (não grava) (admin)
+#   POST  /api/catalog_publications/:id/photo_order        → aplica a ordem das fotos de uma variação nas outras (IA casa as
+#                                                            equivalentes; não grava: a tela revisa e o rascunho salva) (admin)
 #   POST  /api/catalog_publications/:id/validate           → confere no validador do ML, sem criar nada (admin)
 #   POST  /api/catalog_publications/:id/publish            → publica (admin; confirm: true; só sem pendências)
 class CatalogPublicationsController < ApplicationController
@@ -120,6 +122,13 @@ class CatalogPublicationsController < ApplicationController
     render_errors([ "Não foi possível conferir no Mercado Livre: #{Catalog::Publishing::MlErrors.from_error(e)}" ], status: :bad_gateway)
   end
 
+  def photo_order
+    return locked unless @pub.editable?
+
+    result = Catalog::Publishing::PhotoMatch.call(@pub, source: params[:source], order: params[:order], off: params[:off], user: Current.user)
+    render json: { photos: result.photos, report: result.report, cost_usd: result.cost }
+  end
+
   def publish
     unless ActiveModel::Type::Boolean.new.cast(params[:confirm]) == true
       return render_errors([ "Confirmação obrigatória: envie confirm=true para publicar no Mercado Livre." ], status: :unprocessable_content)
@@ -188,7 +197,7 @@ class CatalogPublicationsController < ApplicationController
 
   # Fotos do produto por variação: as escolhidas (na ordem; a primeira é a capa) e as tiradas desta publicação
   def photos_json(ctx)
-    info = ->(a) { { id: a.id, name: a.name, origin: a.origin, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
+    info = ->(a) { { id: a.id, name: a.name, position: a.position, origin: a.origin, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
                      variation_key: a.variation_key, review_status: a.review_status, approved: ctx.approved?(a), clean: ctx.clean_cover?(a) } }
     ctx.slots.map do |s|
       kept = ctx.kept_for(s[:key])

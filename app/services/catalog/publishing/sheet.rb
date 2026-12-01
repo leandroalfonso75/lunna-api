@@ -6,7 +6,7 @@
 module Catalog
   module Publishing
     module Sheet
-      HEADERS = [ "Anúncio", "Título", "Preço", "Tipo de anúncio", "Variação", "SKU", "EAN" ].freeze
+      HEADERS = [ "Anúncio", "Título", "Preço", "Tipo de anúncio", "Variação", "SKU", "EAN (não obrigatório)" ].freeze
       TYPES = { "classico" => "Clássico", "premium" => "Premium" }.freeze
       MAX_ROWS = 2000
 
@@ -38,7 +38,7 @@ module Catalog
           [ "Título, Preço e Tipo de anúncio valem para o anúncio inteiro: preencha na primeira linha do anúncio (nas outras pode repetir ou deixar em branco)." ],
           [ "Título: até #{max} caracteres, contando espaços. Um título diferente do outro (o Mercado Livre inativa anúncios duplicados)." ],
           [ "Preço: em reais, com vírgula ou ponto (ex.: 129,90). Tipo de anúncio: Clássico ou Premium." ],
-          [ "Variação e SKU são só referência (não mude): identificam a variação de cada linha. EAN: um por variação, com 8, 12, 13 ou 14 dígitos." ],
+          [ "Variação e SKU são só referência (não mude): identificam a variação de cada linha. EAN (não obrigatório): um por variação, com 8, 12, 13 ou 14 dígitos." ],
           [ "Para mais anúncios, copie o bloco de linhas de um anúncio e troque o número em \"Anúncio\"." ],
           [ "Depois, use \"Fazer upload da planilha de anúncios\": o Lunna confere cada linha e mostra os erros antes de preencher a tabela." ]
         ]
@@ -62,7 +62,7 @@ module Catalog
           next if HEADERS.all? { |h| get.(h).blank? }
 
           row = { line: i + 2, listing: get.("Anúncio"), title: get.("Título").squish, price: get.("Preço"), type: get.("Tipo de anúncio"),
-                  variation: get.("Variação"), sku: get.("SKU"), ean: get.("EAN").gsub(/\D/, ""), errors: [] }
+                  variation: get.("Variação"), sku: get.("SKU"), ean: get.("EAN (não obrigatório)").gsub(/\D/, ""), errors: [] }
           num = Integer(row[:listing].sub(/\.0+\z/, ""), exception: false)
           row[:errors] << "Anúncio sem número" unless num&.positive?
           # o SKU identifica a variação; sem SKU, vale o nome da variação
@@ -71,9 +71,7 @@ module Catalog
           if slot.nil?
             row[:errors] << (row[:sku].present? ? "SKU #{row[:sku]} não é de nenhuma variação do produto" : "Variação não encontrada no produto")
           end
-          if row[:ean].blank? then row[:errors] << "EAN em branco"
-          elsif !CatalogProduct.valid_gtin?(row[:ean]) then row[:errors] << "EAN inválido (dígito verificador)"
-          end
+          row[:errors] << "EAN inválido (dígito verificador)" if row[:ean].present? && !CatalogProduct.valid_gtin?(row[:ean]) # EAN não é obrigatório
           rows << row
           next unless num&.positive?
 
