@@ -49,7 +49,7 @@ RSpec.describe Painel::PromotionRoutine do
       .with(account, item.item_id, source: "rotina", run: run, target: { promotion_id: "P-2", promotion_type: "DEAL", action: "aderir" })
   end
 
-  it "depois de uma recusa por preço não crível, não insiste: manda para revisar com o menor preço dos últimos 30 dias" do
+  it "trava do preço não crível vale só para desconto do vendedor: campanha do ML com faixa informada é aplicada" do
     allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))
     account.ml_promotion_actions.create!(item_id: item.item_id, kind: "aderir", source: "rotina", ok: false,
                                          error: "Ml::Client: 400 — Errors: ERROR_CREDIBILITY_DISCOUNTED_PRICE - The discounted price is not credible.")
@@ -58,9 +58,71 @@ RSpec.describe Painel::PromotionRoutine do
 
     run = described_class.call(account, mode: "apply", trigger: "agendada")
 
-    blocked = run.actions.find_by(item_id: item.item_id)
-    expect(blocked).to have_attributes(kind: "revisar", error: a_string_including("menor preço praticado nos últimos 30 dias", "R$ 45,00"))
-    expect(Painel::PromotionActions).to have_received(:apply).once # só o outro anúncio
+    expect(run.actions.where(item_id: item.item_id, kind: "revisar")).to be_empty
+    expect(Painel::PromotionActions).to have_received(:apply)
+      .with(account, item.item_id, source: "rotina", run: run, target: { promotion_id: "P-2", promotion_type: "DEAL", action: "aderir" })
+  end
+
+  context "caso real (02/12/2026): desconto próprio travado e a campanha 12.12 começando amanhã" do
+    let!(:stick) do
+      create(:ml_item, ml_account: account, sku: "SKU-S", price: 49.70, ship_cost: 0, fee_now: 6.5, fee_details: { "percentage_fee" => 13, "fixed_fee" => 0 })
+    end
+    let(:stick_fees) { { "price" => 39.04, "sale_fee" => 5.08, "percentage_fee" => 13, "fixed_fee" => 0 } }
+
+    before do
+      company.update!(min_margin_pct: 25, max_margin_pct: 30)
+      create(:olist_product, company: company, sku: "SKU-S", cost_price: 18.35, status: "A", kind: "S") # 25% de margem a R$ 39,04
+      MlPromotionOffer.create!(ml_account: account, item_id: stick.item_id, promotion_id: nil, promotion_type: "PRICE_DISCOUNT", name: "Desconto próprio",
+                               status: "candidate", original_price: 49.70, min_price: 10, max_price: 47.21, fees: stick_fees)
+      MlPromotionOffer.create!(ml_account: account, item_id: stick.item_id, promotion_id: "P-1212", promotion_type: "DEAL", name: "12.12",
+                               status: "candidate", original_price: 49.70, min_price: 11.88, max_price: 47.21, fees: stick_fees,
+                               start_date: 1.day.from_now.beginning_of_day, finish_date: 11.days.from_now)
+      # a Black Friday deixou o anúncio a R$ 34,27 e o ML recusou o desconto acima disso (preço não crível)
+      account.ml_promotion_actions.create!(item_id: stick.item_id, kind: "trocar", source: "rotina", ok: true, from_price: 34.27, created_at: 2.days.ago)
+      account.ml_promotion_actions.create!(item_id: stick.item_id, kind: "aderir", source: "rotina", ok: false, to_type: "PRICE_DISCOUNT",
+                                           error: "Ml::Client: 400 — Errors: ERROR_CREDIBILITY_DISCOUNTED_PRICE - The discounted price is not credible.")
+    end
+
+    it "programa a 12.12 dentro da faixa do ML e das regras, em vez de mandar para revisar" do
+      calls = []
+      allow(Painel::PromotionActions).to receive(:apply) do |acc, item_id, source:, run:, target:|
+        calls << [ item_id, target ]
+        rec = acc.ml_promotion_actions.create!(item_id: item_id, kind: "aderir", source: source, run: run, ok: true, to_type: target[:promotion_type],
+                                               to_promotion_id: target[:promotion_id])
+        Painel::PromotionActions::Result.new(ok: true, message: "ok", action: rec)
+      end
+
+      run = described_class.call(account, mode: "apply", trigger: "agendada")
+
+      call = calls.find { |id, _| id == stick.item_id }
+      expect(call&.last).to include(promotion_id: "P-1212", promotion_type: "DEAL", action: "aderir")
+      done = run.actions.where(item_id: stick.item_id).order(:id).last
+      expect(done.error).to include("12.12 programada para começar em", "no lugar da oferta travada", "preço não crível")
+      margin = done.error[/margem ([\d,]+)%/, 1].tr(",", ".").to_f
+      expect(margin).to be >= 25
+      expect(run.actions.where(item_id: stick.item_id, kind: "revisar")).to be_empty
+    end
+
+    it "sem campanha do ML que caiba, continua em revisar com o motivo" do
+      MlPromotionOffer.where(item_id: stick.item_id, promotion_type: "DEAL").delete_all
+      allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))
+
+      run = described_class.call(account, mode: "apply", trigger: "agendada")
+
+      expect(run.actions.find_by(item_id: stick.item_id)).to have_attributes(kind: "revisar", error: a_string_including("menor preço praticado nos últimos 30 dias", "R$ 34,27"))
+    end
+  end
+
+  it "rodada que ficou em andamento por um reinício é marcada como interrompida" do
+    old = account.ml_promotion_runs.create!(mode: "apply", trigger: "agendada", started_at: 3.hours.ago)
+    recent = account.ml_promotion_runs.create!(mode: "apply", trigger: "agendada", started_at: 10.minutes.ago)
+    allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))
+
+    described_class.call(account, mode: "simulation", trigger: "manual")
+
+    expect(old.reload).to have_attributes(status: "interrompida", error: a_string_including("reiniciou"))
+    expect(old.finished_at).to be_present
+    expect(recent.reload.status).to eq("running")
   end
 
   it "o job de cada hora só roda para empresas com a rotina ligada, no horário e no dia escolhidos, no modo escolhido" do

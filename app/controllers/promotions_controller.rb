@@ -132,7 +132,7 @@ class PromotionsController < ApplicationController
     company = Current.account.company
     render json: {
       routine: { enabled: company.promo_routine_enabled, mode: company.promo_routine_mode },
-      running: Current.account.ml_promotion_runs.exists?(status: "running"),
+      running: MlPromotionRun.close_stale!(Current.account).then { Current.account.ml_promotion_runs.exists?(status: "running") },
       runs: Painel::PromotionRunReport.list(Current.account)
     }
   end

@@ -44,6 +44,7 @@ module Painel
     end
 
     def lost_check
+      MlPromotionRun.close_stale!(@account)
       return nil unless @account.promotions_synced_at.present? && @account.promotions_synced_at > LOST_FRESH_DATA.ago
 
       actions = @account.ml_promotion_actions.where.not(source: "simulacao")
@@ -84,6 +85,7 @@ module Painel
     end
 
     def call
+      MlPromotionRun.close_stale!(@account)
       run = @account.ml_promotion_runs.create!(mode: @mode, trigger: @trigger, user: @user, started_at: Time.current)
       Ml::OAuth.refresh!(@account)
       client = Ml::Client.new(access_token: @account.access_token)
@@ -151,9 +153,14 @@ module Painel
 
       ev = ev.merge(best: target)
       if (block = credibility_block(ev))
-        return skip(run, ev, "revisar", block, kind: "revisar", to: true)
+        return locked(run, ev, block)
       end
-      @mode == "apply" ? apply(run, ev) : simulate(run, ev)
+      return simulate(run, ev) unless @mode == "apply"
+
+      outcome = apply(run, ev)
+      return outcome unless outcome == "erro" && refused_credibility?(run, ev)
+
+      locked(run, ev, "o Mercado Livre recusou #{ev[:best][:offer].name.presence || 'a oferta'} (preço não crível)")
     end
 
     # Recusa "discounted price is not credible" (ERROR_CREDIBILITY_DISCOUNTED_PRICE, conferido em 08/11/2026): o ML não
@@ -162,8 +169,14 @@ module Painel
     # aceitaria e a data em que a trava sai, enquanto o preço proposto ficar acima desse menor preço.
     CREDIBILITY = "CREDIBILITY_DISCOUNTED_PRICE"
     CREDIBILITY_DAYS = 30
+    # A trava só vale para desconto do próprio vendedor (desconto próprio, relâmpago, campanha do vendedor). Campanha do
+    # ML (ex.: 12.12) informa a faixa de preço que aceita (min/max_discounted_price), que o avaliador já confere
+    # (02/12/2026: a trava segurava a 12.12 a R$ 39,04 num anúncio em que o ML aceitava até R$ 47,21).
+    SELLER_DISCOUNT_TYPES = %w[PRICE_DISCOUNT LIGHTNING SMART_LIGHTNING SELLER_CAMPAIGN].freeze
 
     def credibility_block(ev)
+      return nil unless SELLER_DISCOUNT_TYPES.include?(offer_of(ev[:best])&.promotion_type)
+
       item_id = ev[:item].item_id
       refused = @account.ml_promotion_actions.where(item_id: item_id, ok: false).where("created_at > ?", 14.days.ago)
                         .where("error ILIKE ?", "%#{CREDIBILITY}%").exists?
@@ -190,6 +203,45 @@ module Painel
     end
 
     def brl(v) = "R$ #{format('%.2f', v.to_f).tr('.', ',')}"
+
+    # Oferta preferida travada (ou recusada) pelo preço não crível: passa para a próxima que cabe nas regras e não é
+    # desconto do vendedor — campanha do ML, inclusive a que começa nos próximos dias (fica programada no ML).
+    # Só vai para "revisar" quando nada cabe. O motivo fica no histórico do anúncio.
+    def locked(run, ev, block)
+      alt = alternative(ev)
+      return skip(run, ev, "revisar", block, kind: "revisar", to: true) unless alt
+
+      ev = ev.merge(best: alt)
+      return simulate(run, ev) unless @mode == "apply"
+
+      outcome = apply(run, ev, force: true)
+      if outcome == "aplicado"
+        start = alt[:offer].start_date
+        when_txt = start.present? && start > Time.current ? "programada para começar em #{start.in_time_zone('America/Sao_Paulo').strftime('%d/%m')}" : "aplicada"
+        note = "#{offer_of(alt).name.presence || 'campanha do Mercado Livre'} #{when_txt} por #{brl(alt[:price])} " \
+               "(margem #{format('%.1f', alt[:margin_pct].to_f).tr('.', ',')}%), no lugar da oferta travada: #{block.truncate(220)}"
+        run.actions.where(item_id: ev[:item].item_id).order(:id).last&.update_columns(error: note.truncate(500))
+      end
+      outcome
+    end
+
+    # a melhor oferta que cabe nas regras entre as campanhas do ML (as que já começaram primeiro, depois as próximas)
+    def alternative(ev)
+      return nil unless ev[:evaluator]
+
+      cands = (ev[:evaluated] || []).select do |e|
+        e[:valid] && !e[:as_is] && e[:offer].status != "pending" && !SELLER_DISCOUNT_TYPES.include?(e[:offer].promotion_type) &&
+          !(ev[:current] && e[:offer].promotion_id == ev[:current][:offer].promotion_id && e[:offer].promotion_type == ev[:current][:offer].promotion_type)
+      end
+      return nil if cands.empty?
+
+      started = cands.reject { |e| e[:offer].start_date.present? && e[:offer].start_date > Time.current }
+      ev[:evaluator].best(started.presence || cands)
+    end
+
+    def refused_credibility?(run, ev)
+      run.actions.where(item_id: ev[:item].item_id, ok: false).where("error ILIKE ?", "%#{CREDIBILITY}%").exists?
+    end
 
     # Catálogo (com "Incluir anúncios de catálogo na automatização"): perdendo a vitrine, aplica a oferta que chega ao
     # preço para ganhar, se ela couber nas regras; depois, a conferência de 1 em 1 hora (CatalogCheck).
@@ -238,7 +290,7 @@ module Painel
 
       ev = ev.merge(best: closest)
       if (block = credibility_block(ev))
-        return skip(run, ev, "revisar", block, kind: "revisar", to: true)
+        return locked(run, ev, block)
       end
       return fitting(run, ev, closest) if closest[:soft_reason].present?
 
@@ -251,7 +303,7 @@ module Painel
       soft = fit[:soft_reason].to_s
       ev = ev.merge(best: fit)
       if (block = credibility_block(ev))
-        return skip(run, ev, "revisar", block, kind: "revisar", to: true)
+        return locked(run, ev, block)
       end
       if soft.blank?
         return @mode == "apply" ? apply(run, ev, force: true) : simulate(run, ev)
