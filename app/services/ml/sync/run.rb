@@ -54,22 +54,24 @@ module Ml
         items_result = Ml::Sync::Items.call(client, @account, scan_result.ids)
         @notes.concat(items_result.notes)
 
-        sync_full_stock(client)
-        sync_visits(client)
-        orders_result = sync_orders(client)
-        sync_shipments(client)
-        sync_billing(client)
-        sync_claims(client)
-        sync_claims_center(client)
-        sync_questions(client)
-        sync_messages(client)
-        sync_billing_charges(client)
-        sync_mercado_pago
-        sync_ads(client)
-        sync_promotions(client)
-        sync_catalog(client)
-        sync_quality(client)
-        sync_details(client)
+        # Promoções logo depois dos anúncios: a conferência de hora em hora só age com elas lidas há menos de 90 min.
+        # Cada etapa isolada (02/12/2026: uma falha de conexão no meio derrubava a rodada antes de ler as promoções).
+        step(:promocoes) { sync_promotions(client) }
+        step(:full) { sync_full_stock(client) }
+        step(:visitas) { sync_visits(client) }
+        orders_result = step(:pedidos) { sync_orders(client) }
+        step(:envios) { sync_shipments(client) }
+        step(:faturamento) { sync_billing(client) }
+        step(:reclamacoes) { sync_claims(client) }
+        step(:central_reclamacoes) { sync_claims_center(client) }
+        step(:perguntas) { sync_questions(client) }
+        step(:mensagens) { sync_messages(client) }
+        step(:cobrancas) { sync_billing_charges(client) }
+        step(:mercado_pago) { sync_mercado_pago }
+        step(:ads) { sync_ads(client) }
+        step(:catalogo) { sync_catalog(client) }
+        step(:qualidade) { sync_quality(client) }
+        step(:detalhes) { sync_details(client) }
 
         Painel::ItemMetrics.refresh(@account)
 
@@ -77,7 +79,7 @@ module Ml
           finished_at: Time.current,
           ok: true,
           items: items_result.ids.size,
-          orders: orders_result.order_ids.size,
+          orders: orders_result&.order_ids&.size.to_i,
           detail: truncate(@notes.join("\n"))
         )
       rescue StandardError => e
@@ -238,6 +240,17 @@ module Ml
 
         result = Ml::Sync::Details.call(client, @account, items)
         @notes.concat(result.notes)
+      end
+
+      # roda uma etapa; erro inesperado nela vira nota e a rodada segue (o token renovado vale para todas)
+      def step(name)
+        yield
+      rescue Ml::OAuth::Error
+        raise
+      rescue StandardError => e
+        Rails.logger.warn("[sync] etapa #{name} falhou: #{e.class}: #{e.message}")
+        @notes << "etapa #{name} falhou (#{e.class}: #{e.message.to_s.first(120)}); as outras seguiram"
+        nil
       end
 
       def truncate(text)

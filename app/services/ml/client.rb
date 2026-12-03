@@ -46,9 +46,34 @@ module Ml
       get("/users/#{seller_id}/items/search", params)
     end
 
+    # Vários anúncios numa chamada. O /items?ids= está sendo descontinuado pelo ML (aviso na documentação "Busca de itens":
+    # migrar até 25/10/2026; desde 02/12/2026 o ML recusa às vezes com 403 "Resource deprecated"). Caminho principal:
+    # /items/bulk?ids= (campos com o prefixo body.); recusado, tenta de novo com espera curta; persistindo, lê um a um.
+    # Devolve sempre [{ "code" =>, "body" => }] na ordem dos ids. read_stats conta o caminho usado (para as notas).
+    BULK_ATTRIBUTES = ITEM_ATTRIBUTES.split(",").map { |a| "body.#{a}" }.join(",")
+    BULK_RETRIES = 2
+
     def items_multiget(ids)
-      get("/items", ids: ids.join(","), attributes: ITEM_ATTRIBUTES)
+      attempt = 0
+      begin
+        attempt += 1
+        rows = get("/items/bulk", ids: ids.join(","), attributes: BULK_ATTRIBUTES)
+        read_stats[:bulk] += 1
+        read_stats[:retried] += 1 if attempt > 1
+        normalize_bulk(rows, ids)
+      rescue Error => e
+        raise if e.is_a?(NotFound) && ids.size == 1
+        if attempt <= BULK_RETRIES
+          @sleeper.call(1.5 * attempt)
+          retry
+        end
+        read_stats[:single] += 1
+        read_stats[:last_refusal] = e.message.to_s.first(160)
+        ids.map { |id| single_item(id) } # a recusa persistiu: um a um
+      end
     end
+
+    def read_stats = @read_stats ||= Hash.new(0)
 
     # Estoque do Full (Fulfillment) de um inventory_id.
     def fulfillment_stock(inventory_id)
@@ -401,6 +426,23 @@ module Ml
     end
 
     private
+
+    # resposta do /items/bulk ("status_code", "id" na raiz) ou do antigo multiget ("code") → [{ "code", "body" }] na ordem
+    def normalize_bulk(rows, ids)
+      by_id = Array(rows).index_by { |r| r["id"] || r.dig("body", "id") }
+      ids.map do |id|
+        r = by_id[id]
+        next { "code" => 404, "body" => nil } unless r
+
+        { "code" => (r["status_code"] || r["code"] || (r["body"] ? 200 : 404)).to_i, "body" => r["body"] }
+      end
+    end
+
+    def single_item(id)
+      { "code" => 200, "body" => get("/items/#{id}", attributes: ITEM_ATTRIBUTES) }
+    rescue NotFound
+      { "code" => 404, "body" => nil }
+    end
 
     # `retry` só é válido dentro de um `rescue` — com dois motivos de repetir
     # (erro de conexão e status HTTP), o loop usa `next` pra tentar de novo.

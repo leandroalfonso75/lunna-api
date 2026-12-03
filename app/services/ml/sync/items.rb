@@ -1,4 +1,4 @@
-# Etapa 2 (SPEC 4): multiget de 20 em 20 e upsert_all de 200 em 200 em
+# Etapa 2 (SPEC 4): multiget (/items/bulk, ver Ml::Client#items_multiget) de 20 em 20 e upsert_all de 200 em 200 em
 # ml_items. Item com code != 200 (ex.: 404 por ter sido apagado entre o scan
 # e o multiget) vira nota; os demais seguem.
 module Ml
@@ -28,6 +28,12 @@ module Ml
               notes << "item #{batch[i]}: HTTP #{entry["code"]} no multiget"
             end
           end
+        end
+
+        stats = client.respond_to?(:read_stats) ? client.read_stats : {}
+        if stats[:retried].to_i.positive? || stats[:single].to_i.positive?
+          notes << "leitura de anúncios: #{stats[:bulk]} lote(s) pelo /items/bulk (#{stats[:retried]} depois de nova tentativa), " \
+                   "#{stats[:single]} lote(s) lidos um a um porque o ML recusou (#{stats[:last_refusal]})"
         end
 
         rows.each_slice(UPSERT_BATCH_SIZE) do |batch|

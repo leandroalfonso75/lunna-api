@@ -51,6 +51,24 @@ RSpec.describe Ml::Sync::Run do
     end
   end
 
+  describe "etapa isolada (02/12/2026)" do
+    it "falha inesperada numa etapa vira nota e as outras seguem, inclusive as promoções" do
+      stub_empty_scan_and_orders
+      runner = described_class.new(account, nil, sleeper)
+      allow(runner).to receive(:sync_visits).and_raise(Faraday::SSLError, "SSL_read: unexpected eof")
+      allow(runner).to receive(:sync_promotions)
+      allow(runner).to receive(:sync_catalog)
+
+      runner.call
+
+      run = MlSyncRun.last
+      expect(run.ok).to be true
+      expect(run.detail).to include("etapa visitas falhou (Faraday::SSLError")
+      expect(runner).to have_received(:sync_promotions)
+      expect(runner).to have_received(:sync_catalog)
+    end
+  end
+
   describe "falha parcial" do
     it "visitas com 500 não derruba a rodada: ok: true com nota" do
       create(:ml_item, ml_account: account, item_id: "MLB1", status: "active")

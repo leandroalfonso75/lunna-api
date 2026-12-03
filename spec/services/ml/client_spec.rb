@@ -49,17 +49,41 @@ RSpec.describe Ml::Client do
         listing_type_id category_id shipping catalog_listing permalink thumbnail
         seller_custom_field inventory_id attributes variations pictures video_id health date_created last_updated
         catalog_product_id item_relations user_product_id family_name family_id
-      ].join(",")
+      ].map { |a| "body.#{a}" }.join(",") # /items/bulk: campos com o prefixo body.
 
-      stub_request(:get, "https://api.mercadolibre.com/items")
+      stub_request(:get, "https://api.mercadolibre.com/items/bulk")
         .with(query: { ids: "MLB1,MLB2", attributes: expected_attributes })
         .to_return(status: 200, body: ml_fixture("items_multiget"))
 
       result = client.items_multiget(%w[MLB1 MLB2])
 
       expect(result).to be_an(Array)
-      expect(WebMock).to have_requested(:get, "https://api.mercadolibre.com/items")
+      expect(WebMock).to have_requested(:get, "https://api.mercadolibre.com/items/bulk")
         .with(query: { ids: "MLB1,MLB2", attributes: expected_attributes })
+    end
+  end
+
+  describe "#items_multiget com recusa do ML (403 Resource deprecated, 02/12/2026)" do
+    let(:deprecated) { { status: 403, body: { message: "Resource deprecated - client no longer allowed to consume this resource", error: "ResourceDeprecated", status: 403 }.to_json } }
+
+    it "resposta nova do /items/bulk (status_code e id na raiz) vira code/body na ordem dos ids; id sem resposta = 404" do
+      stub_request(:get, %r{/items/bulk}).to_return(status: 200, body: [ { id: "MLB2", status_code: 200, body: { id: "MLB2" } }, { id: "MLB1", status_code: 200, body: { id: "MLB1" } } ].to_json)
+      expect(client.items_multiget(%w[MLB1 MLB2 MLB3])).to eq([ { "code" => 200, "body" => { "id" => "MLB1" } }, { "code" => 200, "body" => { "id" => "MLB2" } }, { "code" => 404, "body" => nil } ])
+    end
+
+    it "recusado uma vez: tenta de novo e segue pelo bulk" do
+      stub_request(:get, %r{/items/bulk}).to_return(deprecated, { status: 200, body: [ { body: { id: "MLB1" } } ].to_json })
+      expect(client.items_multiget(%w[MLB1])).to eq([ { "code" => 200, "body" => { "id" => "MLB1" } } ])
+      expect(client.read_stats).to include(bulk: 1, retried: 1)
+    end
+
+    it "recusa persistente: lê um a um (/items/:id) e conta o caminho usado" do
+      stub_request(:get, %r{/items/bulk}).to_return(deprecated)
+      stub_request(:get, %r{/items/MLB1\?}).to_return(status: 200, body: { id: "MLB1", price: 10 }.to_json)
+      stub_request(:get, %r{/items/MLB2\?}).to_return(status: 404, body: "{}")
+      expect(client.items_multiget(%w[MLB1 MLB2])).to eq([ { "code" => 200, "body" => { "id" => "MLB1", "price" => 10 } }, { "code" => 404, "body" => nil } ])
+      expect(client.read_stats).to include(single: 1, last_refusal: a_string_including("Resource deprecated"))
+      expect(a_request(:get, %r{/items/bulk})).to have_been_made.times(3)
     end
   end
 
