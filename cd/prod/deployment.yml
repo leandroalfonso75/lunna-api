@@ -21,7 +21,7 @@ spec:
         - name: dockerhub
       containers:
         - name: lunna-api
-          image: vinnialfonso/lunna-api:0.1.0
+          image: leandroalfonso75/lunna-api:0.1.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

@@ -49,9 +49,21 @@ Back-end do Lunna, painel para vendedores do Mercado Livre. O front fica em `lun
 - Olist: `rake olist:conectar[email]`, `rake olist:sync`.
 
 ## Fluxo de trabalho
-- Uma branch por assunto (`feature/...`), commits pequenos em português, specs junto com o código.
+- O dono não é técnico. Guie cada funcionalidade do começo ao deploy, em linguagem simples: diga em que etapa
+  está (branch → testes → merge na main → deploy → conferir no ar), o que acabou de fazer e qual é o próximo passo,
+  e explique termos técnicos quando aparecerem. Aplique as boas práticas sem esperar que ele peça.
+- Toda funcionalidade nova começa numa branch nova (`feature/<nome>`, ou `fix/<nome>` para correção) criada a partir
+  da `main` atualizada, nos repositórios que ela toca. Nunca desenvolver direto na `main`.
+- Nunca criar outra pasta, clone ou `git worktree` do projeto: só existem `workspace/lunna-api` e
+  `workspace/lunna-web`. Para trabalhar em outra coisa, troque de branch na mesma pasta.
+- Commits pequenos em português, specs junto com o código. Antes do merge, testes da API e do front verdes.
 - `db/schema.rb` só entra no commit com a migration correspondente.
 - Não fazer push, PR, merge nem deploy sem o dono pedir.
+- Deploy: siga `cd/prod/DEPLOY.md` (feito desta máquina com `VERSION=x.y.z ./cd/prod/deploy.sh`, sempre da `main`).
+  Comece por `./cd/prod/status.sh` para ver a versão no ar e use a próxima.
+- Segredos de produção: chave nova que funciona no `.env` local pode ir para produção sem perguntar
+  (`./cd/prod/secrets.sh add NOME`), depois de confirmar que funciona no local. Nunca gerar segredos novos para
+  produção nem rodar o deploy sem `~/.lunna_prod_secrets.env` (puxe com `secrets.sh pull`).
 - `config/environments/development.rb` pode ter ajuste local (túnel); não commitar.
 - Dados criados para testar (rascunhos, pedidos de fotos etc.) se apagam só pelo ID exato que você criou, nunca por
   filtro; o resto pode ser do usuário.
