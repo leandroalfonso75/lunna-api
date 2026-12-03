@@ -77,9 +77,13 @@ senhas: sem as chaves `ACTIVE_RECORD_ENCRYPTION_*` todas as empresas precisariam
 Quando uma funcionalidade nova precisar de uma chave nova: ela é testada primeiro no `.env`
 local; funcionando aqui, vai para produção com `secrets.sh add` antes do deploy.
 
-## Pendências conhecidas
+## URLs de retorno dos apps (Olist e Mercado Livre)
 
-- **Olist em produção:** no app do Olist, cadastrar a URL de retorno
-  `https://api.lunnashop.com.br/auth/olist/callback` (as chaves já estão no servidor).
-- **Mercado Livre:** a URL de retorno `https://api.lunnashop.com.br/auth/ml/callback` precisa
-  estar no app do DevCenter (já usada desde setembro).
+- **Olist:** o app "Lunna" (ERP do Olist › Configurações › Aplicativos API) tem um único campo de
+  URL de retorno. Desde 02/12/2026 ele aponta para produção:
+  `https://api.lunnashop.com.br/auth/olist/callback`. O mesmo app (mesmo Client ID) serve o local e a
+  produção. A conexão local que já existe continua funcionando (a renovação do token não usa essa
+  URL), mas **conectar o Olist de novo no ambiente local** exige trocar a URL do app para
+  `http://localhost:3100/auth/olist/callback` e, depois, voltar para a de produção.
+- **Mercado Livre:** a URL de retorno `https://api.lunnashop.com.br/auth/ml/callback` está no app do
+  DevCenter desde setembro de 2026.
