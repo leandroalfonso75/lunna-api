@@ -2,8 +2,10 @@
 #   GET  /api/subscription          → situação, plano, cartão cadastrado e as últimas cobranças (lidas do Asaas)
 #   POST /api/subscription/card     → cadastra ou troca o cartão (administrador; dados vão direto ao Asaas)
 #   POST /api/subscription/refresh  → relê a situação no Asaas
+#   POST /api/subscription/cancel   → cancela a assinatura (administrador): para as cobranças no Asaas; o acesso segue
+#                                     até o fim do período pago (ou do teste); os dados ficam; reativa cadastrando o cartão
 class SubscriptionController < ApplicationController
-  before_action :require_admin!, only: [ :card ]
+  before_action :require_admin!, only: [ :card, :cancel ]
 
   def show
     payments = []
@@ -29,6 +31,20 @@ class SubscriptionController < ApplicationController
     render json: payload(payments)
   rescue Asaas::Error => e
     render_errors([ e.message ], status: :unprocessable_content)
+  end
+
+  def cancel
+    subscription = Current.company.subscription
+    unless subscription&.cancelable?
+      return render_errors([ "Não há assinatura ativa para cancelar." ], status: :unprocessable_content)
+    end
+
+    Billing::Cancel.call(subscription) if Asaas::Client.configured?
+    subscription.update!(status: "canceled", canceled_at: Time.current)
+    Current.company.reload
+    render json: payload([])
+  rescue Asaas::Error => e
+    render_errors([ "Não foi possível cancelar a cobrança agora: #{e.message}" ], status: :unprocessable_content)
   end
 
   private

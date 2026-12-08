@@ -20,9 +20,10 @@ Rails.application.routes.draw do
     get "subscription", to: "subscription#show"
     post "subscription/card", to: "subscription#card"
     post "subscription/refresh", to: "subscription#refresh"
+    post "subscription/cancel", to: "subscription#cancel"
 
     namespace :admin do
-      resources :companies, only: [ :index, :show, :update ] do
+      resources :companies, only: [ :index, :show, :update, :destroy ] do
         post :owner_password, on: :member
       end
       get "plan", to: "plans#show"

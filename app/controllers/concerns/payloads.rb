@@ -103,6 +103,8 @@ module Payloads
       trial_ends_at: sub&.trial_ends_at,
       trial_days_left: sub&.trial_days_left,
       current_period_ends_at: sub&.current_period_ends_at,
+      access_until: sub&.access_until,
+      cancelable: sub&.cancelable? || false,
       card: sub&.card_last4 ? { brand: sub.card_brand, last4: sub.card_last4 } : nil,
       payment_method_registered: sub&.provider_subscription_id.present?,
       last_payment_status: sub&.last_payment_status,

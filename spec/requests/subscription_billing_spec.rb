@@ -57,8 +57,8 @@ RSpec.describe "Cobrança pelo Asaas (cartão)", type: :request do
     expect(json["subscription"]).to include("status" => "active", "access" => true)
   end
 
-  it "assinatura cancelada volta pagando com cartão (cobra hoje e reativa)" do
-    sub.update!(status: "canceled", canceled_at: 2.days.ago)
+  it "assinatura cancelada e já sem acesso volta pagando com cartão (cobra hoje e reativa)" do
+    sub.update!(status: "canceled", canceled_at: 2.days.ago, trial_ends_at: 1.day.ago)
     stub_request(:post, "#{asaas}/customers").to_return(body: { id: "cus_1" }.to_json)
     stub_request(:post, "#{asaas}/subscriptions").with { |req| JSON.parse(req.body)["nextDueDate"] == "2026-12-08" }
       .to_return(body: { id: "sub_1" }.to_json)
@@ -135,6 +135,55 @@ RSpec.describe "Cobrança pelo Asaas (cartão)", type: :request do
     stub_request(:delete, "#{asaas}/subscriptions/sub_1").to_return(body: { deleted: true }.to_json)
     delete "/api/company", params: { password: "Senha@123", confirm_name: "Loja" }, headers: auth_headers(owner)
     expect(response).to have_http_status(:no_content)
+  end
+
+  describe "cancelar assinatura (cliente)" do
+    it "para a cobrança no Asaas, mantém o acesso até o fim do teste e depois acaba; os dados ficam" do
+      sub.update!(provider_customer_id: "cus_1", provider_subscription_id: "sub_1")
+      cancel = stub_request(:delete, "#{asaas}/subscriptions/sub_1").to_return(body: { deleted: true }.to_json)
+
+      post "/api/subscription/cancel", headers: auth_headers(owner)
+
+      expect(cancel).to have_been_requested
+      expect(json["subscription"]).to include("status" => "canceled", "access" => true, "cancelable" => false)
+      expect(Time.zone.parse(json.dig("subscription", "access_until"))).to eq(sub.trial_ends_at)
+      expect(sub.reload.provider_subscription_id).to be_nil
+
+      travel_to sub.trial_ends_at + 1.minute
+      expect(company.reload.access?).to be(false)
+      expect(Company.exists?(company.id)).to be(true)
+    end
+
+    it "assinatura paga cancelada: acesso até o fim do período pago" do
+      sub.update!(status: "active", current_period_ends_at: 20.days.from_now)
+
+      post "/api/subscription/cancel", headers: auth_headers(owner)
+
+      expect(json["subscription"]).to include("access" => true)
+      expect(Time.zone.parse(json.dig("subscription", "access_until")).to_date).to eq(20.days.from_now.to_date)
+    end
+
+    it "membro não cancela; cortesia não tem o que cancelar" do
+      post "/api/subscription/cancel", headers: auth_headers(create(:user, company: company))
+      expect(response).to have_http_status(:forbidden)
+
+      sub.update!(status: "courtesy")
+      post "/api/subscription/cancel", headers: auth_headers(owner)
+      expect(json["errors"]).to eq([ "Não há assinatura ativa para cancelar." ])
+    end
+
+    it "reativar depois de cancelar: a 1ª cobrança é no fim do que já estava pago" do
+      sub.update!(status: "canceled", canceled_at: Time.current, current_period_ends_at: Time.zone.parse("2026-12-20 23:59"))
+      stub_request(:post, "#{asaas}/customers").to_return(body: { id: "cus_1" }.to_json)
+      created = stub_request(:post, "#{asaas}/subscriptions").with { |req| JSON.parse(req.body)["nextDueDate"] == "2026-12-20" }
+        .to_return(body: { id: "sub_1" }.to_json)
+      stub_remote
+
+      post "/api/subscription/card", params: card, headers: auth_headers(owner)
+
+      expect(created).to have_been_requested
+      expect(json["subscription"]).to include("status" => "trialing", "access" => true)
+    end
   end
 
   it "administrador do Lunna dando cortesia encerra a cobrança no Asaas" do

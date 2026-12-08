@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -36,6 +36,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_210000) do
     t.datetime "deleted_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "deleted_by_email"
+    t.boolean "deleted_by_platform", default: false, null: false
     t.index ["document"], name: "index_account_deletions_on_document"
   end
 

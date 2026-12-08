@@ -24,8 +24,12 @@ module Billing
       if @subscription.provider_subscription_id.present?
         @client.update_subscription_card(@subscription.provider_subscription_id, creditCard: card, creditCardHolderInfo: holder, remoteIp: @remote_ip)
       else
-        # Assinatura cancelada voltando: o pagamento de hoje reativa (Billing::ApplyPayment não mexe em canceladas).
-        @subscription.update!(status: "trialing", trial_ends_at: Time.current, canceled_at: nil) if @subscription.status == "canceled"
+        # Assinatura cancelada voltando: a 1ª cobrança é no fim do que já estava pago (ou hoje, se já acabou); o pagamento
+        # reativa (Billing::ApplyPayment não mexe em canceladas).
+        if @subscription.status == "canceled"
+          @subscription.update!(status: "trialing", canceled_at: nil,
+                                trial_ends_at: [ @subscription.access_until, Time.current ].compact.max)
+        end
         ensure_customer!(holder)
         created = @client.create_subscription(
           customer: @subscription.provider_customer_id, billingType: "CREDIT_CARD", value: price.to_f,

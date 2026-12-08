@@ -68,6 +68,33 @@ RSpec.describe "Painel do administrador do Lunna", type: :request do
     expect(response).to have_http_status(:unauthorized)
   end
 
+  describe "excluir a conta de um cliente" do
+    it "com a senha do administrador do Lunna e o nome exato: apaga tudo e registra quem excluiu" do
+      delete "/api/admin/companies/#{client.id}", params: { password: "Senha@123", confirm_name: "Loja Cliente" }, headers: auth_headers(platform_admin)
+
+      expect(response).to have_http_status(:no_content)
+      expect(Company.exists?(client.id)).to be(false)
+      expect(User.exists?(owner.id)).to be(false)
+      expect(AccountDeletion.sole).to have_attributes(company_name: "Loja Cliente", owner_email: "dona@cliente.com",
+                                                      deleted_by_email: platform_admin.email, deleted_by_platform: true)
+    end
+
+    it "recusa senha errada, nome diferente e a conta da administração do Lunna; dono de conta não usa esta rota" do
+      delete "/api/admin/companies/#{client.id}", params: { password: "Errada@1", confirm_name: "Loja Cliente" }, headers: auth_headers(platform_admin)
+      expect(json["errors"]).to eq([ "Senha incorreta." ])
+
+      delete "/api/admin/companies/#{client.id}", params: { password: "Senha@123", confirm_name: "Loja" }, headers: auth_headers(platform_admin)
+      expect(json["errors"]).to eq([ "O nome da empresa não confere." ])
+
+      delete "/api/admin/companies/#{lunna.id}", params: { password: "Senha@123", confirm_name: "Lunna Shop" }, headers: auth_headers(platform_admin)
+      expect(json["errors"].first).to include("administração do Lunna")
+
+      delete "/api/admin/companies/#{client.id}", params: { password: "Senha@123", confirm_name: "Loja Cliente" }, headers: auth_headers(owner)
+      expect(response).to have_http_status(:forbidden)
+      expect(Company.exists?(client.id)).to be(true)
+    end
+  end
+
   it "edita os preços do plano" do
     plan
     patch "/api/admin/plan", params: { monthly_price: 149.9, annual_price: 1499, trial_days: 14 }, headers: auth_headers(platform_admin)

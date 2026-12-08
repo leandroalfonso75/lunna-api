@@ -15,7 +15,8 @@ controle manual pelo painel.
 
 ## Situação da assinatura (`Subscription`)
 - `trialing` (em teste até `trial_ends_at`), `active`, `past_due` (cobrança falhou; o Asaas tenta de novo e avisa; o
-  acesso continua com aviso), `canceled` (sem acesso), `courtesy` (sem cobrança: contas anteriores às assinaturas e
+  acesso continua com aviso), `canceled` (sem novas cobranças; acesso até `access_until` = fim do período pago ou do
+  teste, depois sem acesso), `courtesy` (sem cobrança: contas anteriores às assinaturas e
   liberadas pelo administrador do Lunna).
 - **Sem acesso** (teste vencido, cancelada ou `companies.blocked_at`): a API responde **402** `assinatura_inativa`
   (`SubscriptionGate`) e o front leva para **/assinatura**. Liberados: `me`, sair, `GET /api/subscription` e o painel
@@ -34,6 +35,11 @@ controle manual pelo painel.
 - Exceção consciente à regra "tudo escopado por `Current.company`" (ver DECISOES §12): o painel vê os **clientes**,
   nunca os dados de negócio deles.
 
+## Cancelar assinatura (página Assinatura, administradores da conta)
+- `POST /api/subscription/cancel`: cancela no Asaas (`Billing::Cancel`) e marca `canceled`; o acesso segue até o fim do
+  período pago (ou do teste); os dados ficam. A tela explica as consequências e pede confirmação. Reativar: cadastrar o
+  cartão de novo (a 1ª cobrança é no fim do que já estava pago, ou hoje se já acabou).
+
 ## Excluir conta (página Conta › Assinatura e fim de Configurações › Empresa)
 - Só o **usuário principal** (`companies.owner_user_id`) exclui; os demais administradores veem o aviso. A conta da
   administração do Lunna (com algum `platform_admin`) não pode ser excluída por aqui (`company.deletable`).
@@ -44,7 +50,10 @@ controle manual pelo painel.
   (`ml_catalog_checks`, `ml_ad_decisions`, `catalog_image_generations`) e depois a empresa (o resto cai em cascata).
   Fica só `account_deletions` (nome, documento, e-mail do usuário principal, situação, nº de usuários, data). Testado
   com o banco local inteiro: ~10 s. Depois a pessoa sai e vê "Sua conta e todos os dados dela foram excluídos".
-- Etapa 4: ao excluir, cancelar também a assinatura no Asaas.
+- Pelo **Painel do Lunna** (detalhe do cliente › "Excluir conta do cliente"): `DELETE /api/admin/companies/:id`
+  com a senha do administrador do Lunna e o nome exato da empresa (`Accounts::DeleteCompany.by_platform_admin`);
+  `account_deletions` guarda quem excluiu (`deleted_by_email`, `deleted_by_platform`).
+- Antes de apagar, cancela a cobrança no Asaas; se o Asaas não responder, não exclui.
 
 ## Cobrança pelo Asaas (só cartão de crédito, desde 08/12/2026)
 - Teste grátis de **7 dias** (`plans.trial_days`). Preço mínimo do plano: **R$ 5,00** (o Asaas não cobra menos no cartão).

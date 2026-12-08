@@ -40,7 +40,11 @@ RSpec.describe "Assinatura e acesso", type: :request do
     get "/api/company", headers: auth_headers(admin)
     expect(response).to have_http_status(:ok)
 
-    sub.update!(status: "canceled")
+    sub.update!(status: "canceled") # teste ainda não acabou: acesso até o fim dele
+    get "/api/company", headers: auth_headers(admin)
+    expect(response).to have_http_status(:ok)
+
+    sub.update!(trial_ends_at: 1.minute.ago) # acabou: sem acesso
     get "/api/company", headers: auth_headers(admin)
     expect(response).to have_http_status(:payment_required)
 
