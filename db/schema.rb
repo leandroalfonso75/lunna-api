@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -205,6 +205,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
     t.string "catalog_image_check_model"
     t.string "image_key_source", default: "platform", null: false
     t.integer "image_daily_limit", default: 60, null: false
+    t.string "document"
+    t.string "phone"
+    t.uuid "owner_user_id"
+    t.datetime "blocked_at"
+    t.string "blocked_reason"
+    t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 
   create_table "finance_entries", force: :cascade do |t|
@@ -1201,6 +1207,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
     t.index ["requested_by_user_id"], name: "index_olist_sync_runs_on_requested_by_user_id"
   end
 
+  create_table "plans", force: :cascade do |t|
+    t.string "name", null: false
+    t.decimal "monthly_price", precision: 10, scale: 2
+    t.decimal "annual_price", precision: 10, scale: 2
+    t.integer "trial_days", default: 14, null: false
+    t.boolean "active", default: true, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
   create_table "question_templates", force: :cascade do |t|
     t.uuid "company_id", null: false
     t.string "title", null: false
@@ -1224,7 +1240,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
@@ -1418,6 +1434,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "subscriptions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.bigint "plan_id"
+    t.string "cycle", default: "monthly", null: false
+    t.string "status", default: "trialing", null: false
+    t.decimal "price", precision: 10, scale: 2
+    t.datetime "trial_ends_at"
+    t.datetime "current_period_ends_at"
+    t.datetime "canceled_at"
+    t.string "provider"
+    t.string "provider_customer_id"
+    t.string "provider_subscription_id"
+    t.text "notes"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_subscriptions_on_company_id", unique: true
+    t.index ["plan_id"], name: "index_subscriptions_on_plan_id"
+  end
+
   create_table "users", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "company_id", null: false
     t.string "name", null: false
@@ -1427,6 +1462,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "permissions", default: {}, null: false
+    t.boolean "platform_admin", default: false, null: false
     t.index ["company_id"], name: "index_users_on_company_id"
     t.index ["email"], name: "index_users_on_email", unique: true
   end
@@ -1443,6 +1479,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
   add_foreign_key "catalog_publications", "ml_accounts", on_delete: :nullify
   add_foreign_key "catalog_publications", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "catalog_publications", "users", column: "published_by_id", on_delete: :nullify
+  add_foreign_key "companies", "users", column: "owner_user_id", on_delete: :nullify
   add_foreign_key "finance_entries", "ml_accounts", on_delete: :cascade
   add_foreign_key "finance_entries", "users", on_delete: :nullify
   add_foreign_key "fixed_expenses", "companies", on_delete: :cascade
@@ -1517,5 +1554,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_150000) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "subscriptions", "companies", on_delete: :cascade
+  add_foreign_key "subscriptions", "plans"
   add_foreign_key "users", "companies", on_delete: :cascade
 end

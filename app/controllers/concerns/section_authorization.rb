@@ -11,6 +11,7 @@ module SectionAuthorization
   def authorize_section!
     user = Current.user
     return if user.nil? || user.admin? # rotas públicas (sem login) e administradores
+    return if self.class.module_parent == Admin # painel do administrador do Lunna tem a própria trava
 
     write = !request.get? && !request.head?
     sections = Permissions.sections_for(controller_name, action_name, write: write)

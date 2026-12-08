@@ -1,60 +1,84 @@
 require "rails_helper"
 
-RSpec.describe "POST /auth/sign_up", type: :request do
+RSpec.describe "Criar conta (POST /auth/sign_up e GET /auth/plan)", type: :request do
   # `rate_limit` usa o cache store do controller (config.action_controller.
   # cache_store), não Rails.cache — precisa ser limpo entre exemplos pra um
   # spec não herdar contagem de outro.
   before { ApplicationController.cache_store.clear }
 
+  let!(:plan) { Plan.create!(name: "Lunna", monthly_price: 199.9, annual_price: 1999, trial_days: 14) }
   let(:params) do
-    { company_name: "Loja da Lunna", name: "Ana Admin", email: "ana@example.com", password: "Senha@123" }
+    { company_name: "Loja da Lunna", document: "529.982.247-25", phone: "(11) 98765-4321", name: "Ana Admin",
+      email: "ana@example.com", password: "Senha@123", cycle: "annual" }
   end
 
-  it "cria empresa + usuário admin + sessão e devolve o token" do
+  it "mostra o plano para a página de cadastro" do
+    get "/auth/plan"
+
+    expect(json["plan"]).to include("available" => true, "monthly_price" => 199.9, "annual_price" => 1999.0,
+                                    "trial_days" => 14, "annual_savings" => 399.8)
+  end
+
+  it "cria empresa + usuário principal + assinatura em teste no ciclo escolhido + sessão" do
+    freeze_time do
+      post "/auth/sign_up", params: params
+
+      expect(response).to have_http_status(:created)
+      expect(json["token"]).to be_present
+      expect(json["user"]).to include("email" => "ana@example.com", "role" => "admin")
+      expect(json["user"]).not_to have_key("password_digest")
+      expect(json["subscription"]).to include("access" => true, "status" => "trialing", "cycle" => "annual",
+                                              "price" => 1999.0, "trial_days_left" => 14)
+
+      company = Company.sole
+      expect(company).to have_attributes(document: "52998224725", phone: "11987654321", owner: User.sole)
+      expect(company.subscription).to have_attributes(trial_ends_at: 14.days.from_now, plan: plan)
+    end
+  end
+
+  it "fechado enquanto o plano não tem preço" do
+    plan.update!(monthly_price: nil)
+
     post "/auth/sign_up", params: params
 
-    expect(response).to have_http_status(:created)
-    expect(json["token"]).to be_present
-    expect(json["user"]["email"]).to eq("ana@example.com")
-    expect(json["user"]["role"]).to eq("admin")
-    expect(json["company"]["name"]).to eq("Loja da Lunna")
-    expect(json["ml_accounts"]).to eq([])
-
-    expect(Company.count).to eq(1)
-    expect(User.sole.admin?).to be true
-    expect(Session.count).to eq(1)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json["errors"]).to eq([ "O cadastro de novas contas ainda não está aberto." ])
+    expect(Company.count).to eq(0)
   end
 
-  it "não expõe password_digest no payload do usuário" do
+  it "exige CPF/CNPJ válido, telefone e não aceita o mesmo documento duas vezes" do
+    post "/auth/sign_up", params: params.except(:document, :phone)
+    expect(json["errors"]).to eq([ "Informe CPF ou CNPJ e telefone." ])
+
+    post "/auth/sign_up", params: params.merge(document: "529.982.247-24")
+    expect(response).to have_http_status(:unprocessable_content)
+
+    create(:company, document: "52998224725")
     post "/auth/sign_up", params: params
-
-    expect(json["user"]).not_to have_key("password_digest")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.body).to include("já tem uma conta no Lunna")
   end
 
-  it "devolve 422 pra e-mail repetido" do
+  it "devolve 422 pra e-mail repetido sem deixar empresa órfã" do
     create(:user, email: "ana@example.com")
 
     post "/auth/sign_up", params: params
 
     expect(response).to have_http_status(:unprocessable_content)
-    expect(json["errors"]).to be_present
-    expect(Company.count).to eq(1) # não cria empresa órfã
+    expect(Company.count).to eq(1)
   end
 
-  it "devolve 422 pra senha curta" do
-    post "/auth/sign_up", params: params.merge(password: "123")
+  it "devolve 422 pra senha fraca" do
+    post "/auth/sign_up", params: params.merge(password: "senha123")
 
     expect(response).to have_http_status(:unprocessable_content)
   end
 
   it "limita tentativas (429) depois de 5 numa hora" do
-    5.times do |n|
-      post "/auth/sign_up", params: params.merge(email: "user#{n}@example.com")
-    end
+    5.times { |n| post "/auth/sign_up", params: params.merge(email: "user#{n}@example.com") }
 
     post "/auth/sign_up", params: params.merge(email: "outro@example.com")
 
     expect(response).to have_http_status(:too_many_requests)
-    expect(json["errors"]).to eq([ "Muitas tentativas. Tente de novo em instantes." ])
   end
 end

@@ -3,6 +3,7 @@ Rails.application.routes.draw do
 
   namespace :auth do
     post "sign_up", to: "registrations#create"
+    get "plan", to: "plans#show"
     post "sign_in", to: "sessions#create"
     delete "sign_out", to: "sessions#destroy"
     get "ml/callback", to: "ml_callbacks#show"
@@ -15,6 +16,15 @@ Rails.application.routes.draw do
 
   scope :api do
     get "me", to: "me#show"
+    get "subscription", to: "subscription#show"
+
+    namespace :admin do
+      resources :companies, only: [ :index, :show, :update ] do
+        post :owner_password, on: :member
+      end
+      get "plan", to: "plans#show"
+      patch "plan", to: "plans#update"
+    end
     resource :company, only: [ :show, :update ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]
 

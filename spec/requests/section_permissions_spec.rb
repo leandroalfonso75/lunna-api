@@ -10,8 +10,8 @@ RSpec.describe "Permissões por seção", type: :request do
 
   it "todo controller logado está mapeado a uma seção ou aberto (falha fechada para os demais)" do
     Rails.application.eager_load!
-    names = ApplicationController.descendants.map(&:controller_name)
-    public_ones = %w[registrations ml_callbacks olist_callbacks ml]
+    names = ApplicationController.descendants.reject { |c| c.module_parent == Admin }.map(&:controller_name)
+    public_ones = %w[registrations plans ml_callbacks olist_callbacks ml]
     unmapped = names - Permissions::CONTROLLER_SECTIONS.keys - Permissions::OPEN - public_ones - %w[application]
     expect(unmapped).to be_empty
   end

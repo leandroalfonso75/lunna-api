@@ -55,7 +55,7 @@ module Permissions
   READ_ALSO = { "promotions" => %w[visao_geral] }.freeze
 
   # Abertos a qualquer usuário logado: dados comuns a todas as telas. Alterações neles já são só de administrador.
-  OPEN = %w[me sessions company users ml_accounts erp attention painel sync].freeze
+  OPEN = %w[me sessions company users ml_accounts erp attention painel sync subscription].freeze
 
   # Pedidos que só pedem ao ML/ERP a atualização de um registro (já eram liberados a membros): bastam "view".
   # Todo o resto que altera algo, inclusive pedir sugestão à IA (gasta crédito), exige "edit".

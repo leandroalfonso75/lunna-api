@@ -1,8 +1,9 @@
-# POST /auth/sign_up {company_name, name, email, password} → 201
-# {token, user, company, ml_accounts: []}
+# POST /auth/sign_up {company_name, document, phone, name, email, password, cycle} → 201
+# {token, user, company, subscription, ml_accounts: []}
 #
-# Cria Company + User admin + Session numa única transação: uma falha em
-# qualquer etapa (ex.: e-mail duplicado) não deixa empresa órfã pra trás.
+# "Criar conta" da tela de login: cria Company (com CPF/CNPJ e telefone) + usuário principal (administrador da conta)
+# + assinatura em teste grátis (dias do plano) no ciclo escolhido (monthly/annual) + Session, numa única transação.
+# Fechado (422) enquanto o administrador do Lunna não definir os preços do plano. O pagamento (Asaas) entra na etapa 4.
 module Auth
   class RegistrationsController < ApplicationController
     skip_before_action :authenticate!
@@ -11,18 +12,25 @@ module Auth
       with: -> { render_errors([ "Muitas tentativas. Tente de novo em instantes." ], status: :too_many_requests) }
 
     def create
-      company = nil
-      user = nil
-      token = nil
+      plan = Plan.current
+      unless plan&.open_for_signup?
+        return render_errors([ "O cadastro de novas contas ainda não está aberto." ], status: :unprocessable_content)
+      end
+
+      missing = { document: "CPF ou CNPJ", phone: "telefone" }.reject { |key, _| sign_up_params[key].present? }.values
+      return render_errors([ "Informe #{missing.join(' e ')}." ], status: :unprocessable_content) if missing.any?
+
+      cycle = Subscription::CYCLES.include?(sign_up_params[:cycle]) ? sign_up_params[:cycle] : "monthly"
+      company = user = token = nil
 
       ActiveRecord::Base.transaction do
-        company = Company.create!(name: sign_up_params[:company_name])
-        user = company.users.create!(
-          name: sign_up_params[:name],
-          email: sign_up_params[:email],
-          password: sign_up_params[:password],
-          role: "admin"
-        )
+        company = Company.create!(name: sign_up_params[:company_name], document: sign_up_params[:document].presence,
+                                  phone: sign_up_params[:phone].presence)
+        user = company.users.create!(name: sign_up_params[:name], email: sign_up_params[:email],
+                                     password: sign_up_params[:password], role: "admin")
+        company.update!(owner: user)
+        company.create_subscription!(plan: plan, cycle: cycle, status: "trialing", price: plan.price_for(cycle),
+                                     trial_ends_at: plan.trial_days.days.from_now)
         _session, token = Session.start!(user, request)
       end
 
@@ -30,6 +38,7 @@ module Auth
         token: token,
         user: user_payload(user),
         company: company_payload(company),
+        subscription: subscription_payload(company),
         ml_accounts: []
       }, status: :created
     end
@@ -37,7 +46,7 @@ module Auth
     private
 
     def sign_up_params
-      params.permit(:company_name, :name, :email, :password)
+      params.permit(:company_name, :document, :phone, :name, :email, :password, :cycle)
     end
   end
 end

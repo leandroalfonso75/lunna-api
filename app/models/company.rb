@@ -4,6 +4,8 @@ class Company < ApplicationRecord
   AI_MODEL_FORMAT = %r{\A(?!.*://)[^\s/]+/\S+\z} # fornecedor/modelo (aceita sufixo :online); não aceita endereço https://
 
   has_many :users
+  has_one :subscription, dependent: :destroy
+  belongs_to :owner, class_name: "User", foreign_key: :owner_user_id, optional: true
   has_many :ml_accounts
   has_many :ml_costs
   has_many :fixed_expenses, dependent: :delete_all
@@ -24,6 +26,18 @@ class Company < ApplicationRecord
   normalizes :ai_image_model, with: ->(value) { value.to_s.strip.presence }
 
   validates :name, presence: true
+  validate :document_valid, if: -> { document.present? }
+  validates :document, uniqueness: { message: "já tem uma conta no Lunna" }, allow_nil: true
+  validates :phone, format: { with: /\A\d{10,11}\z/, message: "precisa ter DDD e número (10 ou 11 dígitos)" }, allow_nil: true
+
+  normalizes :document, with: ->(value) { DocumentNumber.digits(value).presence }
+  normalizes :phone, with: ->(value) { value.to_s.gsub(/\D/, "").presence }
+
+  # Pode usar o Lunna? (assinatura em dia, em teste ou cortesia, e não bloqueada pelo administrador do Lunna.)
+  # Empresa sem assinatura (não deveria acontecer depois da migração de 08/12/2026) não é barrada.
+  def access?
+    blocked_at.nil? && (subscription.nil? || subscription.access?)
+  end
   validates :tax_pct, :min_margin_pct,
     numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }
   validates :abc_cut_a, numericality: { greater_than: 0 }
@@ -88,6 +102,10 @@ class Company < ApplicationRecord
   end
 
   private
+
+  def document_valid
+    errors.add(:document, "(CPF/CNPJ) inválido") unless DocumentNumber.valid?(document)
+  end
 
   def abc_cut_a_below_abc_cut_b
     return if abc_cut_a.blank? || abc_cut_b.blank?

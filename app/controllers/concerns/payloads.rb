@@ -5,13 +5,16 @@ module Payloads
   private
 
   def user_payload(user)
-    { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.effective_permissions }
+    { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.effective_permissions,
+      platform_admin: user.platform_admin }
   end
 
   def company_payload(company)
     {
       id: company.id,
       name: company.name,
+      document: company.document,
+      phone: company.phone,
       tax_pct: company.tax_pct.to_f,
       min_margin_pct: company.min_margin_pct.to_f,
       max_margin_pct: company.max_margin_pct&.to_f,
@@ -80,6 +83,54 @@ module Payloads
       text: plan.text,
       error: stale ? AiPlan::STALE_ERROR : plan.error,
       updated_at: plan.updated_at
+    }
+  end
+
+  # Assinatura da empresa como a tela mostra (situação, ciclo, preço, teste e se pode usar o Lunna).
+  def subscription_payload(company)
+    sub = company.subscription
+    {
+      access: company.access?,
+      blocked: company.blocked_at.present?,
+      blocked_reason: company.blocked_reason,
+      status: sub&.status,
+      label: company.blocked_at.present? ? "Bloqueada" : sub&.label,
+      cycle: sub&.cycle,
+      price: sub&.price&.to_f,
+      trial_ends_at: sub&.trial_ends_at,
+      trial_days_left: sub&.trial_days_left,
+      current_period_ends_at: sub&.current_period_ends_at
+    }
+  end
+
+  def plan_payload(plan)
+    return { available: false } if plan.nil?
+
+    {
+      available: plan.open_for_signup?,
+      name: plan.name,
+      monthly_price: plan.monthly_price&.to_f,
+      annual_price: plan.annual_price&.to_f,
+      annual_savings: plan.annual_savings.to_f,
+      trial_days: plan.trial_days
+    }
+  end
+
+  # Cliente do Lunna para o painel do administrador do Lunna (sem dados de negócio da empresa).
+  def admin_company_payload(company)
+    owner = company.owner
+    {
+      id: company.id,
+      name: company.name,
+      document: company.document,
+      document_kind: company.document && DocumentNumber.kind(company.document),
+      phone: company.phone,
+      created_at: company.created_at,
+      owner: owner && { id: owner.id, name: owner.name, email: owner.email },
+      users_count: company.users.size,
+      ml_accounts_count: company.ml_accounts.size,
+      blocked_at: company.blocked_at,
+      subscription: subscription_payload(company).merge(notes: company.subscription&.notes)
     }
   end
 

@@ -20,7 +20,8 @@ documento dela; ao mudar uma regra, atualize o documento no mesmo commit.
 | Financeiro | [financeiro.md](financeiro.md) | DRE do período x período anterior (receita, custos, tarifas, fretes, cupons, impostos, Full, devoluções, créditos, Ads), indicadores de saúde, gráficos, extrato do ML, conciliação, Despesas Operacionais mensais (Incluir Despesas) e Repasses do Mercado Pago |
 | Curva ABC | [curva-abc.md](curva-abc.md) | Classificação dos anúncios por faturamento, margem e plano com IA; ações com medidas, preço e frete com margem; gerar fotos com IA (OpenRouter), ordenar e publicar no anúncio |
 | Radar Mercado Livre | [radar-ml.md](radar-ml.md) | Consulta de anúncios coletados do Mercado Livre, com histórico de pesquisas |
-| Configurações | [configuracoes.md](configuracoes.md) | Empresa, impostos e margem, usuários e contas do Mercado Livre |
+| Configurações | [configuracoes.md](configuracoes.md) | Empresa, impostos e margem, usuários e permissões por seção, contas do Mercado Livre, ERP |
+| Assinatura / Criar conta / Painel do Lunna | [assinaturas.md](assinaturas.md) | Cadastro de novas contas com teste grátis (mensal/anual), situação da assinatura e bloqueio, painel do administrador do Lunna (clientes, assinaturas, preços) |
 
 ## De onde vêm os dados
 

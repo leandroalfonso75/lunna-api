@@ -20,6 +20,7 @@ module Auth
         token: token,
         user: user_payload(user),
         company: company_payload(user.company),
+        subscription: subscription_payload(user.company),
         ml_accounts: user.company.ml_accounts.order(:created_at).map { |account| ml_account_payload(account) }
       }, status: :ok
     end

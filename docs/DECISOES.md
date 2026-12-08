@@ -181,3 +181,13 @@ Substitui o SSE do `POST /api/items/:id/ai-plan` (a resposta longa ficava presa 
   `status`) do ERP conectado à empresa (hoje só o adaptador Olist) e o front usa `useErpName()`; sem ERP, aparece "ERP".
 - **Dados de teste:** rascunhos e registros criados para testar são apagados só pelo número/ID exato de quem os criou,
   nunca por filtro (em 26/11 um filtro apagou dois rascunhos do usuário).
+
+## 12. Assinaturas e painel do administrador do Lunna — decisões de 08/12/2026 (pedido do usuário)
+- Plano único, sem limites; mensal e anual recorrentes; preços definidos pelo administrador do Lunna em /admin.
+- Cobrança pelo **Asaas** (etapa 4). Teste grátis de **14 dias**. Falha de cobrança: o Asaas tenta de novo e avisa;
+  o Lunna mantém o acesso em `past_due` e só barra quando a assinatura é cancelada (ou o teste vence sem pagamento,
+  ou o administrador do Lunna bloqueia). Nada é apagado.
+- Permissões por seção: sem acesso, só ver, ver e alterar (+ ver CPF completo em Vendas).
+- **Exceção à regra "tudo escopado por `Current.company`":** o painel `/api/admin/*` (só `users.platform_admin`) lê
+  e altera dados de cadastro e assinatura de qualquer empresa (cliente), nunca os dados de negócio delas.
+- Senhas nunca são exibidas a ninguém; o administrador do Lunna só define uma senha nova para o usuário principal.
