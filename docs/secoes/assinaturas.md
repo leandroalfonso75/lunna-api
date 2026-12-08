@@ -34,7 +34,7 @@ controle manual pelo painel.
 - Exceção consciente à regra "tudo escopado por `Current.company`" (ver DECISOES §12): o painel vê os **clientes**,
   nunca os dados de negócio deles.
 
-## Excluir conta (Configurações › Empresa, fim da página)
+## Excluir conta (página Conta › Assinatura e fim de Configurações › Empresa)
 - Só o **usuário principal** (`companies.owner_user_id`) exclui; os demais administradores veem o aviso. A conta da
   administração do Lunna (com algum `platform_admin`) não pode ser excluída por aqui (`company.deletable`).
 - A tela lista as consequências (todos os dados apagados para sempre, todos os usuários perdem o acesso, conexões
