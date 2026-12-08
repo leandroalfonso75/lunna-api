@@ -8,7 +8,7 @@ class OlistController < ApplicationController
   before_action :require_admin!, only: [ :authorize, :destroy ]
 
   def show
-    render json: { olist: payload(Current.company.olist_connection) }
+    render json: { olist: Olist::ConnectionPayload.call(Current.company) }
   end
 
   def authorize
@@ -48,28 +48,5 @@ class OlistController < ApplicationController
 
   private
 
-  def payload(connection)
-    return { configured: Olist::OAuth.configured?, connected: false } if connection.nil?
-
-    {
-      configured: Olist::OAuth.configured?,
-      connected: connection.status == "active",
-      status: connection.status,
-      error: connection.last_error,
-      connected_at: connection.created_at,
-      connected_by: connection.connected_by_user&.name,
-      access_expires_at: connection.expires_at,
-      refresh_expires_at: connection.refresh_expires_at,
-      products_count: Current.company.olist_products.count,
-      costs: { status: connection.costs_status, checked_at: connection.costs_checked_at },
-      last_sync: (run = Current.company.olist_sync_runs.recent.first) && run_payload(run)
-    }
-  end
-
-  def run_payload(run)
-    {
-      id: run.id, trigger: run.trigger, status: run.status, products_count: run.products_count,
-      error: run.error, started_at: run.started_at, finished_at: run.finished_at
-    }
-  end
+  def run_payload(run) = Olist::ConnectionPayload.run_payload(run)
 end

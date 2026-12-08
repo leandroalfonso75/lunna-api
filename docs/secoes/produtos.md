@@ -11,7 +11,8 @@ Lista os produtos cadastrados no **Olist ERP (antigo Tiny)**, guardados no banco
 - **Kits**: custo = soma do custo dos componentes; estoque = quantos kits os componentes permitem montar. Ao clicar no
   produto aparece a "Composição do kit".
 - Ao clicar numa linha: ID no Olist, GTIN, tipo, depósitos, entradas com saldo (PEPS), datas.
-- Busca por nome/SKU/GTIN, filtro de situação, "Atualizar agora" e, para administradores, "Reconectar ao Olist".
+- Busca por nome/SKU/GTIN, filtro de situação, "Atualizar agora" e, para administradores, "Reconectar ao Olist" (a
+  conexão também fica em Configurações › ERP).
 
 ## Dados e atualização
 - A cada **3 minutos** o servidor lê produtos e estoque do Olist (`Olist::SyncJob`); o usuário pode pedir na hora

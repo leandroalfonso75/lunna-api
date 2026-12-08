@@ -1,9 +1,9 @@
 # GET /auth/olist/callback (público): o Olist devolve `code` e `state` aqui.
 # Diferente do ML (que termina no front), a conexão é concluída direto na API,
-# porque ainda não há tela do Olist no Lunna. O `state` é um UUID de uso único,
+# e a tela (Configurações › ERP) só mostra o resultado. O `state` é um UUID de uso único,
 # criado por um admin logado (POST /api/olist/authorize), com validade de 1 h e
 # preso à empresa dele: sem um state válido nada é gravado. No fim redireciona
-# para o front com o resultado em `?olist=`.
+# para Configurações › ERP com o resultado em `?olist=`.
 module Auth
   class OlistCallbacksController < ApplicationController
     skip_before_action :authenticate!
@@ -48,7 +48,7 @@ module Auth
     end
 
     def redirect_with_result(code)
-      redirect_to "#{ENV.fetch("FRONT_URL")}/configuracoes?olist=#{code}", allow_other_host: true
+      redirect_to "#{ENV.fetch("FRONT_URL")}/configuracoes?aba=erp&olist=#{code}", allow_other_host: true
     end
   end
 end

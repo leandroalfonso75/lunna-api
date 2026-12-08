@@ -26,6 +26,7 @@ Rails.application.routes.draw do
     resources :radar_collections, path: "radar/collections", only: [ :index, :create, :destroy ]
     resources :radar_searches, path: "radar/searches", only: [ :index, :show, :create ]
 
+    get "erp", to: "erp#index"
     get "olist", to: "olist#show"
     post "olist/authorize", to: "olist#authorize"
     delete "olist", to: "olist#destroy"

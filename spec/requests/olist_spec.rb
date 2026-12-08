@@ -67,7 +67,7 @@ RSpec.describe "Olist ERP", type: :request do
 
       get "/auth/olist/callback", params: { code: "abc", state: state.state }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=conectado")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=conectado")
       connection = company.reload.olist_connection
       expect(connection).to have_attributes(access_token: "A", refresh_token: "R", status: "active", connected_by_user_id: admin.id)
       expect(OlistOauthState.exists?(state.state)).to be false
@@ -86,7 +86,7 @@ RSpec.describe "Olist ERP", type: :request do
     it "state desconhecido não grava nada" do
       get "/auth/olist/callback", params: { code: "abc", state: "inventado" }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=expirada")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=expirada")
       expect(OlistConnection.count).to eq(0)
     end
 
@@ -95,7 +95,7 @@ RSpec.describe "Olist ERP", type: :request do
 
       get "/auth/olist/callback", params: { code: "abc", state: old.state }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=expirada")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=expirada")
       expect(OlistConnection.count).to eq(0)
     end
 
@@ -105,13 +105,13 @@ RSpec.describe "Olist ERP", type: :request do
 
       get "/auth/olist/callback", params: { code: "abc", state: state.state }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=expirada")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=expirada")
     end
 
     it "usuário que cancelou" do
       get "/auth/olist/callback", params: { error: "access_denied" }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=cancelada")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=cancelada")
     end
 
     it "falha na troca do code não grava conexão" do
@@ -119,7 +119,7 @@ RSpec.describe "Olist ERP", type: :request do
 
       get "/auth/olist/callback", params: { code: "ruim", state: state.state }
 
-      expect(response).to redirect_to("https://front.lunna.test/configuracoes?olist=erro")
+      expect(response).to redirect_to("https://front.lunna.test/configuracoes?aba=erp&olist=erro")
       expect(OlistConnection.count).to eq(0)
     end
   end

@@ -14,6 +14,13 @@ Cadastros da empresa e das contas conectadas.
   de outra campanha.
 - **Contas:** contas do Mercado Livre conectadas (conectar e remover). A conta é conectada por OAuth.
 - **Usuários:** administradores e membros da empresa.
+- **ERP** (só administradores, desde 08/12/2026): o ERP de onde o Lunna lê produtos, estoque e custo. A lista vem da
+  API (`GET /api/erp`, `Erp::Providers`): **Olist ERP (Tiny)** pronto; **Bling** e **UpSeller** aparecem como "em breve"
+  até ganharem integração própria (o Lunna é multi-conta; cada empresa conecta o seu). Cartão do Olist: situação
+  (conectado, reconexão necessária, não conectado), quem conectou e quando, produtos no Lunna, última atualização e
+  aviso quando o app do Olist não tem permissão de ler o Controle de Estoque (custo PEPS). Ações: Conectar/Reconectar
+  (`POST /api/olist/authorize`; o retorno volta para `/configuracoes?aba=erp&olist=<resultado>`), Atualizar agora
+  (`POST /api/olist/sync`) e Desconectar com confirmação (`DELETE /api/olist`; apaga só a conexão, os produtos lidos ficam).
 
 ## Regras
 - Tudo é escopado por empresa (`Current.company`); só administradores alteram.
@@ -21,20 +28,23 @@ Cadastros da empresa e das contas conectadas.
 - A chave da IA fica cifrada e nunca volta para o front (só os 4 últimos caracteres).
 - `fixed_expenses_pct` (Despesas Operacionais padrão) tem campo em Empresa › Impostos e margem desde 11/11/2026; mês
   fechado com despesas lançadas em Financeiro › Incluir Despesas usa o percentual real do mês (ver financeiro.md).
-- A conexão com o **Olist ERP** é feita pela API (`POST /api/olist/authorize`, rake `olist:conectar[email]`) ou pelo
-  botão "Reconectar ao Olist" da página Produtos; ainda não há aba dela aqui.
+- A conexão com o **Olist ERP** é feita na aba ERP (ou no botão "Reconectar ao Olist" da página Produtos, ou pela rake
+  `olist:conectar[email]`). Para incluir outro ERP: entrada em `Erp::Providers::CATALOG` + conexão + leitura de
+  produtos e custos.
 
 ## Arquivos
 **Front (`lunna-web`)**
-- `app/pages/configuracoes/index.vue`, `app/components/settings/` (`EmpresaTab`, `ContasTab`, `UsuariosTab`)
+- `app/pages/configuracoes/index.vue`, `app/components/settings/` (`EmpresaTab`, `ContasTab`, `UsuariosTab`, `ErpTab`)
 - `app/composables/useSettings.ts`, `app/lib/settingsClient.ts`, `settingsTabs.ts`, `mlCallback.ts`
 
 **API (`lunna-api`)**
 - `app/controllers/company_controller.rb`, `ml_accounts_controller.rb`, `users_controller.rb`, `auth/ml_callbacks_controller.rb`
+- ERP: `erp_controller.rb`, `app/services/erp/providers.rb`, `app/services/olist/connection_payload.rb`,
+  `olist_controller.rb`, `auth/olist_callbacks_controller.rb`
 - Modelos `company`, `ml_account`, `user`
 
 ## Pendências
-- Campo de despesas operacionais e aba do Olist.
+- Integrações do Bling e do UpSeller (hoje "em breve" na aba ERP).
 
 ## Atenção: desconectar uma conta do Mercado Livre
 - Hoje "Desconectar" apaga a conta e **todos os dados dela** no Lunna (vendas, anúncios, Ads, promoções, limites de
