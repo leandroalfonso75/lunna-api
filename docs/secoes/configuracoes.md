@@ -13,7 +13,16 @@ Cadastros da empresa e das contas conectadas.
   respeitam: campanha nova sempre com orçamento diário e ROAS Objetivo a preencher; se não cabe, redução de orçamento
   de outra campanha.
 - **Contas:** contas do Mercado Livre conectadas (conectar e remover). A conta é conectada por OAuth.
-- **Usuários:** administradores e membros da empresa.
+- **Usuários:** administradores e membros da empresa. Desde 08/12/2026:
+  - **Permissões por seção** do menu (só membros; administrador tem tudo): Sem acesso, Só ver, Ver e alterar; e a
+    permissão extra "Ver CPF/CNPJ completo do comprador em Vendas". Usuário novo começa com "Só ver" em tudo. A lista
+    de seções vem de `GET /api/users` (`sections`, `flags`); salvar em `POST/PATCH /api/users` com `permissions`.
+  - A API aplica a regra em todo pedido (`SectionAuthorization` + `Permissions`): ler exige ver; alterar (inclusive
+    pedir sugestão à IA) exige alterar. Continuam só de administrador: Configurações, contas conectadas, usuários,
+    escrita no ERP (Olist) e excluir anúncios em massa. O front esconde do menu e barra a página sem acesso.
+  - Os membros que já existiam ficaram com "Só ver" em tudo (antes toda alteração era só de administrador).
+  - **Senha forte** em todo cadastro/troca: 8+ caracteres com maiúscula, minúscula, número e caractere especial
+    (`User::PASSWORD_RULE`; senhas antigas continuam valendo até serem trocadas).
 - **ERP** (só administradores, desde 08/12/2026): o ERP de onde o Lunna lê produtos, estoque e custo. A lista vem da
   API (`GET /api/erp`, `Erp::Providers`): **Olist ERP (Tiny)** pronto; **Bling** e **UpSeller** aparecem como "em breve"
   até ganharem integração própria (o Lunna é multi-conta; cada empresa conecta o seu). Cartão do Olist: situação
@@ -34,11 +43,12 @@ Cadastros da empresa e das contas conectadas.
 
 ## Arquivos
 **Front (`lunna-web`)**
-- `app/pages/configuracoes/index.vue`, `app/components/settings/` (`EmpresaTab`, `ContasTab`, `UsuariosTab`, `ErpTab`)
+- `app/pages/configuracoes/index.vue`, `app/components/settings/` (`EmpresaTab`, `ContasTab`, `UsuariosTab`, `PermissionsEditor`, `ErpTab`), `app/lib/permissions.ts`, `app/middleware/permissions.global.ts`
 - `app/composables/useSettings.ts`, `app/lib/settingsClient.ts`, `settingsTabs.ts`, `mlCallback.ts`
 
 **API (`lunna-api`)**
 - `app/controllers/company_controller.rb`, `ml_accounts_controller.rb`, `users_controller.rb`, `auth/ml_callbacks_controller.rb`
+- Permissões: `app/models/permissions.rb`, `app/controllers/concerns/section_authorization.rb`, `User#allows?`
 - ERP: `erp_controller.rb`, `app/services/erp/providers.rb`, `app/services/olist/connection_payload.rb`,
   `olist_controller.rb`, `auth/olist_callbacks_controller.rb`
 - Modelos `company`, `ml_account`, `user`

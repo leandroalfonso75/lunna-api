@@ -7,10 +7,10 @@ RSpec.describe "sessão (sign_in/sign_out)", type: :request do
   before { ApplicationController.cache_store.clear }
 
   describe "POST /auth/sign_in" do
-    let!(:user) { create(:user, email: "ana@example.com", password: "password123") }
+    let!(:user) { create(:user, email: "ana@example.com", password: "Senha@123") }
 
     it "autentica com credenciais corretas" do
-      post "/auth/sign_in", params: { email: "ana@example.com", password: "password123" }
+      post "/auth/sign_in", params: { email: "ana@example.com", password: "Senha@123" }
 
       expect(response).to have_http_status(:ok)
       expect(json["token"]).to be_present
@@ -20,7 +20,7 @@ RSpec.describe "sessão (sign_in/sign_out)", type: :request do
     end
 
     it "aceita e-mail em outra caixa/com espaços (normalizado)" do
-      post "/auth/sign_in", params: { email: "  ANA@Example.com  ", password: "password123" }
+      post "/auth/sign_in", params: { email: "  ANA@Example.com  ", password: "Senha@123" }
 
       expect(response).to have_http_status(:ok)
     end
@@ -33,7 +33,7 @@ RSpec.describe "sessão (sign_in/sign_out)", type: :request do
     end
 
     it "devolve 401 pra e-mail inexistente" do
-      post "/auth/sign_in", params: { email: "ninguem@example.com", password: "password123" }
+      post "/auth/sign_in", params: { email: "ninguem@example.com", password: "Senha@123" }
 
       expect(response).to have_http_status(:unauthorized)
     end

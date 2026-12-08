@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Mensagens (/api/messages)", type: :request do
   let(:company) { create(:company) }
   let(:member) { create(:user, company: company) }
+  let(:editor) { create(:user, :editor, company: company) }
   let(:admin) { create(:user, :admin, company: company) }
   let(:account) { create(:ml_account, company: company, seller_id: 430) }
   let(:ml) { "https://api.mercadolibre.com" }
@@ -103,7 +104,7 @@ RSpec.describe "Mensagens (/api/messages)", type: :request do
   it "excluir conversa tira do Lunna e ela volta se o comprador escrever de novo" do
     conv = account.ml_conversations.create!(pack_id: 10, buyer_id: 99, status: "active", messages_count: 1, last_from: "buyer", last_message_at: 1.hour.ago)
 
-    delete "/api/messages/10", params: { account_id: account.id }, headers: auth_headers(member)
+    delete "/api/messages/10", params: { account_id: account.id }, headers: auth_headers(editor)
     expect(response).to have_http_status(:ok)
     get "/api/messages", params: { account_id: account.id, view: "todas" }, headers: auth_headers(member)
     expect(json["conversations"]).to eq([])

@@ -68,7 +68,7 @@ module Painel
       new(account, params, reveal_doc: reveal_doc).detail(order_id)
     end
 
-    # reveal_doc: administrador vê o CPF/CNPJ inteiro; os demais, mascarado.
+    # reveal_doc: administrador ou quem tem a permissão "vendas_cpf" vê o CPF/CNPJ inteiro; os demais, mascarado.
     def initialize(account, params, reveal_doc: false)
       @account = account
       @company = account.company

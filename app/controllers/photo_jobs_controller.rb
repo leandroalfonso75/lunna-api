@@ -9,7 +9,7 @@
 class PhotoJobsController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :create, :approve, :reject, :add_photo, :publish, :check_cover ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   MAX_UPLOAD_BYTES = 8.megabytes
 

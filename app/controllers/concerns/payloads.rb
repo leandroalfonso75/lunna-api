@@ -5,7 +5,7 @@ module Payloads
   private
 
   def user_payload(user)
-    { id: user.id, name: user.name, email: user.email, role: user.role }
+    { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.effective_permissions }
   end
 
   def company_payload(company)

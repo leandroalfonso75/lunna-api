@@ -5,7 +5,7 @@
 class ClaimsController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :reply, :contest, :resolve, :partial_refund_offers, :return_cost ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   # Card Devoluções: expiradas, efetivadas sem custo, efetivadas com custos (itemizados) e em andamento, com totais.
   def returns

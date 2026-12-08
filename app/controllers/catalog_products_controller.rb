@@ -22,8 +22,9 @@
 #                                                   variação abre a ficha do pai), com estoque e custo PEPS da cópia
 # A lista mostra os produtos criados no Lunna; ?source=erp lista os vindos do ERP (migração de 27/11/2026).
 class CatalogProductsController < ApplicationController
-  before_action :require_admin!, only: [ :create, :update, :destroy, :generate, :add_asset, :remove_asset, :reimport, :erp_edit, :reset_override, :add_photo,
-                                             :generate_images, :order_images, :review_image, :regenerate_image, :edit_art ]
+  # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
+  # administrador (regra de ouro 3).
+  before_action :require_admin!, only: [ :erp_edit ]
   before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 

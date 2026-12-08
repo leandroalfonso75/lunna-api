@@ -28,7 +28,7 @@ RSpec.describe "/api/users", type: :request do
   describe "POST /api/users" do
     it "admin cria usuário na própria empresa" do
       post "/api/users",
-        params: { name: "Novo Membro", email: "novo@example.com", password: "password123", role: "member" },
+        params: { name: "Novo Membro", email: "novo@example.com", password: "Senha@123", role: "member" },
         headers: auth_headers(admin)
 
       expect(response).to have_http_status(:created)
@@ -36,11 +36,18 @@ RSpec.describe "/api/users", type: :request do
       expect(company.users.count).to eq(2) # admin + novo
     end
 
+    it "a lista traz as seções e permissões extras para a tela de permissões" do
+      get "/api/users", headers: auth_headers(admin)
+
+      expect(json["sections"].first).to eq("key" => "visao_geral", "label" => "Visão geral")
+      expect(json["flags"]).to eq([ { "key" => "vendas_cpf", "label" => "Ver CPF/CNPJ completo do comprador em Vendas" } ])
+    end
+
     it "devolve 422 pra e-mail repetido" do
       create(:user, email: "dup@example.com")
 
       post "/api/users",
-        params: { name: "X", email: "dup@example.com", password: "password123", role: "member" },
+        params: { name: "X", email: "dup@example.com", password: "Senha@123", role: "member" },
         headers: auth_headers(admin)
 
       expect(response).to have_http_status(:unprocessable_content)
@@ -85,7 +92,7 @@ RSpec.describe "/api/users", type: :request do
       other_session_headers = auth_headers(member)
       current_headers = auth_headers(admin)
 
-      patch "/api/users/#{member.id}", params: { password: "novaSenha123" }, headers: current_headers
+      patch "/api/users/#{member.id}", params: { password: "NovaSenha@123" }, headers: current_headers
 
       expect(response).to have_http_status(:ok)
       get "/api/me", headers: other_session_headers
@@ -128,6 +135,38 @@ RSpec.describe "/api/users", type: :request do
       delete "/api/users/#{outsider.id}", headers: auth_headers(admin)
 
       expect(response).to have_http_status(:not_found)
+    end
+  end
+  describe "permissões e senha" do
+    it "cria usuário com as permissões escolhidas" do
+      post "/api/users",
+        params: { name: "Op", email: "op@example.com", password: "Senha@123", role: "member",
+                  permissions: { vendas: "edit", financeiro: "view", vendas_cpf: true } },
+        headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:created)
+      expect(json.dig("user", "permissions")).to include("vendas" => "edit", "financeiro" => "view", "ads" => "none", "vendas_cpf" => true)
+    end
+
+    it "sem permissões informadas, o usuário novo só vê" do
+      post "/api/users", params: { name: "Op", email: "op2@example.com", password: "Senha@123", role: "member" }, headers: auth_headers(admin)
+
+      expect(json.dig("user", "permissions")).to include("vendas" => "view", "promocoes" => "view", "vendas_cpf" => false)
+    end
+
+    it "altera as permissões de um usuário" do
+      patch "/api/users/#{member.id}", params: { permissions: { ads: "edit" } }, headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(member.reload.allows?("ads", "edit")).to be(true)
+      expect(member.allows?("vendas", "view")).to be(false)
+    end
+
+    it "recusa senha fraca com a regra explicada" do
+      post "/api/users", params: { name: "Op", email: "op3@example.com", password: "senha123", role: "member" }, headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("caractere especial")
     end
   end
 end

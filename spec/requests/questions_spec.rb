@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Perguntas (/api/questions)", type: :request do
   let(:company) { create(:company) }
   let(:member) { create(:user, company: company) }
+  let(:editor) { create(:user, :editor, company: company) }
   let(:admin) { create(:user, :admin, company: company) }
   let(:account) { create(:ml_account, company: company, seller_id: 430) }
   let(:ml) { "https://api.mercadolibre.com" }
@@ -85,7 +86,7 @@ RSpec.describe "Perguntas (/api/questions)", type: :request do
       .with { |req| req.body.include?("Sim, é vegano") && req.body.include?("baunilha") && req.body.include?("Cor: Rosa") }
       .to_return(status: 200, body: { choices: [ { message: { content: { answer: "Olá! Temos sim, na cor rosa. Att Lunna Shop", sources: [ "ficha técnica" ], confidence: "alta" }.to_json } } ] }.to_json)
 
-    post "/api/questions/1/suggest", params: { account_id: account.id }, headers: auth_headers(member)
+    post "/api/questions/1/suggest", params: { account_id: account.id }, headers: auth_headers(editor)
 
     expect(response).to have_http_status(:ok)
     expect(ai).to have_been_requested

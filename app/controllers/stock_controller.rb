@@ -5,7 +5,7 @@
 class StockController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :sync_full ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def depot
     render json: Painel::StockQuery.depot(Current.account, params)

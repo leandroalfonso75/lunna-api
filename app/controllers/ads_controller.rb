@@ -5,7 +5,7 @@
 class AdsController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :sync, :decide, :undecide, :review ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def index
     render json: Painel::AdsQuery.call(Current.account, params)

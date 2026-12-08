@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Curva ABC: alterar título, ficha técnica e Ciente", type: :request do
   let(:company) { create(:company, openrouter_api_key: "sk-or", ai_model: "openai/gpt-4o-mini") }
   let(:member) { create(:user, company: company) }
+  let(:editor) { create(:user, :editor, company: company) }
   let(:admin) { create(:user, :admin, company: company) }
   let(:account) { create(:ml_account, company: company, seller_id: 430) }
   let(:ml) { "https://api.mercadolibre.com" }
@@ -61,7 +62,7 @@ RSpec.describe "Curva ABC: alterar título, ficha técnica e Ciente", type: :req
         .to_return(status: 200, body: { choices: [ { message: { content: { titles: titles }.to_json } } ] }.to_json)
       stub_request(:get, "#{ml}/items/MLB1/description").to_return(status: 200, body: { plain_text: "Gloss vegano" }.to_json)
 
-      post "/api/items/MLB1/title/suggest", params: { account_id: account.id }, headers: auth_headers(member)
+      post "/api/items/MLB1/title/suggest", params: { account_id: account.id }, headers: auth_headers(editor)
 
       expect(json["titles"].size).to eq(5)
       expect(json["titles"].first).to include("trimmed" => true, "length" => 60)
@@ -167,21 +168,21 @@ RSpec.describe "Curva ABC: alterar título, ficha técnica e Ciente", type: :req
         .to_return(status: 200, body: { choices: [ { message: { content: content.to_json } } ] }.to_json)
       stub_request(:get, "#{ml}/items/MLB1/description").to_return(status: 404, body: "{}")
 
-      post "/api/items/MLB1/specs/suggest", params: { account_id: account.id }, headers: auth_headers(member)
+      post "/api/items/MLB1/specs/suggest", params: { account_id: account.id }, headers: auth_headers(editor)
 
       expect(json["values"]).to eq("MAIN_COLOR" => { "value_id" => "52049", "value_name" => "Rosa", "why" => "título" })
     end
   end
 
   it "Ciente, aguardar: esconde a sugestão por 15 dias" do
-    post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar" }, headers: auth_headers(member)
+    post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar" }, headers: auth_headers(editor)
 
     expect(response).to have_http_status(:ok)
     expect(json["message"]).to include("15 dias")
     ack = account.abc_suggestion_acks.sole
     expect(ack.until_at).to be_within(1.minute).of(15.days.from_now)
 
-    post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "x", kind: "outro" }, headers: auth_headers(member)
+    post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "x", kind: "outro" }, headers: auth_headers(editor)
     expect(response).to have_http_status(:unprocessable_content)
   end
 
@@ -200,10 +201,10 @@ RSpec.describe "Curva ABC: alterar título, ficha técnica e Ciente", type: :req
       expect(json).to include("count" => 2)
       expect(json["items"].map { |i| i["item_id"] }).to eq(%w[MLB2 MLB3])
 
-      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar" }, headers: auth_headers(member)
+      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar" }, headers: auth_headers(editor)
       expect(account.abc_suggestion_acks.pluck(:item_id)).to eq([ "MLB1" ])
 
-      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar", apply_to_variations: true }, headers: auth_headers(member)
+      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "vídeo:Adicionar vídeo", kind: "aguardar", apply_to_variations: true }, headers: auth_headers(editor)
       expect(json).to include("applied" => 3)
       expect(json["message"]).to include("outras 2 variação")
       expect(account.abc_suggestion_acks.pluck(:item_id)).to match_array(%w[MLB1 MLB2 MLB3])

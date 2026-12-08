@@ -10,7 +10,7 @@ class MessagesController < ApplicationController
   PER_PAGE = 20
   VIEWS = %w[aguardando todas].freeze
 
-  before_action :require_admin!, only: [ :send_message ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   rescue_from Ml::OAuth::Error do
     render_errors([ "A conta do Mercado Livre precisa ser autorizada de novo." ], status: :unprocessable_content)

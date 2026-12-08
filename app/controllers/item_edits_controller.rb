@@ -25,7 +25,7 @@ class ItemEditsController < ApplicationController
   end
 
   before_action :own_item!
-  before_action :require_admin!, only: [ :publish_title, :publish_specs, :publish_price, :publish_model, :publish_description ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
   before_action :require_confirm!, only: [ :publish_title, :publish_specs, :publish_price, :publish_model, :publish_description ]
 
   def variations

@@ -23,7 +23,7 @@
 class PromotionsController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: %i[update_settings update_automation update_review_dismissed sync apply leave apply_best simulate dismiss_catalog_check]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
   MAX_BATCH = 300
 
   def index

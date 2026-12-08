@@ -10,4 +10,4 @@ description: Use ao alterar a página Configurações do Lunna (empresa, imposto
 5. `fixed_expenses_pct` (Despesas Operacionais padrão) tem campo em Empresa desde 11/11/2026; usado em Anúncios, Promoções, Curva ABC e nas vendas do mês corrente ou sem lançamento.
 6. Respeite: tudo escopado por `Current.company`, só administradores alteram, chave de IA cifrada e nunca devolvida ao front.
 7. Mudou regra ou arquivo? Atualize `docs/secoes/configuracoes.md` no mesmo commit.
-8. Pendência (03/11/2026): ao criar a página de criação de usuários e permissões, lembrar o usuário de decidir a permissão "ver CPF completo em Vendas" (hoje só administrador; `reveal_doc` em `SalesController`).
+8. Usuários e permissões (08/12/2026): `app/models/permissions.rb` (seções, níveis none/view/edit, `vendas_cpf`, controller → seção) e `SectionAuthorization`; front `PermissionsEditor.vue`, `lib/permissions.ts`, `middleware/permissions.global.ts`. Controller novo precisa entrar em `Permissions::CONTROLLER_SECTIONS` ou `OPEN` (o spec `section_permissions_spec` falha se não entrar). Senha forte em `User::PASSWORD_RULE`.

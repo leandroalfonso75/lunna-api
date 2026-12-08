@@ -7,7 +7,7 @@ RSpec.describe "POST /auth/sign_up", type: :request do
   before { ApplicationController.cache_store.clear }
 
   let(:params) do
-    { company_name: "Loja da Lunna", name: "Ana Admin", email: "ana@example.com", password: "password123" }
+    { company_name: "Loja da Lunna", name: "Ana Admin", email: "ana@example.com", password: "Senha@123" }
   end
 
   it "cria empresa + usuário admin + sessão e devolve o token" do

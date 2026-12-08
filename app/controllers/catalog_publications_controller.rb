@@ -17,7 +17,7 @@
 #   POST  /api/catalog_publications/:id/validate           → confere no validador do ML, sem criar nada (admin)
 #   POST  /api/catalog_publications/:id/publish            → publica (admin; confirm: true; só sem pendências)
 class CatalogPublicationsController < ApplicationController
-  before_action :require_admin!, except: [ :for_product, :show, :categories, :sheet ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
   before_action :set_product, only: [ :for_product, :create ]
   before_action :set_publication, except: [ :for_product, :create ]
 
@@ -32,7 +32,7 @@ class CatalogPublicationsController < ApplicationController
     pub = @product.publications.where(channel: channel).where.not(status: "publicado").order(:id).last
     pub ||= @product.publications.where(channel: channel).order(:id).last if params[:last] == "1"
     # peek=1: só os canais e o produto (tela de escolha do canal), sem criar o rascunho
-    pub ||= new_draft(channel) if Current.user&.admin? && params[:peek] != "1"
+    pub ||= new_draft(channel) if Current.user&.allows?("produtos", "edit") && params[:peek] != "1"
     return render json: { publication: nil, context: context_json(Catalog::Publishing::Context.new(@product), nil) } unless pub
 
     render json: payload(pub)

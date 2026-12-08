@@ -6,7 +6,7 @@
 class FinanceEntriesController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :create, :update, :destroy ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def index
     scope = Current.account.finance_entries.order(date: :desc, created_at: :desc)

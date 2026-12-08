@@ -79,7 +79,8 @@ Implementado em `Painel::SalesQuery#economics`.
   tipo e número do documento (CPF/CNPJ) e cidade/UF, lidos de `/orders/{id}/billing_info` (`Ml::Sync::BillingInfo`,
   150 pedidos por rodada, mais novos primeiro; colunas `ml_orders.buyer_*` e `billing_synced_at`). Rua, número,
   bairro, CEP e telefone continuam fora; o envio segue salvo sem nome, telefone e endereço. Na tela, CPF inteiro só
-  para administrador (os demais veem `***.456.789-**`); CNPJ aparece inteiro. São dados pessoais (LGPD): usar só para a
+  para administrador ou usuário com a permissão "Ver CPF/CNPJ completo" (Configurações › Usuários, desde 08/12/2026; os
+  demais veem `***.456.789-**`); CNPJ aparece inteiro. São dados pessoais (LGPD): usar só para a
   operação das vendas.
 - A sincronização normal (5 min) relê os pedidos criados nos últimos 4 dias e os alterados nos últimos 2 dias, busca o
   envio de 60 pedidos por rodada (`Ml::Sync::Shipments`; envio em andamento é relido depois de 2 h; envio já

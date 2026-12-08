@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe "/api/radar/searches", type: :request do
   let(:company) { create(:company) }
-  let(:member) { create(:user, company: company) }
+  let(:member) { create(:user, :editor, company: company) }
 
   describe "GET /api/radar/searches" do
     it "lista só as consultas da empresa dos últimos 3 meses, da mais nova para a mais antiga" do

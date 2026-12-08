@@ -5,7 +5,7 @@
 # DELETE /api/finance/fixed_expenses/:id
 # POST   /api/finance/fixed_expenses/copy            { month, from } copia os lançamentos de outro mês (padrão: o anterior)
 class FixedExpensesController < ApplicationController
-  before_action :require_admin!, only: [ :create, :update, :destroy, :copy ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def index
     month = parse_month(params[:month]) || Painel::FixedExpenseRate::ZONE.today.beginning_of_month

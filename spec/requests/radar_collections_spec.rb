@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe "/api/radar/collections", type: :request do
   let(:company) { create(:company) }
-  let(:member) { create(:user, company: company) }
+  let(:member) { create(:user, :editor, company: company) }
 
   describe "GET /api/radar/collections" do
     it "lista só os pedidos da própria empresa, do mais novo para o mais antigo" do

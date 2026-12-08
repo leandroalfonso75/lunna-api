@@ -23,13 +23,37 @@ RSpec.describe User, type: :model do
     expect(build(:user, email: "não-é-email")).not_to be_valid
   end
 
-  it "exige senha com no mínimo 8 caracteres na criação" do
-    expect(build(:user, password: "1234567")).not_to be_valid
-    expect(build(:user, password: "12345678")).to be_valid
+  it "exige senha forte: 8+ caracteres com maiúscula, minúscula, número e caractere especial" do
+    expect(build(:user, password: "Sen@123")).not_to be_valid      # 7 caracteres
+    expect(build(:user, password: "senha@123")).not_to be_valid    # sem maiúscula
+    expect(build(:user, password: "SENHA@123")).not_to be_valid    # sem minúscula
+    expect(build(:user, password: "Senha@abc")).not_to be_valid    # sem número
+    expect(build(:user, password: "Senha1234")).not_to be_valid    # sem caractere especial
+    expect(build(:user, password: "Senha@123")).to be_valid
+  end
+
+  describe "permissões" do
+    it "administrador tem tudo, inclusive ver o CPF completo" do
+      admin = build(:user, :admin)
+
+      expect(admin.allows?("financeiro", "edit")).to be(true)
+      expect(admin.can_view_full_doc?).to be(true)
+    end
+
+    it "membro novo sem escolha não vê nada; níveis desconhecidos viram sem acesso" do
+      user = create(:user, permissions: { "vendas" => "view", "ads" => "edit", "financeiro" => "dono", "xyz" => "edit" })
+
+      expect(user.permissions).not_to have_key("xyz")
+      expect(user.allows?("vendas", "view")).to be(true)
+      expect(user.allows?("vendas", "edit")).to be(false)
+      expect(user.allows?("ads", "edit")).to be(true)
+      expect(user.allows?("financeiro", "view")).to be(false)
+      expect(user.can_view_full_doc?).to be(false)
+    end
   end
 
   it "não exige senha mínima quando não está sendo alterada" do
-    user = create(:user, password: "password123")
+    user = create(:user, password: "Senha@123")
 
     user.name = "Outro nome"
 

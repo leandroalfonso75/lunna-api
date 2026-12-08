@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "/api/claims", type: :request do
   let(:company) { create(:company) }
   let(:member) { create(:user, company: company) }
+  let(:editor) { create(:user, :editor, company: company) }
   let(:admin) { create(:user, :admin, company: company) }
   let(:account) { create(:ml_account, company: company) }
 
@@ -410,7 +411,7 @@ RSpec.describe "/api/claims", type: :request do
           text: "Olá. Reclamação 1, venda #10: o relato aponta defeito de uso, resolvido no primeiro contato.",
           argument: "Resolvido no primeiro contato", attach: [ "Foto do produto devolvido" ], weak_points: [ "Sem laudo" ] }.to_json } } ] }.to_json)
 
-      post "/api/claims/1/contest/ai", params: { account_id: account.id }, headers: auth_headers(member)
+      post "/api/claims/1/contest/ai", params: { account_id: account.id }, headers: auth_headers(editor)
 
       expect(response).to have_http_status(:ok)
       expect(ai).to have_been_requested.once

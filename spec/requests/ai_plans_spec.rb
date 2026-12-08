@@ -4,7 +4,7 @@ RSpec.describe "/api/items/:id/ai-plan", type: :request do
   before { ApplicationController.cache_store.clear }
 
   let(:company) { create(:company, :with_ai) }
-  let(:user) { create(:user, company: company) }
+  let(:user) { create(:user, :editor, company: company) }
   let(:account) { create(:ml_account, company: company) }
   let(:query) { { account_id: account.id } }
 
@@ -53,7 +53,7 @@ RSpec.describe "/api/items/:id/ai-plan", type: :request do
     end
 
     it "empresa sem chave/modelo -> 422 com a mensagem de configuração, sem plano nem job" do
-      sem_ia_user = create(:user, company: create(:company))
+      sem_ia_user = create(:user, :editor, company: create(:company))
       sem_ia_account = create(:ml_account, company: sem_ia_user.company)
       create(:item_metric, ml_account: sem_ia_account, item_id: "MLB2", title: "Item B", status: "active")
 
@@ -66,7 +66,7 @@ RSpec.describe "/api/items/:id/ai-plan", type: :request do
     end
 
     it "anúncio de outra empresa -> 404" do
-      post "/api/items/MLB1/ai-plan", params: query, headers: auth_headers(create(:user))
+      post "/api/items/MLB1/ai-plan", params: query, headers: auth_headers(create(:user, :editor))
 
       expect(response).to have_http_status(:not_found)
     end

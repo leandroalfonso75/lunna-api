@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Curva ABC: Modelo com palavras-chave e descrição mais chamativa (14/11/2026)", type: :request do
   let(:company) { create(:company, openrouter_api_key: "sk-or", ai_model: "openai/gpt-4o-mini") }
   let(:member) { create(:user, company: company) }
+  let(:editor) { create(:user, :editor, company: company) }
   let(:admin) { create(:user, :admin, company: company) }
   let(:account) { create(:ml_account, company: company, seller_id: 430) }
   let(:ml) { "https://api.mercadolibre.com" }
@@ -43,7 +44,7 @@ RSpec.describe "Curva ABC: Modelo com palavras-chave e descrição mais chamativ
                            { keyword: "secador de cabelo bivolt", other_brand: false }, { keyword: "secador inventado", other_brand: false },
                            { keyword: "secador de cabelos", other_brand: false } ],
                detailed_model: "SC13 2000W Íon com Difusor")
-      post "/api/items/MLB1/model/suggest", params: { account_id: account.id }, headers: auth_headers(member)
+      post "/api/items/MLB1/model/suggest", params: { account_id: account.id }, headers: auth_headers(editor)
 
       models = json["options"].map { |o| o["model"] }
       # termos exatos das buscas; as duas primeiras sem outra marca (Mondial é a marca do anúncio); termo inventado fica de fora
@@ -76,10 +77,10 @@ RSpec.describe "Curva ABC: Modelo com palavras-chave e descrição mais chamativ
       expect(account.abc_suggestion_acks.sole).to have_attributes(key: "busca:Usar o campo Modelo com palavras-chave", kind: "feita")
 
       # Ignorar: some por 30 dias sem mudar nada
-      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "descrição:Deixar a descrição mais chamativa", kind: "ignorar" }, headers: auth_headers(member)
+      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "descrição:Deixar a descrição mais chamativa", kind: "ignorar" }, headers: auth_headers(editor)
       expect(json["message"]).to include("ignorada")
       expect(account.abc_suggestion_acks.find_by(kind: "ignorar").until_at.to_date).to eq(30.days.from_now.to_date)
-      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "x", kind: "feita" }, headers: auth_headers(member)
+      post "/api/items/MLB1/suggestion_acks", params: { account_id: account.id, key: "x", kind: "feita" }, headers: auth_headers(editor)
       expect(response).to have_http_status(:unprocessable_content)
     end
 
@@ -129,7 +130,7 @@ RSpec.describe "Curva ABC: Modelo com palavras-chave e descrição mais chamativ
       MlQuestion.create!(ml_account: account, question_id: 1, item_id: "MLB1", text: "Serve para cabelo cacheado?", date_created: 1.day.ago)
       ai = ai_reply(text: "<b>SECADOR POTENTE</b> 🔥\n\n\n\n- Seca rápido", highlights: [ "abertura com benefício" ])
 
-      post "/api/items/MLB1/description/suggest", params: { account_id: account.id }, headers: auth_headers(member)
+      post "/api/items/MLB1/description/suggest", params: { account_id: account.id }, headers: auth_headers(editor)
 
       expect(json["text"]).to eq("SECADOR POTENTE \n\n- Seca rápido".sub(" \n", "\n"))
       expect(ai.with { |req| req.body.include?("cabelo cacheado") }).to have_been_requested

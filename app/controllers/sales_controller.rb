@@ -4,14 +4,14 @@
 class SalesController < ApplicationController
   include CurrentAccount
 
-  before_action :require_admin!, only: [ :sync ]
+  # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def index
-    render json: Painel::SalesQuery.call(Current.account, params, reveal_doc: Current.user.admin?)
+    render json: Painel::SalesQuery.call(Current.account, params, reveal_doc: Current.user.can_view_full_doc?)
   end
 
   def show
-    render json: Painel::SalesQuery.detail(Current.account, params[:id], params, reveal_doc: Current.user.admin?)
+    render json: Painel::SalesQuery.detail(Current.account, params[:id], params, reveal_doc: Current.user.can_view_full_doc?)
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Venda não encontrada." ], status: :not_found)
   end

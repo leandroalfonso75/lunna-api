@@ -1,15 +1,23 @@
 # /api/users (tudo admin): index, create, update, destroy — sempre escopado
 # em Current.company.users (usuário de outra empresa → 404, nunca 403).
+# `permissions` (create/update): nível por seção do menu e "vendas_cpf"; ver Permissions.
 class UsersController < ApplicationController
   before_action :require_admin!
   before_action :set_user, only: [ :update, :destroy ]
 
   def index
-    render json: { users: Current.company.users.order(:created_at).map { |user| user_payload(user) } }
+    render json: {
+      users: Current.company.users.order(:created_at).map { |user| user_payload(user) },
+      # Para a tela de permissões: seções do menu e permissões extras, na ordem do menu.
+      sections: Permissions::SECTIONS.map { |key, label| { key: key, label: label } },
+      flags: Permissions::FLAGS.map { |key, label| { key: key, label: label } }
+    }
   end
 
   def create
-    user = Current.company.users.create!(create_params)
+    user = Current.company.users.new(create_params)
+    user.permissions = params.key?(:permissions) ? permissions_param : Permissions.default
+    user.save!
     render json: { user: user_payload(user) }, status: :created
   end
 
@@ -21,6 +29,7 @@ class UsersController < ApplicationController
     end
 
     @user.assign_attributes(update_params)
+    @user.permissions = permissions_param if params.key?(:permissions)
     @user.password = params[:password] if params[:password].present?
     @user.save!
 
@@ -56,6 +65,12 @@ class UsersController < ApplicationController
 
   def update_params
     params.permit(:name, :role)
+  end
+
+  # { "vendas" => "edit", ..., "vendas_cpf" => true }: seções desconhecidas são ignoradas (Permissions.normalize).
+  def permissions_param
+    raw = params[:permissions]
+    raw.respond_to?(:permit) ? raw.permit(*Permissions::SECTIONS.keys, *Permissions::FLAGS.keys).to_h : {}
   end
 
   def last_admin?(user)
