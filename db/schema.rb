@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -24,6 +24,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_170000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ml_account_id", "item_id", "key"], name: "index_abc_suggestion_acks_on_ml_account_id_and_item_id_and_key", unique: true
+  end
+
+  create_table "account_deletions", force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.string "company_name", null: false
+    t.string "document"
+    t.string "owner_email"
+    t.string "subscription_status"
+    t.integer "users_count"
+    t.datetime "deleted_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["document"], name: "index_account_deletions_on_document"
   end
 
   create_table "ai_plans", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

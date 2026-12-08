@@ -15,6 +15,9 @@ module Payloads
       name: company.name,
       document: company.document,
       phone: company.phone,
+      owner_user_id: company.owner_user_id,
+      # Excluir conta: não para a conta da administração do Lunna (Accounts::DeleteCompany).
+      deletable: !company.users.where(platform_admin: true).exists?,
       tax_pct: company.tax_pct.to_f,
       min_margin_pct: company.min_margin_pct.to_f,
       max_margin_pct: company.max_margin_pct&.to_f,

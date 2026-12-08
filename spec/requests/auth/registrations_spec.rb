@@ -9,7 +9,7 @@ RSpec.describe "Criar conta (POST /auth/sign_up e GET /auth/plan)", type: :reque
   let!(:plan) { Plan.create!(name: "Lunna", monthly_price: 199.9, annual_price: 1999, trial_days: 14) }
   let(:params) do
     { company_name: "Loja da Lunna", document: "529.982.247-25", phone: "(11) 98765-4321", name: "Ana Admin",
-      email: "ana@example.com", password: "Senha@123", cycle: "annual" }
+      email: "ana@example.com", password: "Senha@123", password_confirmation: "Senha@123", cycle: "annual" }
   end
 
   it "mostra o plano para a página de cadastro" do
@@ -68,8 +68,16 @@ RSpec.describe "Criar conta (POST /auth/sign_up e GET /auth/plan)", type: :reque
     expect(Company.count).to eq(1)
   end
 
+  it "exige a confirmação da senha exatamente igual" do
+    post "/auth/sign_up", params: params.merge(password_confirmation: "Senha@124")
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json["errors"]).to eq([ "A confirmação da senha não confere." ])
+    expect(Company.count).to eq(0)
+  end
+
   it "devolve 422 pra senha fraca" do
-    post "/auth/sign_up", params: params.merge(password: "senha123")
+    post "/auth/sign_up", params: params.merge(password: "senha123", password_confirmation: "senha123")
 
     expect(response).to have_http_status(:unprocessable_content)
   end

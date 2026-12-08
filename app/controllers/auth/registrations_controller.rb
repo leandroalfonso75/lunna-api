@@ -1,4 +1,4 @@
-# POST /auth/sign_up {company_name, document, phone, name, email, password, cycle} → 201
+# POST /auth/sign_up {company_name, document, phone, name, email, password, password_confirmation, cycle} → 201
 # {token, user, company, subscription, ml_accounts: []}
 #
 # "Criar conta" da tela de login: cria Company (com CPF/CNPJ e telefone) + usuário principal (administrador da conta)
@@ -15,6 +15,10 @@ module Auth
       plan = Plan.current
       unless plan&.open_for_signup?
         return render_errors([ "O cadastro de novas contas ainda não está aberto." ], status: :unprocessable_content)
+      end
+
+      if sign_up_params[:password] != sign_up_params[:password_confirmation]
+        return render_errors([ "A confirmação da senha não confere." ], status: :unprocessable_content)
       end
 
       missing = { document: "CPF ou CNPJ", phone: "telefone" }.reject { |key, _| sign_up_params[key].present? }.values
@@ -46,7 +50,7 @@ module Auth
     private
 
     def sign_up_params
-      params.permit(:company_name, :document, :phone, :name, :email, :password, :cycle)
+      params.permit(:company_name, :document, :phone, :name, :email, :password, :password_confirmation, :cycle)
     end
   end
 end

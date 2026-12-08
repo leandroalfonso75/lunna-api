@@ -6,7 +6,9 @@ controle manual pelo painel.
 
 ## Criar conta (`/cadastro`, link na tela de login)
 - Campos: nome da empresa, **CPF ou CNPJ** (dígitos verificadores; um documento = uma conta), **telefone** com DDD,
-  nome, e-mail, **senha forte** e a escolha **mensal ou anual** (preços e economia do anual vêm de `GET /auth/plan`).
+  nome, e-mail, **senha forte** e **confirmar senha** (iguais nos dois campos; a API confere `password_confirmation`;
+  colar e arrastar texto são bloqueados nos dois campos) e a escolha **mensal ou anual** (preços e economia do anual
+  vêm de `GET /auth/plan`).
 - Cria empresa + **usuário principal** (`companies.owner_user_id`, administrador da conta) + assinatura **em teste**
   pelos dias do plano (14) no ciclo e preço escolhidos (`subscriptions.price` guarda o contratado).
 - **Fechado** (422 e aviso na tela) enquanto o plano não tiver os dois preços.
@@ -31,6 +33,18 @@ controle manual pelo painel.
 - **Plano e preços:** mensal, anual e dias de teste. Preço novo vale para as próximas assinaturas.
 - Exceção consciente à regra "tudo escopado por `Current.company`" (ver DECISOES §12): o painel vê os **clientes**,
   nunca os dados de negócio deles.
+
+## Excluir conta (Configurações › Empresa, fim da página)
+- Só o **usuário principal** (`companies.owner_user_id`) exclui; os demais administradores veem o aviso. A conta da
+  administração do Lunna (com algum `platform_admin`) não pode ser excluída por aqui (`company.deletable`).
+- A tela lista as consequências (todos os dados apagados para sempre, todos os usuários perdem o acesso, conexões
+  desfeitas, nada é apagado no Mercado Livre nem no ERP, rotinas param, assinatura encerrada sem reembolso automático,
+  voltar = conta nova do zero) e pede **"entendo"**, o **nome exato da empresa** e a **senha** do usuário principal.
+- `DELETE /api/company {password, confirm_name}` → `Accounts::DeleteCompany`: apaga primeiro as tabelas sem cascata
+  (`ml_catalog_checks`, `ml_ad_decisions`, `catalog_image_generations`) e depois a empresa (o resto cai em cascata).
+  Fica só `account_deletions` (nome, documento, e-mail do usuário principal, situação, nº de usuários, data). Testado
+  com o banco local inteiro: ~10 s. Depois a pessoa sai e vê "Sua conta e todos os dados dela foram excluídos".
+- Etapa 4: ao excluir, cancelar também a assinatura no Asaas.
 
 ## Etapa 4 (pendente): cobrança pelo Asaas
 Campos reservados em `subscriptions` (`provider`, `provider_customer_id`, `provider_subscription_id`,

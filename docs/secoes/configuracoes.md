@@ -13,6 +13,8 @@ Cadastros da empresa e das contas conectadas.
   respeitam: campanha nova sempre com orçamento diário e ROAS Objetivo a preencher; se não cabe, redução de orçamento
   de outra campanha.
 - **Contas:** contas do Mercado Livre conectadas (conectar e remover). A conta é conectada por OAuth.
+- **Empresa › Excluir conta** (só o usuário principal; ver [assinaturas.md](assinaturas.md)): apaga a conta e todos
+  os dados, com aviso das consequências e confirmação por nome da empresa e senha.
 - **Usuários:** administradores e membros da empresa. Desde 08/12/2026:
   - **Permissões por seção** do menu (só membros; administrador tem tudo): Sem acesso, Só ver, Ver e alterar; e a
     permissão extra "Ver CPF/CNPJ completo do comprador em Vendas". Usuário novo começa com "Só ver" em tudo. A lista

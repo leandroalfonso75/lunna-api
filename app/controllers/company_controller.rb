@@ -1,6 +1,6 @@
 # GET /api/company (logado) / PATCH /api/company (admin) → {company}
 class CompanyController < ApplicationController
-  before_action :require_admin!, only: :update
+  before_action :require_admin!, only: [ :update, :destroy ]
 
   # Só estas mudam métricas já calculadas (A5) — trocar só a IA não precisa
   # recalcular nada (DECISOES §10).
@@ -21,6 +21,15 @@ class CompanyController < ApplicationController
     end
 
     render json: { company: company_payload(company) }
+  end
+
+  # DELETE /api/company {password, confirm_name} → 204. Exclui a conta e todos os dados dela (Accounts::DeleteCompany):
+  # só o usuário principal, com a senha dele e o nome exato da empresa.
+  def destroy
+    Accounts::DeleteCompany.call(Current.company, user: Current.user, password: params[:password], confirm_name: params[:confirm_name])
+    head :no_content
+  rescue Accounts::DeleteCompany::NotAllowed => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   private

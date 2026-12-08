@@ -25,7 +25,7 @@ Rails.application.routes.draw do
       get "plan", to: "plans#show"
       patch "plan", to: "plans#update"
     end
-    resource :company, only: [ :show, :update ], controller: "company"
+    resource :company, only: [ :show, :update, :destroy ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]
 
     resources :ml_accounts, only: [ :index, :destroy, :update ] do

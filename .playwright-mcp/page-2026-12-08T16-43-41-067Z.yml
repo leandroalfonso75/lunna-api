@@ -1,0 +1,76 @@
+- generic [ref=f2e4]:
+  - link "Pular para o conteúdo" [ref=f2e5] [cursor=pointer]:
+    - /url: "#conteudo"
+  - complementary [ref=f2e6]:
+    - generic [ref=f2e7]:
+      - link "Lunna, ir para a Visão geral" [ref=f2e8] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f2e9]: Lunna
+      - button "Recolher menu" [ref=f2e10] [cursor=pointer]
+    - generic [ref=f2e14]:
+      - paragraph [ref=f2e15]: Conta Mercado Livre
+      - generic:
+        - paragraph: LUNNA_SHOP
+      - combobox "Conta do Mercado Livre" [ref=f2e16] [cursor=pointer]:
+        - option "LUNNA_SHOP" [selected]
+    - navigation "Navegação principal" [ref=f2e17]:
+      - generic [ref=f2e18]:
+        - paragraph [ref=f2e19]: Início
+        - link "Visão geral" [ref=f2e20] [cursor=pointer]:
+          - /url: /
+      - generic [ref=f2e24]:
+        - paragraph [ref=f2e25]: Vendas e marketing
+        - link "Vendas" [ref=f2e26] [cursor=pointer]:
+          - /url: /vendas
+        - link "Anúncios" [ref=f2e30] [cursor=pointer]:
+          - /url: /anuncios
+        - link "Promoções" [ref=f2e34] [cursor=pointer]:
+          - /url: /promocoes
+        - link "Ads" [ref=f2e39] [cursor=pointer]:
+          - /url: /ads
+      - generic [ref=f2e43]:
+        - paragraph [ref=f2e44]: Catálogo e estoque
+        - link "Produtos" [ref=f2e45] [cursor=pointer]:
+          - /url: /produtos
+        - link "Estoque" [ref=f2e49] [cursor=pointer]:
+          - /url: /estoque
+        - link "Curva ABC" [ref=f2e53] [cursor=pointer]:
+          - /url: /curva-abc
+      - generic [ref=f2e57]:
+        - paragraph [ref=f2e58]: Atendimento
+        - link "Perguntas" [ref=f2e59] [cursor=pointer]:
+          - /url: /perguntas
+        - link "Mensagens" [ref=f2e63] [cursor=pointer]:
+          - /url: /mensagens
+        - link "Reclamações" [ref=f2e67] [cursor=pointer]:
+          - /url: /reclamacoes
+      - generic [ref=f2e71]:
+        - paragraph [ref=f2e72]: Gestão
+        - link "Financeiro" [ref=f2e73] [cursor=pointer]:
+          - /url: /financeiro
+        - link "Radar Mercado Livre" [ref=f2e77] [cursor=pointer]:
+          - /url: /radar-ml
+    - generic [ref=f2e81]:
+      - link "Configurações" [ref=f2e82] [cursor=pointer]:
+        - /url: /configuracoes
+      - link "Assinatura" [ref=f2e87] [cursor=pointer]:
+        - /url: /assinatura
+  - generic [ref=f2e91]:
+    - banner [ref=f2e92]:
+      - generic [ref=f2e93]:
+        - paragraph [ref=f2e94]: Vendas
+        - paragraph [ref=f2e95]: Mercado Livre · LUNNA_SHOP
+      - button "Buscar página ou ação… Ctrl K" [ref=f2e96] [cursor=pointer]:
+        - generic [ref=f2e99]: Buscar página ou ação…
+        - generic [ref=f2e100]: Ctrl K
+      - generic [ref=f2e101]:
+        - button "Usar tema escuro" [ref=f2e102] [cursor=pointer]
+        - button "AD Admin Demo" [ref=f2e106] [cursor=pointer]:
+          - generic [ref=f2e107]: AD
+          - generic [ref=f2e108]: Admin Demo
+    - main [ref=f2e109]:
+      - generic [ref=f2e110]:
+        - generic [ref=f2e111]:
+          - heading "Assinatura" [level=1] [ref=f2e112]
+          - paragraph [ref=f2e113]: Plano, situação e pagamento da sua conta no Lunna.
+        - generic [ref=f2e114]: Carregando…
