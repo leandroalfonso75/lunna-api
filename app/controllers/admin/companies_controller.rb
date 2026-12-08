@@ -42,6 +42,8 @@ module Admin
         update_subscription
       end
       render json: { company: admin_company_payload(@company.reload) }
+    rescue Asaas::Error => e
+      render_errors([ "Não foi possível cancelar a cobrança no Asaas: #{e.message}" ], status: :unprocessable_content)
     end
 
     def owner_password
@@ -78,6 +80,8 @@ module Admin
       subscription = @company.subscription || @company.build_subscription(plan: Plan.current)
       subscription.assign_attributes(attrs)
       subscription.canceled_at = subscription.status == "canceled" ? (subscription.canceled_at || Time.current) : nil
+      # Cancelar ou dar cortesia encerra a cobrança no Asaas.
+      Billing::Cancel.call(subscription) if %w[canceled courtesy].include?(subscription.status)
       subscription.save!
     end
 

@@ -12,11 +12,14 @@ Rails.application.routes.draw do
 
   namespace :webhooks do
     post "ml", to: "ml#create"
+    post "asaas", to: "asaas#create"
   end
 
   scope :api do
     get "me", to: "me#show"
     get "subscription", to: "subscription#show"
+    post "subscription/card", to: "subscription#card"
+    post "subscription/refresh", to: "subscription#refresh"
 
     namespace :admin do
       resources :companies, only: [ :index, :show, :update ] do

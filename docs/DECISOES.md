@@ -184,7 +184,8 @@ Substitui o SSE do `POST /api/items/:id/ai-plan` (a resposta longa ficava presa 
 
 ## 12. Assinaturas e painel do administrador do Lunna — decisões de 08/12/2026 (pedido do usuário)
 - Plano único, sem limites; mensal e anual recorrentes; preços definidos pelo administrador do Lunna em /admin.
-- Cobrança pelo **Asaas** (etapa 4). Teste grátis de **14 dias**. Falha de cobrança: o Asaas tenta de novo e avisa;
+- Cobrança pelo **Asaas**, **só cartão de crédito** (decisão do usuário em 08/12/2026). Teste grátis de **7 dias**
+  (era 14). Preço mínimo R$ 5,00 (limite do Asaas no cartão). Falha de cobrança: o Asaas tenta de novo e avisa;
   o Lunna mantém o acesso em `past_due` e só barra quando a assinatura é cancelada (ou o teste vence sem pagamento,
   ou o administrador do Lunna bloqueia). Nada é apagado.
 - Permissões por seção: sem acesso, só ver, ver e alterar (+ ver CPF completo em Vendas).

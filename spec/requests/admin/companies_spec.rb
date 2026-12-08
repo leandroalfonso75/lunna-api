@@ -75,6 +75,14 @@ RSpec.describe "Painel do administrador do Lunna", type: :request do
     expect(json["plan"]).to include("available" => true, "monthly_price" => 149.9, "annual_price" => 1499.0)
   end
 
+  it "recusa preço abaixo de R$ 5,00 (mínimo do Asaas no cartão)" do
+    plan
+    patch "/api/admin/plan", params: { monthly_price: 1, annual_price: 10 }, headers: auth_headers(platform_admin)
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.body).to include("R$ 5,00")
+  end
+
   it "funciona mesmo com a assinatura da própria empresa inativa" do
     Subscription.create!(company: lunna, plan: plan, status: "canceled", cycle: "monthly")
 

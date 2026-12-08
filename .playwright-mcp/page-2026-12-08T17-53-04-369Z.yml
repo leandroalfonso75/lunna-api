@@ -1,0 +1,76 @@
+- generic [ref=f1e4]:
+  - link "Pular para o conteúdo" [ref=f1e5] [cursor=pointer]:
+    - /url: "#conteudo"
+  - complementary [ref=f1e6]:
+    - generic [ref=f1e7]:
+      - link "Lunna, ir para a Visão geral" [ref=f1e8] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f1e9]: Lunna
+      - button "Recolher menu" [ref=f1e10] [cursor=pointer]
+    - navigation "Navegação principal" [ref=f1e13]:
+      - generic [ref=f1e14]:
+        - paragraph [ref=f1e15]: Início
+        - link "Visão geral" [ref=f1e16] [cursor=pointer]:
+          - /url: /
+      - generic [ref=f1e20]:
+        - paragraph [ref=f1e21]: Vendas e marketing
+        - link "Vendas" [ref=f1e22] [cursor=pointer]:
+          - /url: /vendas
+        - link "Anúncios" [ref=f1e26] [cursor=pointer]:
+          - /url: /anuncios
+        - link "Promoções" [ref=f1e30] [cursor=pointer]:
+          - /url: /promocoes
+        - link "Ads" [ref=f1e35] [cursor=pointer]:
+          - /url: /ads
+      - generic [ref=f1e39]:
+        - paragraph [ref=f1e40]: Catálogo e estoque
+        - link "Produtos" [ref=f1e41] [cursor=pointer]:
+          - /url: /produtos
+        - link "Estoque" [ref=f1e45] [cursor=pointer]:
+          - /url: /estoque
+        - link "Curva ABC" [ref=f1e49] [cursor=pointer]:
+          - /url: /curva-abc
+      - generic [ref=f1e53]:
+        - paragraph [ref=f1e54]: Atendimento
+        - link "Perguntas" [ref=f1e55] [cursor=pointer]:
+          - /url: /perguntas
+        - link "Mensagens" [ref=f1e59] [cursor=pointer]:
+          - /url: /mensagens
+        - link "Reclamações" [ref=f1e63] [cursor=pointer]:
+          - /url: /reclamacoes
+      - generic [ref=f1e67]:
+        - paragraph [ref=f1e68]: Gestão
+        - link "Financeiro" [ref=f1e69] [cursor=pointer]:
+          - /url: /financeiro
+        - link "Radar Mercado Livre" [ref=f1e73] [cursor=pointer]:
+          - /url: /radar-ml
+    - generic [ref=f1e77]:
+      - link "Configurações" [ref=f1e78] [cursor=pointer]:
+        - /url: /configuracoes
+      - link "Assinatura" [ref=f1e83] [cursor=pointer]:
+        - /url: /assinatura
+  - generic [ref=f1e87]:
+    - banner [ref=f1e88]:
+      - paragraph [ref=f1e90]: Painel do Lunna
+      - button "Buscar página ou ação… Ctrl K" [ref=f1e91] [cursor=pointer]:
+        - generic [ref=f1e94]: Buscar página ou ação…
+        - generic [ref=f1e95]: Ctrl K
+      - generic [ref=f1e96]:
+        - button "Usar tema escuro" [ref=f1e97] [cursor=pointer]
+        - button "D Diag" [ref=f1e101] [cursor=pointer]:
+          - generic [ref=f1e102]: D
+          - generic [ref=f1e103]: Diag
+    - main [ref=f1e104]:
+      - generic [ref=f1e105]:
+        - generic [ref=f1e106]:
+          - heading "Configurações" [level=1] [ref=f1e107]
+          - paragraph [ref=f1e108]: Gerencie sua empresa, equipe, contas do Mercado Livre e ERP.
+        - navigation "Abas de configurações" [ref=f1e109]:
+          - button "Empresa" [ref=f1e110] [cursor=pointer]
+          - button "Anúncios" [ref=f1e111] [cursor=pointer]
+          - button "Ads" [ref=f1e112] [cursor=pointer]
+          - button "Promoções" [ref=f1e113] [cursor=pointer]
+          - button "Usuários" [ref=f1e114] [cursor=pointer]
+          - button "Contas do Mercado Livre" [ref=f1e115] [cursor=pointer]
+          - button "ERP" [ref=f1e116] [cursor=pointer]
+        - status "Carregando" [ref=f1e118]

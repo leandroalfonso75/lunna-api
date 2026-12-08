@@ -4,7 +4,11 @@ class Plan < ApplicationRecord
   has_many :subscriptions
 
   validates :name, presence: true
-  validates :monthly_price, :annual_price, numericality: { greater_than: 0 }, allow_nil: true
+  # O Asaas não cobra menos de R$ 5,00 no cartão de crédito.
+  MIN_PRICE = 5
+  validates :monthly_price, :annual_price,
+    numericality: { greater_than_or_equal_to: MIN_PRICE, message: "precisa ser de pelo menos R$ 5,00 (mínimo do Asaas para cartão)" },
+    allow_nil: true
   validates :trial_days, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 90 }
 
   def self.current = where(active: true).order(:id).first

@@ -18,6 +18,7 @@ module Accounts
 
     def call(password:, confirm_name:)
       check!(password, confirm_name)
+      cancel_billing!
 
       Company.transaction do
         AccountDeletion.create!(
@@ -36,6 +37,14 @@ module Accounts
     end
 
     private
+
+    # Cancela a cobrança no Asaas antes de apagar: se o Asaas não responder, a conta não é excluída (senão o cliente
+    # seguiria sendo cobrado sem conta).
+    def cancel_billing!
+      Billing::Cancel.call(@company.subscription)
+    rescue Asaas::Error
+      raise NotAllowed, "Não foi possível cancelar a cobrança da assinatura agora. Tente de novo em alguns minutos."
+    end
 
     def check!(password, confirm_name)
       raise NotAllowed, "Só o usuário principal da conta pode excluí-la." unless @company.owner_user_id == @user.id
