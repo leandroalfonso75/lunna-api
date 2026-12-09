@@ -86,13 +86,16 @@ module Painel
       @user = user
     end
 
-    def call
+    # sync: false = usa as ofertas já lidas (comparação "hoje × proposta", PromotionEngineCompare).
+    def call(sync: true)
       MlPromotionRun.close_stale!(@account)
       run = @account.ml_promotion_runs.create!(mode: @mode, trigger: @trigger, user: @user, started_at: Time.current)
-      Ml::OAuth.refresh!(@account)
-      client = Ml::Client.new(access_token: @account.access_token)
-      Ml::Sync::Promotions.call(client, @account)
-      Ml::Sync::CatalogStatus.call(client, @account)
+      if sync
+        Ml::OAuth.refresh!(@account)
+        client = Ml::Client.new(access_token: @account.access_token)
+        Ml::Sync::Promotions.call(client, @account)
+        Ml::Sync::CatalogStatus.call(client, @account)
+      end
 
       totals = Hash.new(0)
       PromotionsQuery.evaluate_all(@account).each do |ev|
@@ -143,10 +146,17 @@ module Painel
       if %w[para_revisar programado].include?(status) # programado: a troca já marcada é conferida de novo em fitting
         fit = fitting_for(ev)
         return fitting(run, ev, fit) if fit && setting&.rules_note.blank?
+        if fit.nil? && ev[:evaluator]&.nova? && ev[:evaluator].full_price_fits?
+          return skip(run, ev, "sem_mudanca", full_price_note(ev))
+        end
+        if fit.nil? && ev[:evaluator]&.nova? && (why = ev[:evaluator].full_price_reason)
+          return skip(run, ev, "revisar", "nenhum preço cabe nos limites deste produto: as ofertas ficam "                       "#{row.dig(:review, :label) || 'fora'} e o preço cheio fica #{why}; ajuste os limites", kind: "revisar")
+        end
 
         return skip(run, ev, "revisar", row.dig(:review, :label) || "nenhuma oferta cabe nas regras", kind: "revisar")
       end
       return unreachable(run, ev, setting) if status == "minima_inalcancavel"
+      return skip(run, ev, "sem_mudanca", full_price_note(ev)) if status == "preco_cheio"
       return "sem_mudanca" unless ACT_ON.include?(status) && ev[:best] && !ev[:best][:as_is]
       return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if setting&.rules_note.present?
 
@@ -272,6 +282,17 @@ module Painel
 
     INCREASE_PREFIX = "aumentaria o preço".freeze
 
+    # Regra nova: nenhuma oferta cabe e o preço cheio cabe nos limites. Não há o que fazer agora (só troca antes do fim se
+    # baixar o preço): sem promoção já está certo; com a atual, volta ao preço cheio quando ela acabar.
+    def full_price_note(ev)
+      cur = ev[:current]
+      return "nenhuma oferta cabe nos limites; o preço cheio cabe: fica sem promoção" unless cur
+
+      finish = cur[:offer].finish_date
+      when_txt = finish ? " em #{finish.in_time_zone('America/Sao_Paulo').strftime('%d/%m')}" : ""
+      "nenhuma oferta cabe nos limites; quando #{cur[:offer].name.presence || cur[:label]} acabar#{when_txt}, o anúncio fica no preço cheio, que cabe"
+    end
+
     # Mínima inalcançável (pedido do usuário em 15/11/2026): nem o preço cheio atinge a margem mínima. Fica na oferta mais
     # perto da mínima (a de maior margem); se ela só subiria o preço com a promoção atual valendo, programa para o fim da
     # atual. Prejuízo em qualquer oferta (margem <= 0): fica como está.
@@ -345,6 +366,10 @@ module Painel
         return pick ? [ pick, nil ] : [ nil, "sem promoção e nenhuma oferta que comece já cabe nas regras" ]
       end
       type = best[:offer].promotion_type
+      # regra nova: o avaliador só deixa passar o que baixa o preço; ajustar a atual ou ir para o desconto próprio
+      # (quando nenhuma campanha do ML cabe) também vale na rotina
+      return [ best, nil ] if ev[:evaluator]&.nova?
+
       if best[:offer].promotion_id == current[:offer].promotion_id && type == current[:offer].promotion_type
         return [ nil, "a rotina não ajusta o preço da promoção atual" ]
       end

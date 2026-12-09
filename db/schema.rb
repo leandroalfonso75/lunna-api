@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -223,6 +223,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.uuid "owner_user_id"
     t.datetime "blocked_at"
     t.string "blocked_reason"
+    t.string "promo_engine", default: "atual", null: false
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 

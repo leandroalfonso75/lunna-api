@@ -19,7 +19,10 @@ module Painel
       # revisão (pedido do usuário em 15/11/2026)
       "programado" => [ "Programado", "ok" ],
       # nem o preço cheio atinge a margem mínima: a automação deixa na oferta mais perto da mínima (15/11/2026)
-      "minima_inalcancavel" => [ "Mínima inalcançável", "warn" ]
+      "minima_inalcancavel" => [ "Mínima inalcançável", "warn" ],
+      # regra nova (09/12/2026): nenhuma oferta cabe, mas o preço cheio cabe nos limites; nada a fazer: sem promoção já está
+      # certo, e com promoção atual o anúncio volta ao preço cheio quando ela acabar (só troca antes se baixar o preço)
+      "preco_cheio" => [ "Fica no preço cheio", "ok" ]
     }.freeze
     GAIN_EPSILON = 0.01
 
@@ -282,7 +285,8 @@ module Painel
                                             margin_drop_tol: @company.promo_margin_drop_tolerance&.to_f,
                                             basis: @company.promo_margin_basis, target: @company.promo_price_target,
                                             allow_increase: @company.promo_allow_price_increase, allow_lightning: @company.promo_allow_lightning,
-                                            drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil)
+                                            drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil,
+                                            engine: PromotionEngine.for(@company))
       PromotionEvaluator.new(item: item, cost: unit_cost(item, ctx), rules: rules)
     end
 
@@ -385,6 +389,7 @@ module Painel
       if needs_review?(current, best, evaluator)
         return "programado" if scheduled
         return "minima_inalcancavel" if evaluator.min_unreachable?
+        return "preco_cheio" if evaluator.nova? && evaluator.full_price_fits?
 
         return "para_revisar"
       end
@@ -567,7 +572,7 @@ module Painel
 
     # --- agrupamento por produto (variações) ---
 
-    STATUS_PRIORITY = %w[para_revisar abaixo_minima minima_inalcancavel trocar acima_maxima sem_promocao baixar_alvo sem_custo programado ok].freeze
+    STATUS_PRIORITY = %w[para_revisar abaixo_minima minima_inalcancavel trocar acima_maxima sem_promocao baixar_alvo sem_custo programado preco_cheio ok].freeze
 
     def group_rows(rows)
       skus = rows.map { |r| r[:sku] }.compact_blank.uniq
