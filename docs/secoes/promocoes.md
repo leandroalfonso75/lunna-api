@@ -341,3 +341,20 @@ começa em "atual" em todas as empresas). Com a regra nova (`Painel::PromotionEv
 
 Trava de escrita por ambiente: `LUNNA_ML_PROMO_WRITES=off` (no local, desde 09/12/2026) faz entrar/sair/trocar/programar só
 registrarem "simulado", força a rotina para simulação e desliga a checagem de hora em hora (`Ml::Client.promo_writes_blocked?`).
+
+### Precisa de você, Ciente e Resolvido (09/12/2026, pedidos do usuário)
+- **Uma fonte só:** `PromotionsQuery#attach_needs!` grava em cada anúncio `needs` (`limites` = nenhum preço cabe nos
+  limites, `sem_custo`, `prejuizo` = mínima inalcançável com prejuízo em qualquer oferta, `regra_texto` = regra própria
+  em texto sem limite com data valendo, `catalogo` = aviso de catálogo para análise manual). Daí saem o card do Resumo
+  (`summary.needs_you`, `total` = anúncios distintos), o contador da guia, os filtros (`status=precisa_voce` e
+  `precisa_<tipo>`, contagens em `counts`) e os selos. Até 09/12 o filtro contava só `para_revisar` e divergia do card.
+- **Anúncios › Precisa de você** tem os subfiltros por tipo; cada item do card do Resumo abre o seu (todos com "Ver").
+- **"Ciente, nada a ser feito"** (limites impossíveis e prejuízo): `ml_promotion_settings.review_dismissed_promo` guarda a
+  promoção do anúncio na hora (`PromotionsQuery.promo_key` = tipo:id:fim, ou `sem_promocao`); a marca sai sozinha quando
+  a promoção muda. Marcas antigas (sem a promoção) seguem a regra anterior. Filtro "Ciente" com "Voltar a mostrar".
+- **"Resolvido, aplicar promoção"** (sem custo): `POST /api/promotions/items/:id/cost_resolved` →
+  `Painel::PromotionCostResolved`: relê o anúncio; sem custo ainda, avisa ("aguarde até 3 minutos") e não aplica; com
+  custo, aplica a melhor oferta (`PromotionActions.apply`; no ambiente sem escrita, simulado). A tela avisa antes de
+  confirmar que o custo leva até 3 minutos para chegar do ERP.
+- **Outras variações:** Ciente, Voltar a mostrar e Resolvido abrem a caixa "Só este / Aplicar a todas (N)" com as
+  variações do mesmo produto na mesma situação (`also_item_ids` nos dois endpoints).
