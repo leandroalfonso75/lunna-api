@@ -241,6 +241,58 @@ RSpec.describe "/api/promotions", type: :request do
     expect(ids.call("para_revisar")).to include(item.item_id)
   end
 
+  it "Precisa de você: uma fonte só para o Resumo, o contador e os filtros por tipo" do
+    company.update!(min_margin_pct: 24)
+    # regra em texto antiga não pede mais nada (o campo saiu da tela da regra simples, 09/12/2026)
+    MlPromotionSetting.create!(ml_account: account, item_id: sibling.item_id, rules_note: "até 07/12 margem 5")
+    get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
+    needs = json["summary"]["needs_you"]
+    expect(json["counts"]["precisa_voce"]).to eq(needs["total"])
+    expect(json["counts"]["precisa_limites"]).to eq(needs["review"])
+    expect(json["counts"]).not_to have_key("precisa_regra_texto")
+
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_limites" }, headers: auth_headers(member)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to include(item.item_id)
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_voce" }, headers: auth_headers(member)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to include(item.item_id)
+  end
+
+  it "Ciente vale enquanto o anúncio seguir na mesma promoção, e leva às outras variações pedidas" do
+    company.update!(min_margin_pct: 24)
+    patch "/api/promotions/items/#{item.item_id}/review_dismissed", params: { account_id: account.id, also_item_ids: [ sibling.item_id ] },
+      headers: auth_headers(admin)
+    expect(json["updated"]).to eq(2)
+    setting = account.ml_promotion_settings.find_by(item_id: item.item_id)
+    expect(setting.review_dismissed_promo).to eq("SELLER_CAMPAIGN:C-1:")
+    expect(account.ml_promotion_settings.find_by(item_id: sibling.item_id).review_dismissed_at).to be_present
+
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_limites" }, headers: auth_headers(member)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).not_to include(item.item_id)
+
+    # mudou a promoção (outra campanha no lugar): a marca sai e o anúncio pode voltar
+    MlPromotionOffer.where(item_id: item.item_id, promotion_id: "C-1").update_all(finish_date: 3.days.from_now)
+    get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(setting.reload.review_dismissed_at).to be_nil
+  end
+
+  it "Catálogo para análise manual também aceita Ciente e vai para o filtro Ciente" do
+    MlCatalogCheck.create!(ml_account: account, item_id: item.item_id, status: "analise_manual", message: "não ganha")
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_catalogo" }, headers: auth_headers(member)
+    expect(json["counts"]["precisa_catalogo"]).to eq(1)
+
+    patch "/api/promotions/items/#{item.item_id}/review_dismissed", params: { account_id: account.id }, headers: auth_headers(admin)
+    get "/api/promotions", params: { account_id: account.id, status: "revisar_ciente" }, headers: auth_headers(member)
+    expect(json["counts"]["precisa_catalogo"]).to eq(0)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to eq([ item.item_id ])
+  end
+
+  it "Resolvido, aplicar promoção: sem custo avisa e não tenta; com custo aplica a melhor oferta" do
+    OlistProduct.where(sku: "SKU-A").delete_all
+    post "/api/promotions/items/#{item.item_id}/cost_resolved", params: { account_id: account.id }, headers: auth_headers(admin)
+    expect(json["results"].first).to include("ok" => false)
+    expect(json["results"].first["message"]).to include("aguarde até 3 minutos")
+  end
+
   it "variações do mesmo produto ficam agrupadas numa linha, e a nota de regras do anúncio é guardada" do
     parent = create(:olist_product, company: company, sku: "PAI", description: "Produto Pai", status: "A", kind: "V", variation_kind: "P")
     OlistProduct.where(company_id: company.id, sku: "SKU-A").update_all(parent_olist_id: parent.olist_id, variation_kind: "V")

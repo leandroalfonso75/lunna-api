@@ -5,6 +5,7 @@ module Painel
   module PromotionSettings
     MODES = %w[margin price].freeze
     FIELDS = %i[min_margin_pct max_margin_pct min_price max_price automation_enabled rules_note].freeze
+    TEMP_FIELDS = %i[temp_limit_mode temp_min_margin_pct temp_max_margin_pct temp_min_price temp_max_price temp_until].freeze
 
     module_function
 
@@ -12,11 +13,15 @@ module Painel
     def update(account, item_id, attrs, user)
       item = account.ml_items.find(item_id)
       bool = ActiveModel::Type::Boolean.new
-      apply_sku = bool.cast(attrs[:apply_to_sku]) && item.sku.present?
-      apply_variations = bool.cast(attrs[:apply_to_variations]) || false
+      # "Limites do produto valem para as variações e o SKU" (Configurações › Promoções, ligado por padrão): sem marcar nada,
+      # vale para todos; only_this: true grava só neste anúncio (exceção)
+      follow = account.company.promo_limits_follow_product && !bool.cast(attrs[:only_this])
+      apply_sku = (follow || bool.cast(attrs[:apply_to_sku])) && item.sku.present?
+      apply_variations = follow || bool.cast(attrs[:apply_to_variations]) || false
       values = FIELDS.each_with_object({}) { |f, h| h[f] = blank_to_nil(attrs[f]) if attrs.key?(f) }
       values[:automation_enabled] = true if values.key?(:automation_enabled) && values[:automation_enabled].nil?
       values[:rules_note] = values[:rules_note].to_s.strip.first(2000).presence if values.key?(:rules_note)
+      values.merge!(temp_values(attrs)) if TEMP_FIELDS.any? { |f| attrs.key?(f) } || attrs.key?(:clear_temp)
       mode = MODES.include?(attrs[:limit_mode].to_s) ? attrs[:limit_mode].to_s : "margin"
       # um desabilita o outro: no modo valor a margem do anúncio é apagada, e vice-versa
       values.merge!(mode == "price" ? { min_margin_pct: nil, max_margin_pct: nil } : { min_price: nil, max_price: nil })
@@ -34,6 +39,23 @@ module Painel
           setting
         end
       end
+    end
+
+    # Limite temporário: modo (margem/valor), valores e a data até quando vale. clear_temp (ou sem data) apaga.
+    def temp_values(attrs)
+      bool = ActiveModel::Type::Boolean.new
+      empty = TEMP_FIELDS.index_with(nil)
+      return empty if bool.cast(attrs[:clear_temp]) || attrs[:temp_until].blank?
+
+      mode = MODES.include?(attrs[:temp_limit_mode].to_s) ? attrs[:temp_limit_mode].to_s : "margin"
+      v = empty.merge(temp_limit_mode: mode, temp_until: Date.parse(attrs[:temp_until].to_s))
+      if mode == "price"
+        v.merge(temp_min_price: blank_to_nil(attrs[:temp_min_price]), temp_max_price: blank_to_nil(attrs[:temp_max_price]))
+      else
+        v.merge(temp_min_margin_pct: blank_to_nil(attrs[:temp_min_margin_pct]), temp_max_margin_pct: blank_to_nil(attrs[:temp_max_margin_pct]))
+      end
+    rescue Date::Error
+      raise ActiveRecord::RecordInvalid.new(MlPromotionSetting.new.tap { |s| s.errors.add(:base, "Data do limite temporário inválida.") })
     end
 
     # "Não automatizar promoções neste anúncio" (automation_enabled = false): só muda esse campo, no anúncio e, se
@@ -56,11 +78,13 @@ module Painel
 
     # "Ciente, nada a ser feito" em "Para revisar" (pedido do usuário em 18/11/2026): tira o anúncio da guia e da contagem
     # (dismissed: false desfaz). A marca some sozinha quando o anúncio sai de "Para revisar" (PromotionsQuery).
-    def set_review_dismissed(account, item_id, dismissed, user)
+    # promo: a promoção em que o anúncio está agora (PromotionsQuery.promo_key); a marca vale só enquanto ela durar.
+    def set_review_dismissed(account, item_id, dismissed, user, promo: nil)
       item = account.ml_items.find(item_id)
       setting = account.ml_promotion_settings.find_or_initialize_by(item_id: item.item_id)
       setting.sku ||= item.sku
-      setting.update!(review_dismissed_at: dismissed ? Time.current : nil, review_dismissed_by: dismissed ? user : nil)
+      setting.update!(review_dismissed_at: dismissed ? Time.current : nil, review_dismissed_by: dismissed ? user : nil,
+                      review_dismissed_promo: dismissed ? promo : nil)
       # "Ciente" é decisão manual: renova a referência da redução de margem (vale a margem de hoje)
       PromotionDropRef.renew!(account, item.item_id, source: "manual", user: user, note: "ciente, nada a ser feito") if dismissed
       setting

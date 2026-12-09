@@ -55,6 +55,8 @@ class Company < ApplicationRecord
   validates :promo_schedule_hour, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23 }
   validates :promo_margin_basis, inclusion: { in: %w[after_ads before_ads] }
   validates :promo_price_target, inclusion: { in: %w[min max] }
+  validates :promo_engine, inclusion: { in: Painel::PromotionEngine::ENGINES }
+  validates :promo_max_discount_pct, numericality: { greater_than: 0, less_than_or_equal_to: 95 }, allow_nil: true
   validate :promo_schedule_days_valid
 
   # Dias da semana da rotina de Promoções (0 = domingo … 6 = sábado); vazio = nunca roda.

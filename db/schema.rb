@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -36,6 +36,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.datetime "deleted_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "deleted_by_email"
+    t.boolean "deleted_by_platform", default: false, null: false
     t.index ["document"], name: "index_account_deletions_on_document"
   end
 
@@ -48,6 +50,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ml_account_id", "item_id"], name: "index_ai_plans_on_ml_account_id_and_item_id", unique: true
+  end
+
+  create_table "billing_events", force: :cascade do |t|
+    t.string "provider", default: "asaas", null: false
+    t.string "provider_event_id", null: false
+    t.string "event", null: false
+    t.jsonb "payload", default: {}, null: false
+    t.uuid "subscription_id"
+    t.datetime "processed_at"
+    t.string "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["provider", "provider_event_id"], name: "index_billing_events_on_provider_and_provider_event_id", unique: true
   end
 
   create_table "catalog_image_generations", force: :cascade do |t|
@@ -223,6 +238,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.uuid "owner_user_id"
     t.datetime "blocked_at"
     t.string "blocked_reason"
+    t.string "promo_engine", default: "atual", null: false
+    t.boolean "promo_limits_follow_product", default: true, null: false
+    t.boolean "promo_renew_own_discount", default: true, null: false
+    t.decimal "promo_max_discount_pct", precision: 5, scale: 2
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 
@@ -971,6 +990,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.text "rules_note"
     t.datetime "review_dismissed_at"
     t.uuid "review_dismissed_by_id"
+    t.string "temp_limit_mode"
+    t.decimal "temp_min_margin_pct", precision: 6, scale: 2
+    t.decimal "temp_max_margin_pct", precision: 6, scale: 2
+    t.decimal "temp_min_price", precision: 12, scale: 2
+    t.decimal "temp_max_price", precision: 12, scale: 2
+    t.date "temp_until"
+    t.string "review_dismissed_promo"
     t.index ["ml_account_id", "item_id"], name: "index_ml_promotion_settings_unique", unique: true
     t.index ["review_dismissed_by_id"], name: "index_ml_promotion_settings_on_review_dismissed_by_id"
     t.index ["updated_by_id"], name: "index_ml_promotion_settings_on_updated_by_id"
@@ -1224,7 +1250,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.string "name", null: false
     t.decimal "monthly_price", precision: 10, scale: 2
     t.decimal "annual_price", precision: 10, scale: 2
-    t.integer "trial_days", default: 14, null: false
+    t.integer "trial_days", default: 7, null: false
     t.boolean "active", default: true, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
@@ -1253,7 +1279,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
@@ -1462,8 +1488,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_190000) do
     t.text "notes"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "card_brand"
+    t.string "card_last4"
+    t.string "last_payment_status"
+    t.string "last_payment_error"
+    t.datetime "last_payment_at"
     t.index ["company_id"], name: "index_subscriptions_on_company_id", unique: true
     t.index ["plan_id"], name: "index_subscriptions_on_plan_id"
+    t.index ["provider_subscription_id"], name: "index_subscriptions_on_provider_subscription_id", unique: true, where: "(provider_subscription_id IS NOT NULL)"
   end
 
   create_table "users", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

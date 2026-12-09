@@ -19,7 +19,10 @@ module Painel
       # revisão (pedido do usuário em 15/11/2026)
       "programado" => [ "Programado", "ok" ],
       # nem o preço cheio atinge a margem mínima: a automação deixa na oferta mais perto da mínima (15/11/2026)
-      "minima_inalcancavel" => [ "Mínima inalcançável", "warn" ]
+      "minima_inalcancavel" => [ "Mínima inalcançável", "warn" ],
+      # regra nova (09/12/2026): nenhuma oferta cabe, mas o preço cheio cabe nos limites; nada a fazer: sem promoção já está
+      # certo, e com promoção atual o anúncio volta ao preço cheio quando ela acabar (só troca antes se baixar o preço)
+      "preco_cheio" => [ "Fica no preço cheio", "ok" ]
     }.freeze
     GAIN_EPSILON = 0.01
 
@@ -55,11 +58,15 @@ module Painel
       rows = build_rows(items_scope.to_a)
       expire_review_dismissals!(rows)
       attach_review_rounds!(rows)
+      attach_needs!(rows)
       # "Para revisar" não conta os anúncios marcados para não automatizar (quem não automatiza não precisa revisar) nem
       # os marcados "Ciente, nada a ser feito"
       counts = STATUSES.keys.index_with { |k| rows.count { |r| r[:status][:key] == k && !(k == "para_revisar" && review_hidden?(r)) } }
       counts["nao_automatizados"] = rows.count { |r| r[:manual] }
-      counts["revisar_ciente"] = rows.count { |r| r[:status][:key] == "para_revisar" && r[:review_dismissed] && !r[:manual] }
+      counts["revisar_ciente"] = rows.count { |r| dismissed_view?(r) }
+      # "Precisa de você" (aba Resumo, contador da guia, filtro e selos): uma fonte só, `row[:needs]` (09/12/2026)
+      counts["precisa_voce"] = rows.count { |r| r[:needs].any? }
+      NEEDS.each { |k| counts["precisa_#{k}"] = rows.count { |r| r[:needs].include?(k) } }
       counts["catalogo"] = rows.count { |r| r[:catalog] }
       counts["catalogo_perdendo"] = rows.count { |r| r.dig(:catalog_info, :state) == "perdendo" }
       top = group_rows(rows)
@@ -78,7 +85,9 @@ module Painel
                       routine_mode: @company.promo_routine_mode, schedule_hour: @company.promo_schedule_hour,
                       schedule_days: @company.promo_schedule_days, margin_basis: @company.promo_margin_basis,
                       price_target: @company.promo_price_target, allow_price_increase: @company.promo_allow_price_increase,
-                      allow_lightning: @company.promo_allow_lightning },
+                      allow_lightning: @company.promo_allow_lightning, engine: PromotionEngine.for(@company),
+                      limits_follow_product: @company.promo_limits_follow_product, renew_own_discount: @company.promo_renew_own_discount,
+                      max_discount_pct: @company.promo_max_discount_pct&.to_f },
         catalog_alerts: catalog_alerts,
         synced_at: @account.promotions_synced_at
       }
@@ -268,10 +277,21 @@ module Painel
       items.map { |item| build_row(item, ctx[:offers][item.item_id] || [], ctx).first }
     end
 
+    # Limite temporário do anúncio (com data): vale até temp_until (inclusive, horário de Brasília); depois, os de sempre.
+    def self.temp_limit_active?(setting, today = Time.current.in_time_zone("America/Sao_Paulo").to_date)
+      setting&.temp_until.present? && setting.temp_until >= today && setting.temp_limit_mode.present?
+    end
+
     def evaluator_for(item, ctx)
       setting = ctx[:settings][item.item_id]
       ads = ctx[:ads][item.item_id]&.dig(:unit).to_f
-      limits = if setting&.limit_mode == "price"
+      limits = if self.class.temp_limit_active?(setting)
+        if setting.temp_limit_mode == "price"
+          { min_pct: nil, max_pct: nil, min_price: setting.temp_min_price&.to_f, max_price: setting.temp_max_price&.to_f }
+        else
+          { min_pct: (setting.temp_min_margin_pct || @company.min_margin_pct)&.to_f, max_pct: (setting.temp_max_margin_pct || @company.max_margin_pct)&.to_f }
+        end
+      elsif setting&.limit_mode == "price"
         { min_pct: nil, max_pct: nil, min_price: setting.min_price&.to_f, max_price: setting.max_price&.to_f }
       else
         { min_pct: (setting&.min_margin_pct || @company.min_margin_pct)&.to_f, max_pct: (setting&.max_margin_pct || @company.max_margin_pct)&.to_f }
@@ -282,7 +302,8 @@ module Painel
                                             margin_drop_tol: @company.promo_margin_drop_tolerance&.to_f,
                                             basis: @company.promo_margin_basis, target: @company.promo_price_target,
                                             allow_increase: @company.promo_allow_price_increase, allow_lightning: @company.promo_allow_lightning,
-                                            drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil)
+                                            drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil,
+                                            engine: PromotionEngine.for(@company), max_discount_pct: @company.promo_max_discount_pct&.to_f)
       PromotionEvaluator.new(item: item, cost: unit_cost(item, ctx), rules: rules)
     end
 
@@ -363,6 +384,11 @@ module Painel
           min_price: setting&.min_price&.to_f, max_price: setting&.max_price&.to_f,
           apply_to_sku: setting&.apply_to_sku || false, apply_to_variations: setting&.apply_to_variations || false,
           rules_note: setting&.rules_note,
+          temp_limit: setting&.temp_until && {
+            mode: setting.temp_limit_mode, min_margin_pct: setting.temp_min_margin_pct&.to_f, max_margin_pct: setting.temp_max_margin_pct&.to_f,
+            min_price: setting.temp_min_price&.to_f, max_price: setting.temp_max_price&.to_f, until: setting.temp_until,
+            active: self.class.temp_limit_active?(setting)
+          },
           automation_enabled: setting.nil? || setting.automation_enabled,
           effective_min_pct: (setting&.min_margin_pct || @company.min_margin_pct).to_f,
           effective_max_pct: (setting&.max_margin_pct || @company.max_margin_pct)&.to_f
@@ -374,8 +400,11 @@ module Painel
         notes: setting&.rules_note.presence,
         # "não automatizar promoções neste anúncio": a rotina e o lote não mexem; a melhor oferta segue sugerida
         manual: setting.present? && !setting.automation_enabled,
-        # "Ciente, nada a ser feito" (18/11/2026): fora da guia "Para revisar" enquanto o anúncio seguir nela
-        review_dismissed: setting&.review_dismissed_at.present? || false
+        # "Ciente, nada a ser feito" (18/11/2026): fora de "Precisa de você" enquanto o anúncio seguir na mesma promoção
+        # (09/12/2026; marcas antigas, sem promoção guardada, valem enquanto seguir em revisão)
+        promo_key: self.class.promo_key(current),
+        review_dismissed: setting&.review_dismissed_at.present? &&
+          (setting.review_dismissed_promo.nil? || setting.review_dismissed_promo == self.class.promo_key(current)) || false
       }
       [ row, evaluated ]
     end
@@ -385,6 +414,7 @@ module Painel
       if needs_review?(current, best, evaluator)
         return "programado" if scheduled
         return "minima_inalcancavel" if evaluator.min_unreachable?
+        return "preco_cheio" if evaluator.nova? && evaluator.full_price_fits?
 
         return "para_revisar"
       end
@@ -550,7 +580,18 @@ module Painel
         to_review: rows.count { |r| r[:status][:key] == "para_revisar" && !review_hidden?(r) },
         scheduled: rows.count { |r| r[:status][:key] == "programado" },
         unreachable: rows.count { |r| r[:status][:key] == "minima_inalcancavel" },
-        without_cost: rows.count { |r| r[:status][:key] == "sem_custo" }
+        without_cost: rows.count { |r| r[:status][:key] == "sem_custo" },
+        full_price: rows.count { |r| r[:status][:key] == "preco_cheio" },
+        # o que só o usuário resolve (aba Resumo, 09/12/2026): custo, revisão de verdade, prejuízo em qualquer oferta e
+        # regra escrita em texto (a rotina não lê; vira limite com data)
+        # mesma fonte do filtro "Precisa de você" e dos selos (row[:needs]); total = anúncios distintos
+        needs_you: {
+          total: rows.count { |r| Array(r[:needs]).any? },
+          review: rows.count { |r| Array(r[:needs]).include?("limites") },
+          no_cost: rows.count { |r| Array(r[:needs]).include?("sem_custo") },
+          loss: rows.count { |r| Array(r[:needs]).include?("prejuizo") },
+          catalog: rows.count { |r| Array(r[:needs]).include?("catalogo") }
+        }
       }
     end
 
@@ -567,7 +608,7 @@ module Painel
 
     # --- agrupamento por produto (variações) ---
 
-    STATUS_PRIORITY = %w[para_revisar abaixo_minima minima_inalcancavel trocar acima_maxima sem_promocao baixar_alvo sem_custo programado ok].freeze
+    STATUS_PRIORITY = %w[para_revisar abaixo_minima minima_inalcancavel trocar acima_maxima sem_promocao baixar_alvo sem_custo programado preco_cheio ok].freeze
 
     def group_rows(rows)
       skus = rows.map { |r| r[:sku] }.compact_blank.uniq
@@ -600,6 +641,7 @@ module Painel
 
     # Filtra por anúncio: um grupo fica quando algum anúncio dele passa, e só com esses anúncios dentro.
     def filter(rows)
+      need = @params[:status].to_s.start_with?("precisa_") ? @params[:status].to_s.delete_prefix("precisa_") : nil
       manual_only = @params[:status].to_s == "nao_automatizados"
       catalog_only = @params[:status].to_s == "catalogo"
       # "Ciente, nada a ser feito": a guia própria lista os dispensados de "Para revisar" (para desfazer)
@@ -608,9 +650,11 @@ module Painel
       promo_ids = @params[:promotion_id].present? ? @account.ml_promotion_offers.where(promotion_id: @params[:promotion_id]).pluck(:item_id).to_set : nil
       q = @params[:q].to_s.strip.downcase.presence
       keep = lambda do |r|
+        (need.nil? || (need == "voce" ? Array(r[:needs]).any? : Array(r[:needs]).include?(need))) &&
         (!manual_only || r[:manual]) && (!catalog_only || r[:catalog]) &&
-          (status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
-          (status != "para_revisar" || (dismissed_only ? r[:review_dismissed] : !r[:review_dismissed])) &&
+          (dismissed_only ? dismissed_view?(r) :
+            ((status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
+             (status != "para_revisar" || !r[:review_dismissed]))) &&
           (promo_ids.nil? || promo_ids.include?(r[:item_id])) &&
           (q.nil? || [ r[:item_id], r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) })
       end
@@ -619,7 +663,7 @@ module Painel
         next (keep.call(r) ? r : nil) unless r[:group]
 
         kids = r[:children].select { |c| keep.call(c) }
-        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only
+        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only && need.nil?
         next nil if kids.empty?
 
         r.merge(children: kids, matched: kids.size)
@@ -690,15 +734,59 @@ module Painel
     # Valor de ordenação: data da rodada; quem entrou depois da última rodada é o mais recente de todos.
     # "Ciente, nada a ser feito" vale enquanto o anúncio estiver em "Para revisar": quando ele sai (aplicou uma oferta que
     # cabe, mudou o limite, programou a troca…), a marca é apagada e, se voltar a precisar de revisão, ele reaparece.
+    # A promoção em que o anúncio está (tipo:id:fim), para o "Ciente" valer só enquanto ela durar.
+    def self.promo_key(current)
+      return "sem_promocao" unless current
+
+      o = current[:offer]
+      [ o.promotion_type, o.promotion_id, o.finish_date&.to_i ].join(":")
+    end
+
+    # Tipos de "Precisa de você" (o que só o usuário resolve), na ordem do Resumo.
+    # (a regra em texto saiu em 09/12/2026: na regra simples o campo não existe mais; na anterior, segue como antes)
+    NEEDS = %w[limites sem_custo prejuizo catalogo].freeze
+    # Situações em que "Ciente, nada a ser feito" vale: revisão e prejuízo em qualquer oferta.
+    DISMISSABLE = %w[para_revisar minima_inalcancavel].freeze
+
+    def attach_needs!(rows)
+      alerts = @account.ml_catalog_checks.where(status: "analise_manual").distinct.pluck(:item_id).to_set
+      rows.each do |r|
+        r[:catalog_alert] = alerts.include?(r[:item_id])
+        key = r[:status][:key]
+        quiet = r[:manual] || r[:review_dismissed]
+        r[:needs] = [
+          ("limites" if key == "para_revisar" && !quiet),
+          ("sem_custo" if key == "sem_custo"),
+          ("prejuizo" if key == "minima_inalcancavel" && r.dig(:unreachable, :loss) && !quiet),
+          # catálogo para análise: "Ciente" vale também aqui (09/12/2026), enquanto durar a mesma promoção
+          ("catalogo" if r[:catalog_alert] && !r[:review_dismissed])
+        ].compact
+      end
+    end
+
+    # A marca "Ciente" sai quando o anúncio muda de promoção (a nova pode voltar a pedir atenção). Marca antiga (sem a
+    # promoção guardada) sai quando o anúncio deixa a revisão, como antes.
     def expire_review_dismissals!(rows)
-      gone = rows.select { |r| r[:review_dismissed] && r[:status][:key] != "para_revisar" }.map { |r| r[:item_id] }
+      settings = @account.ml_promotion_settings.where(item_id: rows.map { |r| r[:item_id] }).where.not(review_dismissed_at: nil)
+                         .pluck(:item_id, :review_dismissed_promo).to_h
+      gone = rows.select do |r|
+        next false unless settings.key?(r[:item_id])
+
+        promo = settings[r[:item_id]]
+        promo ? promo != r[:promo_key] : !DISMISSABLE.include?(r[:status][:key])
+      end.map { |r| r[:item_id] }
       return if gone.empty?
 
-      @account.ml_promotion_settings.where(item_id: gone).update_all(review_dismissed_at: nil, review_dismissed_by_id: nil)
+      @account.ml_promotion_settings.where(item_id: gone).update_all(review_dismissed_at: nil, review_dismissed_by_id: nil, review_dismissed_promo: nil)
       rows.each { |r| r[:review_dismissed] = false if gone.include?(r[:item_id]) }
     end
 
     def review_hidden?(r) = r[:manual] || r[:review_dismissed]
+
+    # Filtro "Ciente": marcados em revisão, prejuízo ou catálogo para análise (e não "não automatizados").
+    def dismissed_view?(r)
+      r[:review_dismissed] && !r[:manual] && (DISMISSABLE.include?(r[:status][:key]) || r[:catalog_alert])
+    end
 
     def review_round_value(r)
       list = r[:group] ? Array(r[:children]) : [ r ]

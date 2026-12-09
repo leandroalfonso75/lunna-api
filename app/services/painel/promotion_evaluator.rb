@@ -27,6 +27,15 @@
 #   de hoje (como antes). Assim as reduções somadas da automação nunca passam da tolerância abaixo da referência.
 #   Fora dos limites (abaixo da mínima, acima da máxima), não há trava: a regra manda mudar.
 # - Cupom e desconto no Pix (BANK) somam ao preço e não entram na escolha.
+#
+# Regra "nova" (`engine`, companies.promo_engine; pedido do usuário em 09/12/2026):
+# - sem trava de lucro e sem tolerância: o alvo (mínima ou máxima) decide sozinho;
+# - enquanto a promoção atual vale, só troca ou ajusta se BAIXAR o preço de venda (e couber nos limites); o que subiria
+#   o preço espera a atual acabar (a permissão de aumento não vale nesta regra);
+# - melhor oferta: descarta as dominadas (outra dá lucro igual ou maior, em reais sem centavos, com preço igual ou menor)
+#   e fica a mais perto do alvo pelo lucro por unidade em reais, sem os centavos (R$ 7,10 e R$ 7,90 empatam); no
+#   empate, o menor preço (é aí que a oferta com parte do ML, o rebate, ganha); depois a atual, a que já começou e a que
+#   termina mais tarde. Campanhas do ML primeiro; o desconto próprio só quando nenhuma delas cabe.
 module Painel
   class PromotionEvaluator
     PRICE_TYPES = %w[SELLER_CAMPAIGN DEAL PRICE_DISCOUNT LIGHTNING SMART SMART_LIGHTNING PRICE_MATCHING DOD
@@ -43,9 +52,10 @@ module Painel
     # basis: "after_ads" | "before_ads" (qual lucro vale para os limites); target: "min" | "max".
     Rules = Struct.new(:min_pct, :max_pct, :min_price, :max_price, :tax_pct, :fixed_pct, :ads_unit, :price_cap, :current_price,
                        :allow_margin_drop, :margin_drop_tol, :basis, :target, :allow_increase, :allow_lightning, :drop_ref_pct,
-                       keyword_init: true) do
+                       :engine, :max_discount_pct, keyword_init: true) do
       def before_ads? = basis.to_s == "before_ads"
       def target_max? = target.to_s == "max"
+      def nova? = engine.to_s == "nova"
     end
 
     # Oferta relâmpago (cerca de 12 horas): só com autorização da empresa.
@@ -84,7 +94,12 @@ module Painel
     end
 
     # A situação de hoje (promoção atual ou, sem ela, o preço do anúncio) está dentro dos limites?
-    def baseline_valid? = !@guard.nil?
+    def baseline_valid? = @baseline_ok == true
+
+    def nova? = @rules.nova?
+
+    # Lucro por unidade (na base dos limites) em reais inteiros, sem os centavos: a régua da regra nova.
+    def reais(e) = rule_profit(e).to_f.floor
 
     # A margem que vale para os limites (antes ou pós Ads), de um resultado.
     def rule_margin(e) = @rules.before_ads? ? e[:margin_before_ads_pct] : e[:margin_pct]
@@ -104,7 +119,26 @@ module Painel
       # empate: a atual, depois a que já começou (troca na hora), depois a que termina mais tarde
       later = ->(e) { e[:offer].start_date.present? && e[:offer].start_date > Time.current ? 1 : 0 }
       sign = @rules.target_max? ? -1 : 1
-      (ml.presence || eligible).min_by { |e| [ sign * rule_margin(e).round(2), -tie_rank(e), later.(e), -e[:offer].finish_date.to_i ] }
+      pool = ml.presence || eligible
+      if nova?
+        return undominated(pool).min_by { |e| [ sign * reais(e), e[:price].to_f.round(2), -tie_rank(e), later.(e), -e[:offer].finish_date.to_i ] }
+      end
+
+      pool.min_by { |e| [ sign * rule_margin(e).round(2), -tie_rank(e), later.(e), -e[:offer].finish_date.to_i ] }
+    end
+
+    # Regra nova: tira a oferta que outra supera nos dois sentidos (lucro em reais igual ou maior e preço igual ou menor,
+    # com ao menos um dos dois melhor). Ex.: alvo na mínima, campanha a R$ 93 com R$ 8 de lucro perde para a oferta
+    # com parte do ML a R$ 91 com R$ 9.
+    def undominated(pool)
+      pool.reject do |e|
+        pool.any? do |f|
+          next false if f.equal?(e)
+
+          f[:price].to_f <= e[:price].to_f + 0.005 && reais(f) >= reais(e) &&
+            (f[:price].to_f < e[:price].to_f - 0.005 || reais(f) > reais(e))
+        end
+      end
     end
 
     def tie_rank(e)
@@ -158,7 +192,12 @@ module Painel
       evaluated = candidates.map { |o| evaluate_offer(o, relaxed: true) }.select { |e| e[:valid] }
       ml = evaluated.reject { |e| e[:offer].promotion_type == "PRICE_DISCOUNT" }
       sign = @rules.target_max? ? -1 : 1
-      (ml.presence || evaluated).min_by { |e| [ sign * rule_margin(e).round(2), e[:soft_reason] ? 1 : 0, -e[:offer].finish_date.to_i ] }
+      pool = ml.presence || evaluated
+      if nova? # aplicável já (baixa o preço) antes da que só vale quando a atual acabar
+        return undominated(pool).min_by { |e| [ e[:soft_reason] ? 1 : 0, sign * reais(e), e[:price].to_f.round(2), -e[:offer].finish_date.to_i ] }
+      end
+
+      pool.min_by { |e| [ sign * rule_margin(e).round(2), e[:soft_reason] ? 1 : 0, -e[:offer].finish_date.to_i ] }
     end
 
     # Mínima inalcançável (pedido do usuário em 15/11/2026): nem o preço cheio, sem promoção, atinge a margem mínima. A regra
@@ -168,6 +207,18 @@ module Painel
 
       full = base((@rules.price_cap || @rules.current_price).to_f)
       !full.nil? && rule_margin(full) < @rules.min_pct - 0.0101
+    end
+
+    # O preço cheio, sem promoção, cabe nos limites (margem ou valor)?
+    def full_price_fits?
+      full = base((@rules.price_cap || @rules.current_price).to_f)
+      !full.nil? && limit_reason(full).nil?
+    end
+
+    # A regra que o preço cheio fere (nil se cabe ou sem custo).
+    def full_price_reason
+      full = base((@rules.price_cap || @rules.current_price).to_f)
+      full && limit_reason(full)
     end
 
     def full_price_margin
@@ -188,6 +239,7 @@ module Painel
 
     # Para a tela: referência, margem de hoje e quanto da tolerância já foi usado (nil sem redução permitida ou sem trava).
     def drop_info
+      return nil if nova?
       return nil unless @rules.allow_margin_drop && @guard && rule_margin(@guard)
 
       today = rule_margin(@guard).to_f
@@ -209,6 +261,7 @@ module Painel
       return "abaixo do valor mínimo" if @rules.min_price && price < @rules.min_price.to_f - 0.005
       return "acima do valor máximo" if @rules.max_price && price > @rules.max_price.to_f + 0.005
       return "acima do preço cheio do anúncio" if @rules.price_cap && price > @rules.price_cap.to_f + 0.005
+      return "desconto acima do teto de #{format('%g', @rules.max_discount_pct.to_f)}%" if (floor = discount_floor) && price < floor - 0.005
 
       nil
     end
@@ -217,8 +270,12 @@ module Painel
     def increase_reason(price)
       # promoção atual sem preço lido do ML (acontece logo após uma troca): não dá para comparar; não barra (05/11/2026,
       # o format com nil derrubou a rotina inteira das 01:00)
-      return nil if @rules.allow_increase || @current.nil? || @current[:price].nil?
+      return nil if (@rules.allow_increase && !nova?) || @current.nil? || @current[:price].nil?
       return nil if price <= @current[:price].to_f + 0.005
+
+      if nova?
+        return format("aumentaria o preço de R$ %.2f para R$ %.2f (enquanto a promoção atual vale, só troca se baixar o preço)", @current[:price].to_f, price.to_f).tr(".", ",")
+      end
 
       format("aumentaria o preço de R$ %.2f para R$ %.2f (aumento não permitido enquanto a promoção atual não acabar)", @current[:price].to_f, price.to_f).tr(".", ",")
     end
@@ -231,7 +288,9 @@ module Painel
       elsif @baseline then limit_reason(@baseline).nil?
       else false
       end
-      @guard = ok ? @baseline : nil
+      @baseline_ok = ok ? true : false
+      # regra nova: sem trava de lucro (o alvo decide); a de sempre trava quando hoje está dentro dos limites
+      @guard = ok && !nova? ? @baseline : nil
     end
 
     # Trava de lucro: sem permissão, nenhuma troca pode reduzir o lucro por unidade; com permissão, a margem pode cair
@@ -286,7 +345,7 @@ module Painel
       return (offer.price || offer.max_price)&.to_f unless offer.flexible?
 
       high = [ offer.max_price.to_f, @rules.max_price&.to_f, @rules.price_cap&.to_f ].compact.min
-      high = [ high, @current[:price].to_f ].min if !@rules.allow_increase && @current && !relaxed
+      high = [ high, @current[:price].to_f ].min if (!@rules.allow_increase || nova?) && @current && !relaxed
       if @rules.max_pct && (top = price_for_margin(@rules.max_pct, offer))
         high = [ high, top.floor(2) ].min
       end
@@ -295,7 +354,7 @@ module Painel
       high = [ high, credible ].min if FLASH_TYPES.include?(offer.promotion_type) && credible.positive?
       return nil unless high.positive?
 
-      floors = [ offer.min_price.to_f, @rules.min_price.to_f ]
+      floors = [ offer.min_price.to_f, @rules.min_price.to_f, discount_floor.to_f ]
       floors << price_for_margin(@rules.min_pct, offer) if @rules.min_pct
       if @guard && !relaxed
         floors << if @rules.allow_margin_drop
@@ -309,6 +368,13 @@ module Painel
       low += 0.01 if @rules.min_pct && low <= high && rule_margin(economics(low, offer)) < @rules.min_pct
       chosen = @rules.target_max? ? high : [ low, high ].min
       [ chosen, offer.min_price.to_f ].max.round(2)
+    end
+
+    # Teto de desconto (Configurações › Promoções): o menor preço permitido = preço cheio × (1 − teto).
+    def discount_floor
+      return nil unless @rules.max_discount_pct.to_f.positive? && @rules.price_cap.to_f.positive?
+
+      (@rules.price_cap.to_f * (1 - @rules.max_discount_pct.to_f / 100.0)).ceil(2)
     end
 
     # Ads que entra na conta dos limites (zero quando a base é o lucro antes do Ads).
