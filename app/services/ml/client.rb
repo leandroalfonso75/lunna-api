@@ -16,6 +16,15 @@ module Ml
     end
 
     class NotFound < Error; end
+    # Escrita de promoções desligada neste ambiente (LUNNA_ML_PROMO_WRITES=off, ex.: o Lunna local enquanto a
+    # produção aplica de verdade na mesma conta): nada é enviado ao Mercado Livre.
+    class PromoWritesBlocked < Error; end
+
+    PROMO_WRITES_BLOCKED_MESSAGE = "simulado: este ambiente não grava promoções no Mercado Livre (LUNNA_ML_PROMO_WRITES=off)"
+
+    def self.promo_writes_blocked?
+      ENV["LUNNA_ML_PROMO_WRITES"].to_s.strip.downcase == "off"
+    end
 
     BASE_URL = "https://api.mercadolibre.com"
     OPEN_TIMEOUT = 5
@@ -105,6 +114,7 @@ module Ml
 
     # Entra numa promoção (corpo conforme o tipo: promotion_id, promotion_type, deal_price ou offer_id…).
     def join_promotion(item_id, body)
+      guard_promo_write!("/seller-promotions/items/#{item_id}")
       write(:post, "/seller-promotions/items/#{item_id}", { app_version: "v2" }, body)
     end
 
@@ -216,6 +226,7 @@ module Ml
     # Sai de uma promoção do anúncio.
     def leave_promotion(item_id, promotion_type:, promotion_id: nil, offer_id: nil)
       params = { app_version: "v2", promotion_type: promotion_type, promotion_id: promotion_id, offer_id: offer_id }.compact
+      guard_promo_write!("/seller-promotions/items/#{item_id}")
       write(:delete, "/seller-promotions/items/#{item_id}", params)
     end
 
@@ -480,6 +491,10 @@ module Ml
     # 409 em leitura = "internal capacity constraints" (Central de Promoções sob carga): vale tentar de novo.
     def retryable?(status)
       status == 429 || status == 409 || status >= 500
+    end
+
+    def guard_promo_write!(path)
+      raise PromoWritesBlocked.new(status: nil, path: path, body: PROMO_WRITES_BLOCKED_MESSAGE) if self.class.promo_writes_blocked?
     end
 
     # Escrita: uma tentativa só (repetir poderia aplicar duas vezes); a resposta vazia vira {}.

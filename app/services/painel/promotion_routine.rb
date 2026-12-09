@@ -44,6 +44,7 @@ module Painel
     end
 
     def lost_check
+      return nil if Ml::Client.promo_writes_blocked? # sem escrita neste ambiente: a checagem de hora em hora só aplicaria
       MlPromotionRun.close_stale!(@account)
       return nil unless @account.promotions_synced_at.present? && @account.promotions_synced_at > LOST_FRESH_DATA.ago
 
@@ -79,7 +80,8 @@ module Painel
 
     def initialize(account, mode, trigger, user)
       @account = account
-      @mode = mode
+      # sem escrita de promoções neste ambiente (Ml::Client.promo_writes_blocked?): toda rodada é simulação
+      @mode = Ml::Client.promo_writes_blocked? ? "simulation" : mode
       @trigger = trigger
       @user = user
     end
