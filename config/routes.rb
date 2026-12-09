@@ -174,6 +174,7 @@ Rails.application.routes.draw do
     patch "promotions/items/:item_id/review_dismissed", to: "promotions#update_review_dismissed"
     post "promotions/items/:item_id/apply", to: "promotions#apply"
     post "promotions/items/:item_id/leave", to: "promotions#leave"
+    post "promotions/items/:item_id/cost_resolved", to: "promotions#cost_resolved"
     post "promotions/apply_best", to: "promotions#apply_best"
     get "promotions/actions", to: "promotions#actions"
     get "promotions/overview", to: "promotions#overview"

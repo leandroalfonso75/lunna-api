@@ -78,11 +78,13 @@ module Painel
 
     # "Ciente, nada a ser feito" em "Para revisar" (pedido do usuário em 18/11/2026): tira o anúncio da guia e da contagem
     # (dismissed: false desfaz). A marca some sozinha quando o anúncio sai de "Para revisar" (PromotionsQuery).
-    def set_review_dismissed(account, item_id, dismissed, user)
+    # promo: a promoção em que o anúncio está agora (PromotionsQuery.promo_key); a marca vale só enquanto ela durar.
+    def set_review_dismissed(account, item_id, dismissed, user, promo: nil)
       item = account.ml_items.find(item_id)
       setting = account.ml_promotion_settings.find_or_initialize_by(item_id: item.item_id)
       setting.sku ||= item.sku
-      setting.update!(review_dismissed_at: dismissed ? Time.current : nil, review_dismissed_by: dismissed ? user : nil)
+      setting.update!(review_dismissed_at: dismissed ? Time.current : nil, review_dismissed_by: dismissed ? user : nil,
+                      review_dismissed_promo: dismissed ? promo : nil)
       # "Ciente" é decisão manual: renova a referência da redução de margem (vale a margem de hoje)
       PromotionDropRef.renew!(account, item.item_id, source: "manual", user: user, note: "ciente, nada a ser feito") if dismissed
       setting

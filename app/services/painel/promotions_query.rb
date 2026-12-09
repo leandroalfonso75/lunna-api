@@ -58,11 +58,15 @@ module Painel
       rows = build_rows(items_scope.to_a)
       expire_review_dismissals!(rows)
       attach_review_rounds!(rows)
+      attach_needs!(rows)
       # "Para revisar" não conta os anúncios marcados para não automatizar (quem não automatiza não precisa revisar) nem
       # os marcados "Ciente, nada a ser feito"
       counts = STATUSES.keys.index_with { |k| rows.count { |r| r[:status][:key] == k && !(k == "para_revisar" && review_hidden?(r)) } }
       counts["nao_automatizados"] = rows.count { |r| r[:manual] }
-      counts["revisar_ciente"] = rows.count { |r| r[:status][:key] == "para_revisar" && r[:review_dismissed] && !r[:manual] }
+      counts["revisar_ciente"] = rows.count { |r| DISMISSABLE.include?(r[:status][:key]) && r[:review_dismissed] && !r[:manual] }
+      # "Precisa de você" (aba Resumo, contador da guia, filtro e selos): uma fonte só, `row[:needs]` (09/12/2026)
+      counts["precisa_voce"] = rows.count { |r| r[:needs].any? }
+      NEEDS.each { |k| counts["precisa_#{k}"] = rows.count { |r| r[:needs].include?(k) } }
       counts["catalogo"] = rows.count { |r| r[:catalog] }
       counts["catalogo_perdendo"] = rows.count { |r| r.dig(:catalog_info, :state) == "perdendo" }
       top = group_rows(rows)
@@ -396,8 +400,11 @@ module Painel
         notes: setting&.rules_note.presence,
         # "não automatizar promoções neste anúncio": a rotina e o lote não mexem; a melhor oferta segue sugerida
         manual: setting.present? && !setting.automation_enabled,
-        # "Ciente, nada a ser feito" (18/11/2026): fora da guia "Para revisar" enquanto o anúncio seguir nela
-        review_dismissed: setting&.review_dismissed_at.present? || false
+        # "Ciente, nada a ser feito" (18/11/2026): fora de "Precisa de você" enquanto o anúncio seguir na mesma promoção
+        # (09/12/2026; marcas antigas, sem promoção guardada, valem enquanto seguir em revisão)
+        promo_key: self.class.promo_key(current),
+        review_dismissed: setting&.review_dismissed_at.present? &&
+          (setting.review_dismissed_promo.nil? || setting.review_dismissed_promo == self.class.promo_key(current)) || false
       }
       [ row, evaluated ]
     end
@@ -577,11 +584,14 @@ module Painel
         full_price: rows.count { |r| r[:status][:key] == "preco_cheio" },
         # o que só o usuário resolve (aba Resumo, 09/12/2026): custo, revisão de verdade, prejuízo em qualquer oferta e
         # regra escrita em texto (a rotina não lê; vira limite com data)
+        # mesma fonte do filtro "Precisa de você" e dos selos (row[:needs]); total = anúncios distintos
         needs_you: {
-          no_cost: rows.count { |r| r[:status][:key] == "sem_custo" },
-          review: rows.count { |r| r[:status][:key] == "para_revisar" && !review_hidden?(r) },
-          loss: rows.count { |r| r[:status][:key] == "minima_inalcancavel" && r.dig(:unreachable, :loss) },
-          text_rules: rows.count { |r| r[:notes].present? && !r.dig(:settings, :temp_limit, :active) }
+          total: rows.count { |r| Array(r[:needs]).any? },
+          review: rows.count { |r| Array(r[:needs]).include?("limites") },
+          no_cost: rows.count { |r| Array(r[:needs]).include?("sem_custo") },
+          loss: rows.count { |r| Array(r[:needs]).include?("prejuizo") },
+          text_rules: rows.count { |r| Array(r[:needs]).include?("regra_texto") },
+          catalog: rows.count { |r| Array(r[:needs]).include?("catalogo") }
         }
       }
     end
@@ -632,6 +642,7 @@ module Painel
 
     # Filtra por anúncio: um grupo fica quando algum anúncio dele passa, e só com esses anúncios dentro.
     def filter(rows)
+      need = @params[:status].to_s.start_with?("precisa_") ? @params[:status].to_s.delete_prefix("precisa_") : nil
       manual_only = @params[:status].to_s == "nao_automatizados"
       catalog_only = @params[:status].to_s == "catalogo"
       # "Ciente, nada a ser feito": a guia própria lista os dispensados de "Para revisar" (para desfazer)
@@ -640,9 +651,11 @@ module Painel
       promo_ids = @params[:promotion_id].present? ? @account.ml_promotion_offers.where(promotion_id: @params[:promotion_id]).pluck(:item_id).to_set : nil
       q = @params[:q].to_s.strip.downcase.presence
       keep = lambda do |r|
+        (need.nil? || (need == "voce" ? Array(r[:needs]).any? : Array(r[:needs]).include?(need))) &&
         (!manual_only || r[:manual]) && (!catalog_only || r[:catalog]) &&
-          (status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
-          (status != "para_revisar" || (dismissed_only ? r[:review_dismissed] : !r[:review_dismissed])) &&
+          (dismissed_only ? (DISMISSABLE.include?(r[:status][:key]) && r[:review_dismissed] && !r[:manual]) :
+            ((status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
+             (status != "para_revisar" || !r[:review_dismissed]))) &&
           (promo_ids.nil? || promo_ids.include?(r[:item_id])) &&
           (q.nil? || [ r[:item_id], r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) })
       end
@@ -651,7 +664,7 @@ module Painel
         next (keep.call(r) ? r : nil) unless r[:group]
 
         kids = r[:children].select { |c| keep.call(c) }
-        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only
+        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only && need.nil?
         next nil if kids.empty?
 
         r.merge(children: kids, matched: kids.size)
@@ -722,11 +735,48 @@ module Painel
     # Valor de ordenação: data da rodada; quem entrou depois da última rodada é o mais recente de todos.
     # "Ciente, nada a ser feito" vale enquanto o anúncio estiver em "Para revisar": quando ele sai (aplicou uma oferta que
     # cabe, mudou o limite, programou a troca…), a marca é apagada e, se voltar a precisar de revisão, ele reaparece.
+    # A promoção em que o anúncio está (tipo:id:fim), para o "Ciente" valer só enquanto ela durar.
+    def self.promo_key(current)
+      return "sem_promocao" unless current
+
+      o = current[:offer]
+      [ o.promotion_type, o.promotion_id, o.finish_date&.to_i ].join(":")
+    end
+
+    # Tipos de "Precisa de você" (o que só o usuário resolve), na ordem do Resumo.
+    NEEDS = %w[limites sem_custo prejuizo regra_texto catalogo].freeze
+    # Situações em que "Ciente, nada a ser feito" vale: revisão e prejuízo em qualquer oferta.
+    DISMISSABLE = %w[para_revisar minima_inalcancavel].freeze
+
+    def attach_needs!(rows)
+      alerts = @account.ml_catalog_checks.where(status: "analise_manual").distinct.pluck(:item_id).to_set
+      rows.each do |r|
+        key = r[:status][:key]
+        quiet = r[:manual] || r[:review_dismissed]
+        r[:needs] = [
+          ("limites" if key == "para_revisar" && !quiet),
+          ("sem_custo" if key == "sem_custo"),
+          ("prejuizo" if key == "minima_inalcancavel" && r.dig(:unreachable, :loss) && !quiet),
+          ("regra_texto" if r[:notes].present? && !r.dig(:settings, :temp_limit, :active)),
+          ("catalogo" if alerts.include?(r[:item_id]))
+        ].compact
+      end
+    end
+
+    # A marca "Ciente" sai quando o anúncio muda de promoção (a nova pode voltar a pedir atenção). Marca antiga (sem a
+    # promoção guardada) sai quando o anúncio deixa a revisão, como antes.
     def expire_review_dismissals!(rows)
-      gone = rows.select { |r| r[:review_dismissed] && r[:status][:key] != "para_revisar" }.map { |r| r[:item_id] }
+      settings = @account.ml_promotion_settings.where(item_id: rows.map { |r| r[:item_id] }).where.not(review_dismissed_at: nil)
+                         .pluck(:item_id, :review_dismissed_promo).to_h
+      gone = rows.select do |r|
+        next false unless settings.key?(r[:item_id])
+
+        promo = settings[r[:item_id]]
+        promo ? promo != r[:promo_key] : !DISMISSABLE.include?(r[:status][:key])
+      end.map { |r| r[:item_id] }
       return if gone.empty?
 
-      @account.ml_promotion_settings.where(item_id: gone).update_all(review_dismissed_at: nil, review_dismissed_by_id: nil)
+      @account.ml_promotion_settings.where(item_id: gone).update_all(review_dismissed_at: nil, review_dismissed_by_id: nil, review_dismissed_promo: nil)
       rows.each { |r| r[:review_dismissed] = false if gone.include?(r[:item_id]) }
     end
 

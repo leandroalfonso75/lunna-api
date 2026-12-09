@@ -54,12 +54,24 @@ class PromotionsController < ApplicationController
     render_errors([ "Anúncio não encontrado." ], status: :not_found)
   end
 
+  # also_item_ids: as outras variações do produto na mesma situação ("Aplicar a todas", 09/12/2026).
   def update_review_dismissed
     dismissed = ActiveModel::Type::Boolean.new.cast(params[:dismissed]) != false
-    Painel::PromotionSettings.set_review_dismissed(Current.account, params[:item_id], dismissed, Current.user)
-    render json: Painel::PromotionsQuery.detail(Current.account, params[:item_id])
+    ids = ([ params[:item_id] ] + Array(params[:also_item_ids]).map(&:to_s)).uniq.first(MAX_BATCH)
+    ids.each do |id|
+      promo = Painel::PromotionsQuery.promo_key(Painel::PromotionsQuery.evaluate_item(Current.account, id)[:current])
+      Painel::PromotionSettings.set_review_dismissed(Current.account, id, dismissed, Current.user, promo: promo)
+    end
+    render json: Painel::PromotionsQuery.detail(Current.account, params[:item_id]).merge(updated: ids.size)
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Anúncio não encontrado." ], status: :not_found)
+  end
+
+  # "Sem custo do produto" → "Resolvido, aplicar promoção" (09/12/2026): relê o custo e, se ele já chegou do ERP, aplica a
+  # melhor oferta pela regra (no ambiente sem escrita, só simula). also_item_ids: as outras variações na mesma situação.
+  def cost_resolved
+    ids = ([ params[:item_id] ] + Array(params[:also_item_ids]).map(&:to_s)).uniq.first(MAX_BATCH)
+    render json: { results: ids.map { |id| Painel::PromotionCostResolved.call(Current.account, id, Current.user) } }
   end
 
   def export
