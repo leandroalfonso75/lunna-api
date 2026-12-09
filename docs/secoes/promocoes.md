@@ -369,3 +369,10 @@ registrarem "simulado", força a rotina para simulação e desliga a checagem de
 - **Antes de publicar em produção:** conferir se há textos em produção ainda não vencidos
   (`MlPromotionSetting.where.not(rules_note: [nil, ""])`); convertê-los em "Limite com data" e só então limpar, com ordem
   do usuário.
+
+### Ciente no catálogo e botões nos cards (09/12/2026)
+- "Ciente, nada a ser feito" vale também para **Catálogo para análise manual** (`row[:catalog_alert]`), com a mesma regra
+  (some enquanto durar a mesma promoção; filtro "Ciente" com "Voltar a mostrar"; caixa das outras variações).
+- Detalhe do anúncio: cada botão fica no card da oferta a que se refere ("Aplicar a melhor oferta" no card da melhor,
+  "Aplicar mesmo assim" no da barrada, "Aplicar a cabível" no da cabível, "Sair da promoção" no de hoje; na lista de
+  barradas e na tabela de ofertas, o botão fica junto do nome da oferta).

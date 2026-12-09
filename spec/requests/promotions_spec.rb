@@ -275,6 +275,17 @@ RSpec.describe "/api/promotions", type: :request do
     expect(setting.reload.review_dismissed_at).to be_nil
   end
 
+  it "Catálogo para análise manual também aceita Ciente e vai para o filtro Ciente" do
+    MlCatalogCheck.create!(ml_account: account, item_id: item.item_id, status: "analise_manual", message: "não ganha")
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_catalogo" }, headers: auth_headers(member)
+    expect(json["counts"]["precisa_catalogo"]).to eq(1)
+
+    patch "/api/promotions/items/#{item.item_id}/review_dismissed", params: { account_id: account.id }, headers: auth_headers(admin)
+    get "/api/promotions", params: { account_id: account.id, status: "revisar_ciente" }, headers: auth_headers(member)
+    expect(json["counts"]["precisa_catalogo"]).to eq(0)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to eq([ item.item_id ])
+  end
+
   it "Resolvido, aplicar promoção: sem custo avisa e não tenta; com custo aplica a melhor oferta" do
     OlistProduct.where(sku: "SKU-A").delete_all
     post "/api/promotions/items/#{item.item_id}/cost_resolved", params: { account_id: account.id }, headers: auth_headers(admin)

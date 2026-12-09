@@ -63,7 +63,7 @@ module Painel
       # os marcados "Ciente, nada a ser feito"
       counts = STATUSES.keys.index_with { |k| rows.count { |r| r[:status][:key] == k && !(k == "para_revisar" && review_hidden?(r)) } }
       counts["nao_automatizados"] = rows.count { |r| r[:manual] }
-      counts["revisar_ciente"] = rows.count { |r| DISMISSABLE.include?(r[:status][:key]) && r[:review_dismissed] && !r[:manual] }
+      counts["revisar_ciente"] = rows.count { |r| dismissed_view?(r) }
       # "Precisa de você" (aba Resumo, contador da guia, filtro e selos): uma fonte só, `row[:needs]` (09/12/2026)
       counts["precisa_voce"] = rows.count { |r| r[:needs].any? }
       NEEDS.each { |k| counts["precisa_#{k}"] = rows.count { |r| r[:needs].include?(k) } }
@@ -652,7 +652,7 @@ module Painel
       keep = lambda do |r|
         (need.nil? || (need == "voce" ? Array(r[:needs]).any? : Array(r[:needs]).include?(need))) &&
         (!manual_only || r[:manual]) && (!catalog_only || r[:catalog]) &&
-          (dismissed_only ? (DISMISSABLE.include?(r[:status][:key]) && r[:review_dismissed] && !r[:manual]) :
+          (dismissed_only ? dismissed_view?(r) :
             ((status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
              (status != "para_revisar" || !r[:review_dismissed]))) &&
           (promo_ids.nil? || promo_ids.include?(r[:item_id])) &&
@@ -751,13 +751,15 @@ module Painel
     def attach_needs!(rows)
       alerts = @account.ml_catalog_checks.where(status: "analise_manual").distinct.pluck(:item_id).to_set
       rows.each do |r|
+        r[:catalog_alert] = alerts.include?(r[:item_id])
         key = r[:status][:key]
         quiet = r[:manual] || r[:review_dismissed]
         r[:needs] = [
           ("limites" if key == "para_revisar" && !quiet),
           ("sem_custo" if key == "sem_custo"),
           ("prejuizo" if key == "minima_inalcancavel" && r.dig(:unreachable, :loss) && !quiet),
-          ("catalogo" if alerts.include?(r[:item_id]))
+          # catálogo para análise: "Ciente" vale também aqui (09/12/2026), enquanto durar a mesma promoção
+          ("catalogo" if r[:catalog_alert] && !r[:review_dismissed])
         ].compact
       end
     end
@@ -780,6 +782,11 @@ module Painel
     end
 
     def review_hidden?(r) = r[:manual] || r[:review_dismissed]
+
+    # Filtro "Ciente": marcados em revisão, prejuízo ou catálogo para análise (e não "não automatizados").
+    def dismissed_view?(r)
+      r[:review_dismissed] && !r[:manual] && (DISMISSABLE.include?(r[:status][:key]) || r[:catalog_alert])
+    end
 
     def review_round_value(r)
       list = r[:group] ? Array(r[:children]) : [ r ]
