@@ -358,3 +358,14 @@ registrarem "simulado", força a rotina para simulação e desliga a checagem de
   confirmar que o custo leva até 3 minutos para chegar do ERP.
 - **Outras variações:** Ciente, Voltar a mostrar e Resolvido abrem a caixa "Só este / Aplicar a todas (N)" com as
   variações do mesmo produto na mesma situação (`also_item_ids` nos dois endpoints).
+
+### Regras em texto livre retiradas da regra simples (09/12/2026, decisão do usuário)
+- Na regra simples o campo "Regras específicas deste anúncio · texto livre" saiu da tela, o selo "Regra em texto" e o tipo
+  `regra_texto` de "Precisa de você" também; a rotina não pula mais anúncio por causa do texto (`PromotionRoutine#text_rule?`
+  só vale na regra anterior). O "Limite com data" faz esse papel.
+- A coluna `ml_promotion_settings.rules_note` fica **sem uso na regra simples** (não apagada; a regra anterior ainda a usa).
+- No banco local, os 26 textos (todos vencidos em 07/12/2026) foram apagados; cópia em
+  `relatorios/promocoes-simples/regras-texto-apagadas.csv` (pasta do projeto, fora do git).
+- **Antes de publicar em produção:** conferir se há textos em produção ainda não vencidos
+  (`MlPromotionSetting.where.not(rules_note: [nil, ""])`); convertê-los em "Limite com data" e só então limpar, com ordem
+  do usuário.

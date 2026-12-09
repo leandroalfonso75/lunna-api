@@ -243,17 +243,18 @@ RSpec.describe "/api/promotions", type: :request do
 
   it "Precisa de você: uma fonte só para o Resumo, o contador e os filtros por tipo" do
     company.update!(min_margin_pct: 24)
+    # regra em texto antiga não pede mais nada (o campo saiu da tela da regra simples, 09/12/2026)
     MlPromotionSetting.create!(ml_account: account, item_id: sibling.item_id, rules_note: "até 07/12 margem 5")
     get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
     needs = json["summary"]["needs_you"]
     expect(json["counts"]["precisa_voce"]).to eq(needs["total"])
     expect(json["counts"]["precisa_limites"]).to eq(needs["review"])
-    expect(json["counts"]["precisa_regra_texto"]).to eq(1)
+    expect(json["counts"]).not_to have_key("precisa_regra_texto")
 
-    get "/api/promotions", params: { account_id: account.id, status: "precisa_regra_texto" }, headers: auth_headers(member)
-    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to eq([ sibling.item_id ])
+    get "/api/promotions", params: { account_id: account.id, status: "precisa_limites" }, headers: auth_headers(member)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to include(item.item_id)
     get "/api/promotions", params: { account_id: account.id, status: "precisa_voce" }, headers: auth_headers(member)
-    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to include(item.item_id, sibling.item_id)
+    expect(json["items"].flat_map { |r| r["children"] || [ r ] }.map { |r| r["item_id"] }).to include(item.item_id)
   end
 
   it "Ciente vale enquanto o anúncio seguir na mesma promoção, e leva às outras variações pedidas" do

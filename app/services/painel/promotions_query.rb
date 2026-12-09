@@ -590,7 +590,6 @@ module Painel
           review: rows.count { |r| Array(r[:needs]).include?("limites") },
           no_cost: rows.count { |r| Array(r[:needs]).include?("sem_custo") },
           loss: rows.count { |r| Array(r[:needs]).include?("prejuizo") },
-          text_rules: rows.count { |r| Array(r[:needs]).include?("regra_texto") },
           catalog: rows.count { |r| Array(r[:needs]).include?("catalogo") }
         }
       }
@@ -744,7 +743,8 @@ module Painel
     end
 
     # Tipos de "Precisa de você" (o que só o usuário resolve), na ordem do Resumo.
-    NEEDS = %w[limites sem_custo prejuizo regra_texto catalogo].freeze
+    # (a regra em texto saiu em 09/12/2026: na regra simples o campo não existe mais; na anterior, segue como antes)
+    NEEDS = %w[limites sem_custo prejuizo catalogo].freeze
     # Situações em que "Ciente, nada a ser feito" vale: revisão e prejuízo em qualquer oferta.
     DISMISSABLE = %w[para_revisar minima_inalcancavel].freeze
 
@@ -757,7 +757,6 @@ module Painel
           ("limites" if key == "para_revisar" && !quiet),
           ("sem_custo" if key == "sem_custo"),
           ("prejuizo" if key == "minima_inalcancavel" && r.dig(:unreachable, :loss) && !quiet),
-          ("regra_texto" if r[:notes].present? && !r.dig(:settings, :temp_limit, :active)),
           ("catalogo" if alerts.include?(r[:item_id]))
         ].compact
       end

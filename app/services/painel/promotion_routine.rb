@@ -146,7 +146,7 @@ module Painel
       end
       if %w[para_revisar programado].include?(status) # programado: a troca já marcada é conferida de novo em fitting
         fit = fitting_for(ev)
-        return fitting(run, ev, fit) if fit && setting&.rules_note.blank?
+        return fitting(run, ev, fit) if fit && !text_rule?(ev)
         if fit.nil? && ev[:evaluator]&.nova? && ev[:evaluator].full_price_fits?
           return skip(run, ev, "sem_mudanca", full_price_note(ev))
         end
@@ -159,7 +159,7 @@ module Painel
       return unreachable(run, ev, setting) if status == "minima_inalcancavel"
       return skip(run, ev, "sem_mudanca", full_price_note(ev)) if status == "preco_cheio"
       return "sem_mudanca" unless ACT_ON.include?(status) && ev[:best] && !ev[:best][:as_is]
-      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if setting&.rules_note.present?
+      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if text_rule?(ev)
 
       target, why = routine_target(ev)
       return skip(run, ev, "sem_mudanca", why) unless target
@@ -289,7 +289,7 @@ module Painel
 
     def renew_own_discount(run, ev)
       return false unless ev[:evaluator]&.nova? && @account.company.promo_renew_own_discount
-      return false if ev[:setting] && (!ev[:setting].automation_enabled || ev[:setting].rules_note.present?)
+      return false if ev[:setting] && !ev[:setting].automation_enabled
       return false if ev[:item].catalog_listing && !@account.company.promo_include_catalog
 
       cur = ev[:current]
@@ -310,6 +310,12 @@ module Painel
 
     INCREASE_PREFIX = "aumentaria o preço".freeze
 
+    # Regra em texto livre do anúncio (`ml_promotion_settings.rules_note`): a regra anterior pula o anúncio (a rotina não
+    # lê texto). Na regra simples o campo saiu da tela e não vale mais (09/12/2026): o "Limite com data" faz esse papel.
+    def text_rule?(ev)
+      ev[:setting]&.rules_note.present? && !ev[:evaluator]&.nova?
+    end
+
     # Regra nova: nenhuma oferta cabe e o preço cheio cabe nos limites. Não há o que fazer agora (só troca antes do fim se
     # baixar o preço): sem promoção já está certo; com a atual, volta ao preço cheio quando ela acabar.
     def full_price_note(ev)
@@ -325,7 +331,7 @@ module Painel
     # perto da mínima (a de maior margem); se ela só subiria o preço com a promoção atual valendo, programa para o fim da
     # atual. Prejuízo em qualquer oferta (margem <= 0): fica como está.
     def unreachable(run, ev, setting)
-      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if setting&.rules_note.present?
+      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if text_rule?(ev)
 
       closest = ev[:evaluator]&.closest_to_min((ev[:evaluated] || []).map { |e| e[:offer] })
       return skip(run, ev, "inalcancavel", "mínima inalcançável e nenhuma oferta disponível") if closest.nil?
