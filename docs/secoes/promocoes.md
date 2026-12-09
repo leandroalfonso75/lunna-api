@@ -322,3 +322,22 @@ da última vez nesse preço). Vale para todos os anúncios (regra do usuário). 
   Histórico. Agora a ação vem de `request.request_parameters["action"]`. Atenção: ajustar o preço de um desconto próprio
   é sair e entrar de novo; o ML às vezes responde "No candidates found" por alguns minutos depois da saída (o anúncio
   fica no preço cheio até a nova tentativa).
+
+## Regra nova e tela simples (09/12/2026, pedido do usuário)
+
+Escolhida em Configurações › Promoções ("Regra de escolha da promoção": Simples ou Anterior; `companies.promo_engine`,
+começa em "atual" em todas as empresas). Com a regra nova (`Painel::PromotionEvaluator`, `rules.nova?`):
+- sem trava de lucro e sem tolerância (o alvo decide); a permissão de aumento não vale: enquanto a promoção atual vale, só
+  troca ou ajusta se BAIXAR o preço e couber nos limites; o que subiria o preço espera a atual acabar;
+- melhor oferta: descarta as dominadas (lucro igual ou maior com preço igual ou menor), depois a mais perto do alvo pelo
+  lucro por unidade em reais sem os centavos; empate → menor preço; campanhas do ML primeiro, desconto próprio por último;
+- a rotina também ajusta o preço da atual e vai para o desconto próprio quando nenhuma campanha cabe;
+- "Fica no preço cheio" (`preco_cheio`): nenhuma oferta cabe e o preço cheio cabe nos limites → nada a fazer;
+- opções novas: limites do produto valem para variações e SKU (`promo_limits_follow_product`, `only_this` = exceção),
+  limite com data por anúncio (`ml_promotion_settings.temp_*`), teto de desconto (`promo_max_discount_pct`), renovar o
+  desconto próprio (`promo_renew_own_discount`: a rotina programa a escolha para 5 min depois do fim dele);
+- tela: `PromocoesSimples` (Resumo, Anúncios, Histórico), `GET /api/promotions/overview`, `summary.needs_you`;
+- comparação: `Painel::PromotionEngineCompare` (rotina em simulação nas duas regras, transação desfeita).
+
+Trava de escrita por ambiente: `LUNNA_ML_PROMO_WRITES=off` (no local, desde 09/12/2026) faz entrar/sair/trocar/programar só
+registrarem "simulado", força a rotina para simulação e desliga a checagem de hora em hora (`Ml::Client.promo_writes_blocked?`).
