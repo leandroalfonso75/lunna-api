@@ -81,7 +81,9 @@ module Painel
                       routine_mode: @company.promo_routine_mode, schedule_hour: @company.promo_schedule_hour,
                       schedule_days: @company.promo_schedule_days, margin_basis: @company.promo_margin_basis,
                       price_target: @company.promo_price_target, allow_price_increase: @company.promo_allow_price_increase,
-                      allow_lightning: @company.promo_allow_lightning },
+                      allow_lightning: @company.promo_allow_lightning, engine: PromotionEngine.for(@company),
+                      limits_follow_product: @company.promo_limits_follow_product, renew_own_discount: @company.promo_renew_own_discount,
+                      max_discount_pct: @company.promo_max_discount_pct&.to_f },
         catalog_alerts: catalog_alerts,
         synced_at: @account.promotions_synced_at
       }
@@ -271,10 +273,21 @@ module Painel
       items.map { |item| build_row(item, ctx[:offers][item.item_id] || [], ctx).first }
     end
 
+    # Limite temporário do anúncio (com data): vale até temp_until (inclusive, horário de Brasília); depois, os de sempre.
+    def self.temp_limit_active?(setting, today = Time.current.in_time_zone("America/Sao_Paulo").to_date)
+      setting&.temp_until.present? && setting.temp_until >= today && setting.temp_limit_mode.present?
+    end
+
     def evaluator_for(item, ctx)
       setting = ctx[:settings][item.item_id]
       ads = ctx[:ads][item.item_id]&.dig(:unit).to_f
-      limits = if setting&.limit_mode == "price"
+      limits = if self.class.temp_limit_active?(setting)
+        if setting.temp_limit_mode == "price"
+          { min_pct: nil, max_pct: nil, min_price: setting.temp_min_price&.to_f, max_price: setting.temp_max_price&.to_f }
+        else
+          { min_pct: (setting.temp_min_margin_pct || @company.min_margin_pct)&.to_f, max_pct: (setting.temp_max_margin_pct || @company.max_margin_pct)&.to_f }
+        end
+      elsif setting&.limit_mode == "price"
         { min_pct: nil, max_pct: nil, min_price: setting.min_price&.to_f, max_price: setting.max_price&.to_f }
       else
         { min_pct: (setting&.min_margin_pct || @company.min_margin_pct)&.to_f, max_pct: (setting&.max_margin_pct || @company.max_margin_pct)&.to_f }
@@ -286,7 +299,7 @@ module Painel
                                             basis: @company.promo_margin_basis, target: @company.promo_price_target,
                                             allow_increase: @company.promo_allow_price_increase, allow_lightning: @company.promo_allow_lightning,
                                             drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil,
-                                            engine: PromotionEngine.for(@company))
+                                            engine: PromotionEngine.for(@company), max_discount_pct: @company.promo_max_discount_pct&.to_f)
       PromotionEvaluator.new(item: item, cost: unit_cost(item, ctx), rules: rules)
     end
 
@@ -367,6 +380,11 @@ module Painel
           min_price: setting&.min_price&.to_f, max_price: setting&.max_price&.to_f,
           apply_to_sku: setting&.apply_to_sku || false, apply_to_variations: setting&.apply_to_variations || false,
           rules_note: setting&.rules_note,
+          temp_limit: setting&.temp_until && {
+            mode: setting.temp_limit_mode, min_margin_pct: setting.temp_min_margin_pct&.to_f, max_margin_pct: setting.temp_max_margin_pct&.to_f,
+            min_price: setting.temp_min_price&.to_f, max_price: setting.temp_max_price&.to_f, until: setting.temp_until,
+            active: self.class.temp_limit_active?(setting)
+          },
           automation_enabled: setting.nil? || setting.automation_enabled,
           effective_min_pct: (setting&.min_margin_pct || @company.min_margin_pct).to_f,
           effective_max_pct: (setting&.max_margin_pct || @company.max_margin_pct)&.to_f
@@ -555,7 +573,16 @@ module Painel
         to_review: rows.count { |r| r[:status][:key] == "para_revisar" && !review_hidden?(r) },
         scheduled: rows.count { |r| r[:status][:key] == "programado" },
         unreachable: rows.count { |r| r[:status][:key] == "minima_inalcancavel" },
-        without_cost: rows.count { |r| r[:status][:key] == "sem_custo" }
+        without_cost: rows.count { |r| r[:status][:key] == "sem_custo" },
+        full_price: rows.count { |r| r[:status][:key] == "preco_cheio" },
+        # o que só o usuário resolve (aba Resumo, 09/12/2026): custo, revisão de verdade, prejuízo em qualquer oferta e
+        # regra escrita em texto (a rotina não lê; vira limite com data)
+        needs_you: {
+          no_cost: rows.count { |r| r[:status][:key] == "sem_custo" },
+          review: rows.count { |r| r[:status][:key] == "para_revisar" && !review_hidden?(r) },
+          loss: rows.count { |r| r[:status][:key] == "minima_inalcancavel" && r.dig(:unreachable, :loss) },
+          text_rules: rows.count { |r| r[:notes].present? && !r.dig(:settings, :temp_limit, :active) }
+        }
       }
     end
 

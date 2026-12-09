@@ -124,6 +124,11 @@ class PromotionsController < ApplicationController
     render_errors([ "Aviso não encontrado." ], status: :not_found)
   end
 
+  # Aba Resumo: regra, rotina (última e próxima rodada), o que o Lunna fez nos últimos 7 dias e as últimas mudanças.
+  def overview
+    render json: Painel::PromotionOverview.call(Current.account)
+  end
+
   def actions
     render json: { actions: Painel::PromotionsQuery.actions(Current.account, params) }
   end
@@ -179,6 +184,6 @@ class PromotionsController < ApplicationController
 
   def settings_params
     params.permit(:limit_mode, :min_margin_pct, :max_margin_pct, :min_price, :max_price, :apply_to_sku, :apply_to_variations,
-                  :automation_enabled, :rules_note).to_h.symbolize_keys
+                  :automation_enabled, :rules_note, :only_this, :clear_temp, *Painel::PromotionSettings::TEMP_FIELDS).to_h.symbolize_keys
   end
 end

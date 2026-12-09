@@ -52,7 +52,7 @@ module Painel
     # basis: "after_ads" | "before_ads" (qual lucro vale para os limites); target: "min" | "max".
     Rules = Struct.new(:min_pct, :max_pct, :min_price, :max_price, :tax_pct, :fixed_pct, :ads_unit, :price_cap, :current_price,
                        :allow_margin_drop, :margin_drop_tol, :basis, :target, :allow_increase, :allow_lightning, :drop_ref_pct,
-                       :engine, keyword_init: true) do
+                       :engine, :max_discount_pct, keyword_init: true) do
       def before_ads? = basis.to_s == "before_ads"
       def target_max? = target.to_s == "max"
       def nova? = engine.to_s == "nova"
@@ -261,6 +261,7 @@ module Painel
       return "abaixo do valor mínimo" if @rules.min_price && price < @rules.min_price.to_f - 0.005
       return "acima do valor máximo" if @rules.max_price && price > @rules.max_price.to_f + 0.005
       return "acima do preço cheio do anúncio" if @rules.price_cap && price > @rules.price_cap.to_f + 0.005
+      return "desconto acima do teto de #{format('%g', @rules.max_discount_pct.to_f)}%" if (floor = discount_floor) && price < floor - 0.005
 
       nil
     end
@@ -353,7 +354,7 @@ module Painel
       high = [ high, credible ].min if FLASH_TYPES.include?(offer.promotion_type) && credible.positive?
       return nil unless high.positive?
 
-      floors = [ offer.min_price.to_f, @rules.min_price.to_f ]
+      floors = [ offer.min_price.to_f, @rules.min_price.to_f, discount_floor.to_f ]
       floors << price_for_margin(@rules.min_pct, offer) if @rules.min_pct
       if @guard && !relaxed
         floors << if @rules.allow_margin_drop
@@ -367,6 +368,13 @@ module Painel
       low += 0.01 if @rules.min_pct && low <= high && rule_margin(economics(low, offer)) < @rules.min_pct
       chosen = @rules.target_max? ? high : [ low, high ].min
       [ chosen, offer.min_price.to_f ].max.round(2)
+    end
+
+    # Teto de desconto (Configurações › Promoções): o menor preço permitido = preço cheio × (1 − teto).
+    def discount_floor
+      return nil unless @rules.max_discount_pct.to_f.positive? && @rules.price_cap.to_f.positive?
+
+      (@rules.price_cap.to_f * (1 - @rules.max_discount_pct.to_f / 100.0)).ceil(2)
     end
 
     # Ads que entra na conta dos limites (zero quando a base é o lucro antes do Ads).

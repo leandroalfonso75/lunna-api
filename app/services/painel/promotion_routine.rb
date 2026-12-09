@@ -100,6 +100,7 @@ module Painel
       totals = Hash.new(0)
       PromotionsQuery.evaluate_all(@account).each do |ev|
         outcome = ev[:error] ? failed_item(run, ev) : handle(run, ev)
+        totals["renovacao"] += 1 if outcome == "sem_mudanca" && renew_own_discount(run, ev)
         totals[outcome] += 1
       end
       run.update!(status: "done", finished_at: Time.current, totals: totals.merge("anuncios" => totals.values.sum))
@@ -278,6 +279,33 @@ module Painel
       same = cur && cur[:offer].promotion_id == fit[:offer].promotion_id && cur[:offer].promotion_type == fit[:offer].promotion_type &&
              (cur[:price].to_f - fit[:price].to_f).abs < 0.005
       same ? nil : fit
+    end
+
+    # Renovar o desconto próprio (Configurações › Promoções, regra nova): se o desconto próprio em que o anúncio está vence
+    # antes da próxima rodada, programa a escolha da melhor oferta para 5 minutos depois do fim (se nada do ML couber,
+    # entra de novo no desconto próprio, por mais 30 dias). => true se programou (ou programaria, na simulação).
+    RENEW_WINDOW = 26.hours
+    RENEW_NOTE = "renovação do desconto próprio".freeze
+
+    def renew_own_discount(run, ev)
+      return false unless ev[:evaluator]&.nova? && @account.company.promo_renew_own_discount
+      return false if ev[:setting] && (!ev[:setting].automation_enabled || ev[:setting].rules_note.present?)
+      return false if ev[:item].catalog_listing && !@account.company.promo_include_catalog
+
+      cur = ev[:current]
+      return false unless cur && cur[:offer].promotion_type == "PRICE_DISCOUNT"
+
+      finish = cur[:offer].finish_date
+      return false unless finish && finish > Time.current && finish <= Time.current + RENEW_WINDOW
+      return false if @account.ml_promotion_actions.pending_schedules.where(item_id: ev[:item].item_id).where.not(source: "simulacao")
+                              .where("error ILIKE ?", "%#{RENEW_NOTE}%").exists?
+
+      at = finish + 5.minutes
+      Ml::PromotionsApplyJob.set(wait_until: at).perform_later(@account.id, [ ev[:item].item_id ], nil, nil) if @mode == "apply"
+      when_text = finish.in_time_zone("America/Sao_Paulo").strftime("%d/%m %H:%M")
+      record(run, ev, "agendar", ok: true, to: false, effective_at: at,
+             error: "#{RENEW_NOTE} #{@mode == 'apply' ? 'programada' : 'seria programada'}: ele vence em #{when_text} e a melhor oferta é escolhida de novo")
+      true
     end
 
     INCREASE_PREFIX = "aumentaria o preço".freeze

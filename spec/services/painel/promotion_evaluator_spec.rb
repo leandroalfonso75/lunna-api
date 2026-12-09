@@ -255,6 +255,12 @@ RSpec.describe Painel::PromotionEvaluator do
       expect(e.drop_info).to be_nil
     end
 
+    it "teto de desconto: nenhum preço abaixo do cheio menos o teto" do
+      e = evaluator(min: 5, cap: 100, max_discount_pct: 10, engine: "nova")
+      expect(e.evaluate_offer(campaign)).to include(price: 90.0, valid: true) # a faixa desceria até a mínima; o teto segura em 90
+      expect(e.evaluate_offer(fixed("DEAL", 85))[:reason]).to eq("desconto acima do teto de 10%")
+    end
+
     it "diz se o preço cheio, sem promoção, cabe nos limites" do
       expect(evaluator(min: 10, cap: 100, engine: "nova").full_price_fits?).to be(true)   # lucro 25 no preço cheio
       expect(evaluator(min: 30, cap: 100, engine: "nova").full_price_reason).to eq("abaixo da margem mínima")
