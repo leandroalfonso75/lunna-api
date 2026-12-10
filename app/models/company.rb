@@ -95,13 +95,9 @@ class Company < ApplicationRecord
   validate :max_margin_above_min
   validate :abc_cut_a_below_abc_cut_b
 
-  def ai_configured? = openrouter_api_key.present? && ai_model.present?
-
-  def ai_key_hint
-    return nil if openrouter_api_key.blank?
-
-    "…#{openrouter_api_key.last(4)}"
-  end
+  # IA única do Lunna (10/12/2026): a chave e os modelos são da plataforma (Painel do Lunna), não da empresa.
+  # As colunas openrouter_api_key/ai_model/ai_image_model ficam sem uso (não apagadas).
+  def ai_configured? = Ai::Platform.configured?
 
   private
 

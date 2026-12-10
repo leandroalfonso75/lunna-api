@@ -5,7 +5,6 @@
 module Ai
   class CoverCheck
     URL = "https://openrouter.ai/api/v1/chat/completions"
-    MODEL = "google/gemini-2.5-flash" # visão barata e rápida (~US$ 0,001 por checagem)
     RULES = {
       "white_background" => "fundo não é branco",
       "no_text" => "tem texto na imagem",
@@ -27,17 +26,25 @@ module Ai
     end
 
     def call
-      raise Error, "Cadastre a chave da OpenRouter (Chave da API) em Configurações › Empresa." if @company.openrouter_api_key.blank?
-
+      key = Platform.key!
+      @model = Platform.vision_model # modelo de ler fotos da IA única do Lunna (Painel do Lunna)
       response = @http.post(URL) do |req|
-        req.headers["Authorization"] = "Bearer #{@company.openrouter_api_key}"
+        req.headers["Authorization"] = "Bearer #{key}"
         req.headers["Content-Type"] = "application/json"
         req.headers["X-Title"] = "Lunna"
         req.body = body.to_json
       end
-      raise Error, "A checagem da capa não respondeu agora (status #{response.status})." unless (200...300).cover?(response.status)
+      unless (200...300).cover?(response.status)
+        raise Error, Platform::UNAVAILABLE if Platform.unavailable_response?(response.status, response.body, @model)
 
-      parse(JSON.parse(response.body).dig("choices", 0, "message", "content").to_s)
+        raise Error, "A checagem da capa não respondeu agora (status #{response.status})."
+      end
+
+      data = JSON.parse(response.body)
+      Platform.record_usage(@company, "checagem_capa", @model, data)
+      parse(data.dig("choices", 0, "message", "content").to_s)
+    rescue Platform::Unavailable => e
+      raise Error, e.message
     end
 
     private
@@ -50,7 +57,7 @@ module Ai
         (a marca impressa no próprio produto não conta); no_border: sem borda/moldura; whole_product: produto inteiro, sem
         cortes; single_scene: uma foto só, não é colagem; sharp: nítida.
       TXT
-      { model: MODEL, response_format: { type: "json_object" },
+      { model: @model, response_format: { type: "json_object" }, usage: { include: true },
         messages: [ { role: "user", content: [ { type: "text", text: prompt }, { type: "image_url", image_url: { url: @image_url } } ] } ] }
     end
 

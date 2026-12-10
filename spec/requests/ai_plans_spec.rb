@@ -52,7 +52,8 @@ RSpec.describe "/api/items/:id/ai-plan", type: :request do
       expect(response).to have_http_status(:accepted)
     end
 
-    it "empresa sem chave/modelo -> 422 com a mensagem de configuração, sem plano nem job" do
+    it "sem a chave da IA do Lunna -> 422 com a mensagem de indisponível, sem plano nem job" do
+      PlatformSetting.current.update!(openrouter_api_key: nil)
       sem_ia_user = create(:user, :editor, company: create(:company))
       sem_ia_account = create(:ml_account, company: sem_ia_user.company)
       create(:item_metric, ml_account: sem_ia_account, item_id: "MLB2", title: "Item B", status: "active")
@@ -61,7 +62,7 @@ RSpec.describe "/api/items/:id/ai-plan", type: :request do
         .not_to have_enqueued_job(Ai::ActionPlanJob)
 
       expect(response).to have_http_status(:unprocessable_content)
-      expect(json["errors"]).to eq([ "Configure a chave e o modelo da OpenRouter em Configurações › Empresa." ])
+      expect(json["errors"]).to eq([ Ai::Platform::UNAVAILABLE ])
       expect(AiPlan.count).to eq(0)
     end
 

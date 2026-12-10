@@ -1,0 +1,15 @@
+# Configuração da plataforma Lunna (uma linha): a IA única (chave da OpenRouter e modelos), editada só no Painel do Lunna.
+class PlatformSetting < ApplicationRecord
+  MODEL_FORMAT = Company::AI_MODEL_FORMAT
+
+  encrypts :openrouter_api_key
+
+  normalizes :ai_text_model, :ai_vision_model, :ai_image_model, with: ->(v) { v.to_s.strip.presence }
+
+  validates :ai_text_model, :ai_image_model, presence: true, format: { with: MODEL_FORMAT }, length: { maximum: 120 }
+  validates :ai_vision_model, format: { with: MODEL_FORMAT }, length: { maximum: 120 }, allow_nil: true
+
+  def self.current = first || create!
+
+  def key_hint = openrouter_api_key.present? ? "…#{openrouter_api_key.last(4)}" : nil
+end

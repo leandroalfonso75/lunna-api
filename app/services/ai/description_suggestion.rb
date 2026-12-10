@@ -39,7 +39,7 @@ module Ai
         Descrição atual (leia inteira; os avisos dela precisam continuar na nova):
         #{current.to_s.strip.first(15_000).presence || '(sem descrição)'}
       TXT
-      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 4000)
+      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 4000, feature: "descricao")
       text = clean(data["text"].to_s)
       raise Ai::JsonChat::Error, "A IA não devolveu uma descrição. Tente de novo." if text.blank?
 

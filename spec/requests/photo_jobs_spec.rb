@@ -46,12 +46,12 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     expect(response.media_type).to eq("image/png")
   end
 
-  it "sem chave da OpenRouter o pedido fica com erro explicando o que fazer" do
-    company.update!(openrouter_api_key: nil)
+  it "sem a chave da IA do Lunna o pedido fica com erro e a mensagem de indisponível" do
+    PlatformSetting.current.update!(openrouter_api_key: nil)
     post "/api/items/MLB1/photos", params: { account_id: account.id, count: 1, reference_urls: [ "https://x/1.jpg" ] },
                                    headers: auth_headers(admin), as: :json
     perform_enqueued_jobs
-    expect(MlPhotoJob.last).to have_attributes(status: "erro", error: a_string_including("Configurações › Empresa"))
+    expect(MlPhotoJob.last).to have_attributes(status: "erro", error: Ai::Platform::UNAVAILABLE)
   end
 
   it "reprovar tira a imagem da tela e da publicação, mas o custo segue no pedido; custos também em R$" do
@@ -199,7 +199,7 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 1, status: "pronto")
     photo = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png)
     vision = stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
-      .with { |req| JSON.parse(req.body)["model"] == Ai::CoverCheck::MODEL }
+      .with { |req| JSON.parse(req.body)["model"] == Ai::Platform.vision_model }
       .to_return(status: 200, body: { choices: [ { message: { content: { white_background: false, no_text: false, no_logo_watermark: true,
         no_border: true, whole_product: true, single_scene: true, sharp: true }.to_json } } ] }.to_json)
 

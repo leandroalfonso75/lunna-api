@@ -28,6 +28,8 @@ Rails.application.routes.draw do
       end
       get "plan", to: "plans#show"
       patch "plan", to: "plans#update"
+      get "ai", to: "ai#show"
+      patch "ai", to: "ai#update"
     end
     resource :company, only: [ :show, :update, :destroy ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]

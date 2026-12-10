@@ -22,7 +22,7 @@ class PhotoJobsController < ApplicationController
     jobs = Current.account.ml_photo_jobs.where(item_id: params[:item_id]).includes(:photos).order(created_at: :desc).limit(5)
     info = (client.item_info(params[:item_id]) rescue {})
     alternatives = info["catalog_listing"] ? (Ml::PicturePublisher.alternatives(client, Current.account.seller_id, params[:item_id]) rescue []) : []
-    render json: { pictures: pictures, jobs: jobs.map { |j| job_json(j) }, ai_configured: Current.account.company.openrouter_api_key.present?,
+    render json: { pictures: pictures, jobs: jobs.map { |j| job_json(j) }, ai_configured: Ai::Platform.configured?,
                    catalog_listing: info["catalog_listing"] == true, alternatives: alternatives }
   end
 
@@ -30,7 +30,7 @@ class PhotoJobsController < ApplicationController
     job = Current.account.ml_photo_jobs.new(
       item_id: params[:item_id], user: Current.user, count: params[:count].to_i, instructions: params[:instructions].to_s.strip.presence,
       reference_urls: Array(params[:reference_urls]).map(&:to_s).select { |u| u.start_with?("https://", "http://") },
-      model: Current.account.company.ai_image_model
+      model: Ai::Platform.image_model
     )
     uploads = Array(params[:uploads]).map(&:to_s)
     MlPhotoJob.transaction do
@@ -77,7 +77,7 @@ class PhotoJobsController < ApplicationController
     if job.count >= MlPhotoJob::MAX_TOTAL
       return render_errors([ "Limite de #{MlPhotoJob::MAX_TOTAL} imagens por pedido; faça um novo pedido." ], status: :unprocessable_content)
     end
-    return render_errors([ Ai::PhotoGenerator::CONFIG_ERROR ], status: :unprocessable_content) if Current.account.company.openrouter_api_key.blank?
+    return render_errors([ Ai::PhotoGenerator::CONFIG_ERROR ], status: :unprocessable_content) unless Ai::Platform.configured?
 
     job.update!(count: [ job.count, job.generated.size ].max + 1, status: "gerando", error: nil)
     Ai::PhotoGenerationJob.perform_later(job.id)

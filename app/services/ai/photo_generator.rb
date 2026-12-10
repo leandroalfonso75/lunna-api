@@ -4,8 +4,7 @@
 module Ai
   class PhotoGenerator
     URL = "https://openrouter.ai/api/v1/chat/completions"
-    DEFAULT_MODEL = "google/gemini-2.5-flash-image"
-    CONFIG_ERROR = "Cadastre a chave da OpenRouter em Configurações › Empresa para gerar fotos."
+    CONFIG_ERROR = Ai::Platform::UNAVAILABLE
     MAX_REFERENCES = 6
     VARIATIONS = [
       "foto principal em fundo branco puro, produto inteiro e centralizado, iluminação de estúdio suave",
@@ -28,7 +27,7 @@ module Ai
     end
 
     def call
-      raise Error, CONFIG_ERROR if @company.openrouter_api_key.blank?
+      raise Error, CONFIG_ERROR unless Platform.configured?
 
       refs = reference_urls
       raise Error, "Escolha ao menos uma foto de referência (do anúncio ou anexada)." if refs.empty?
@@ -43,7 +42,8 @@ module Ai
     private
 
     # o modelo gravado no pedido (o da empresa no momento do pedido, ou um escolhido para comparação)
-    def model = @job.model.presence || @company.ai_image_model.presence || DEFAULT_MODEL
+    # modelo de imagens da IA única do Lunna (Painel do Lunna); o do pedido, se veio
+    def model = @job.model.presence || Platform.image_model
 
     def reference_urls
       (Array(@job.reference_urls) + @job.uploaded_references.map(&:data_url)).first(MAX_REFERENCES)
@@ -67,12 +67,16 @@ module Ai
       # usage.include: a OpenRouter devolve o custo da chamada (US$), guardado em cada imagem
       body = { model: model, modalities: %w[image text], messages: [ { role: "user", content: content } ], usage: { include: true } }
       response = http.post(URL) do |req|
-        req.headers["Authorization"] = "Bearer #{@company.openrouter_api_key}"
+        req.headers["Authorization"] = "Bearer #{Platform.key!}"
         req.headers["Content-Type"] = "application/json"
         req.headers["X-Title"] = "Lunna"
         req.body = body.to_json
       end
-      raise Error, error_message(response.status) unless (200...300).cover?(response.status)
+      unless (200...300).cover?(response.status)
+        raise Error, Platform::UNAVAILABLE if Platform.unavailable_response?(response.status, response.body, model)
+
+        raise Error, error_message(response.status)
+      end
 
       data = JSON.parse(response.body)
       url = data.dig("choices", 0, "message", "images", 0, "image_url", "url").to_s
@@ -84,9 +88,7 @@ module Ai
 
     def error_message(status)
       case status
-      when 401, 403 then "A OpenRouter recusou a chave. Confira em Configurações › Empresa."
-      when 402 then "Sem créditos na OpenRouter."
-      when 400, 404 then "A OpenRouter não aceitou o modelo de imagem \"#{model}\"."
+      when 400 then "A OpenRouter não aceitou o pedido de imagem (status 400)."
       when 429 then "A OpenRouter está limitando os pedidos agora; tente de novo em instantes."
       else "A OpenRouter não respondeu (status #{status})."
       end

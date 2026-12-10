@@ -52,7 +52,11 @@ module Catalog
           req.headers["X-Title"] = "Lunna"
           req.body = body.merge(usage: { include: true }).to_json
         end
-        raise Error, "a IA não respondeu (status #{response.status})" unless (200...300).cover?(response.status)
+        unless (200...300).cover?(response.status)
+          raise Error, Ai::Platform::UNAVAILABLE if Ai::Platform.unavailable_response?(response.status, response.body, body[:model])
+
+          raise Error, "a IA não respondeu (status #{response.status})"
+        end
 
         JSON.parse(response.body)
       rescue Faraday::TimeoutError, Faraday::ConnectionFailed

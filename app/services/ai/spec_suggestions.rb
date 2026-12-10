@@ -26,7 +26,7 @@ module Ai
         Campos a preencher:
         #{fields.join("\n")}
       TXT
-      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 3000)
+      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 3000, feature: "ficha_tecnica")
       by_id = info[:fields].index_by { |f| f[:id] }
       data["values"].to_h.filter_map do |id, v|
         f = by_id[id]

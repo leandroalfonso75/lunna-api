@@ -33,7 +33,7 @@ module Ai
         #{note}
         Limite: #{limit} caracteres.
       TXT
-      data = Ai::JsonChat.call(company, system: SYSTEM.sub("LIMITE", limit.to_s), user: user, http: http)
+      data = Ai::JsonChat.call(company, system: SYSTEM.sub("LIMITE", limit.to_s), user: user, http: http, feature: "titulos")
       Array(data["titles"]).filter_map do |t|
         text = t.is_a?(Hash) ? t["title"].to_s.squish : t.to_s.squish
         next if text.blank?

@@ -68,7 +68,7 @@ RSpec.describe Catalog::Images::Generator do
     gens = CatalogImageGeneration.where(catalog_product: product)
     expect(gens.where(purpose: "cena").pluck(:status, :cost_usd).map { |s, c| [ s, c.to_f ] }).to eq([ [ "gerada", 0.139 ], [ "gerada", 0.139 ] ])
     expect(gens.where(purpose: "conferencia").count).to eq(2)
-    expect(gens.first).to have_attributes(company_id: company.id, user_id: user.id, key_source: "company", model: Catalog::Images::Config::DEFAULT_IMAGE_MODEL)
+    expect(gens.first).to have_attributes(company_id: company.id, user_id: user.id, key_source: "platform", model: Ai::Platform.image_model)
   end
 
   it "reprovada na conferência é refeita uma vez; se reprovar de novo, fica com o aviso para o usuário decidir" do
@@ -105,11 +105,11 @@ RSpec.describe Catalog::Images::Generator do
     expect(product.reload.images_job["warnings"]).to include(a_string_including("Limite diário"))
   end
 
-  it "chave da plataforma por padrão: sem ela configurada, avisa e não gera nada" do
-    company.update!(image_key_source: "platform")
+  it "sem a chave da IA do Lunna, avisa e não gera nada" do
+    PlatformSetting.current.update!(openrouter_api_key: nil)
     described_class.new(product, user: user, tools: tools).call({ "white" => false, "scenes" => %w[uso] })
 
-    expect(product.reload.images_job).to include("state" => "failed", "message" => a_string_including("chave da plataforma"))
+    expect(product.reload.images_job).to include("state" => "failed", "message" => Ai::Platform::UNAVAILABLE)
     expect(CatalogImageGeneration.count).to eq(0)
   end
 

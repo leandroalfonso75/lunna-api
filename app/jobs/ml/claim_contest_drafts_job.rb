@@ -8,7 +8,7 @@ module Ml
       return MlAccount.active.find_each { |a| self.class.perform_later(a.id) } if account_id.nil?
 
       account = MlAccount.find_by(id: account_id)
-      return if account.nil? || account.company.openrouter_api_key.blank?
+      return if account.nil? || !Ai::Platform.configured?
 
       Painel::ClaimContest.generate_missing!(account)
     end
