@@ -322,3 +322,57 @@ da última vez nesse preço). Vale para todos os anúncios (regra do usuário). 
   Histórico. Agora a ação vem de `request.request_parameters["action"]`. Atenção: ajustar o preço de um desconto próprio
   é sair e entrar de novo; o ML às vezes responde "No candidates found" por alguns minutos depois da saída (o anúncio
   fica no preço cheio até a nova tentativa).
+
+## Regra nova e tela simples (09/12/2026, pedido do usuário)
+
+Escolhida em Configurações › Promoções ("Regra de escolha da promoção": Simples ou Anterior; `companies.promo_engine`,
+começa em "atual" em todas as empresas). Com a regra nova (`Painel::PromotionEvaluator`, `rules.nova?`):
+- sem trava de lucro e sem tolerância (o alvo decide); a permissão de aumento não vale: enquanto a promoção atual vale, só
+  troca ou ajusta se BAIXAR o preço e couber nos limites; o que subiria o preço espera a atual acabar;
+- melhor oferta: descarta as dominadas (lucro igual ou maior com preço igual ou menor), depois a mais perto do alvo pelo
+  lucro por unidade em reais sem os centavos; empate → menor preço; campanhas do ML primeiro, desconto próprio por último;
+- a rotina também ajusta o preço da atual e vai para o desconto próprio quando nenhuma campanha cabe;
+- "Fica no preço cheio" (`preco_cheio`): nenhuma oferta cabe e o preço cheio cabe nos limites → nada a fazer;
+- opções novas: limites do produto valem para variações e SKU (`promo_limits_follow_product`, `only_this` = exceção),
+  limite com data por anúncio (`ml_promotion_settings.temp_*`), teto de desconto (`promo_max_discount_pct`), renovar o
+  desconto próprio (`promo_renew_own_discount`: a rotina programa a escolha para 5 min depois do fim dele);
+- tela: `PromocoesSimples` (Resumo, Anúncios, Histórico), `GET /api/promotions/overview`, `summary.needs_you`;
+- comparação: `Painel::PromotionEngineCompare` (rotina em simulação nas duas regras, transação desfeita).
+
+Trava de escrita por ambiente: `LUNNA_ML_PROMO_WRITES=off` (no local, desde 09/12/2026) faz entrar/sair/trocar/programar só
+registrarem "simulado", força a rotina para simulação e desliga a checagem de hora em hora (`Ml::Client.promo_writes_blocked?`).
+
+### Precisa de você, Ciente e Resolvido (09/12/2026, pedidos do usuário)
+- **Uma fonte só:** `PromotionsQuery#attach_needs!` grava em cada anúncio `needs` (`limites` = nenhum preço cabe nos
+  limites, `sem_custo`, `prejuizo` = mínima inalcançável com prejuízo em qualquer oferta, `regra_texto` = regra própria
+  em texto sem limite com data valendo, `catalogo` = aviso de catálogo para análise manual). Daí saem o card do Resumo
+  (`summary.needs_you`, `total` = anúncios distintos), o contador da guia, os filtros (`status=precisa_voce` e
+  `precisa_<tipo>`, contagens em `counts`) e os selos. Até 09/12 o filtro contava só `para_revisar` e divergia do card.
+- **Anúncios › Precisa de você** tem os subfiltros por tipo; cada item do card do Resumo abre o seu (todos com "Ver").
+- **"Ciente, nada a ser feito"** (limites impossíveis e prejuízo): `ml_promotion_settings.review_dismissed_promo` guarda a
+  promoção do anúncio na hora (`PromotionsQuery.promo_key` = tipo:id:fim, ou `sem_promocao`); a marca sai sozinha quando
+  a promoção muda. Marcas antigas (sem a promoção) seguem a regra anterior. Filtro "Ciente" com "Voltar a mostrar".
+- **"Resolvido, aplicar promoção"** (sem custo): `POST /api/promotions/items/:id/cost_resolved` →
+  `Painel::PromotionCostResolved`: relê o anúncio; sem custo ainda, avisa ("aguarde até 3 minutos") e não aplica; com
+  custo, aplica a melhor oferta (`PromotionActions.apply`; no ambiente sem escrita, simulado). A tela avisa antes de
+  confirmar que o custo leva até 3 minutos para chegar do ERP.
+- **Outras variações:** Ciente, Voltar a mostrar e Resolvido abrem a caixa "Só este / Aplicar a todas (N)" com as
+  variações do mesmo produto na mesma situação (`also_item_ids` nos dois endpoints).
+
+### Regras em texto livre retiradas da regra simples (09/12/2026, decisão do usuário)
+- Na regra simples o campo "Regras específicas deste anúncio · texto livre" saiu da tela, o selo "Regra em texto" e o tipo
+  `regra_texto` de "Precisa de você" também; a rotina não pula mais anúncio por causa do texto (`PromotionRoutine#text_rule?`
+  só vale na regra anterior). O "Limite com data" faz esse papel.
+- A coluna `ml_promotion_settings.rules_note` fica **sem uso na regra simples** (não apagada; a regra anterior ainda a usa).
+- No banco local, os 26 textos (todos vencidos em 07/12/2026) foram apagados; cópia em
+  `relatorios/promocoes-simples/regras-texto-apagadas.csv` (pasta do projeto, fora do git).
+- **Antes de publicar em produção:** conferir se há textos em produção ainda não vencidos
+  (`MlPromotionSetting.where.not(rules_note: [nil, ""])`); convertê-los em "Limite com data" e só então limpar, com ordem
+  do usuário.
+
+### Ciente no catálogo e botões nos cards (09/12/2026)
+- "Ciente, nada a ser feito" vale também para **Catálogo para análise manual** (`row[:catalog_alert]`), com a mesma regra
+  (some enquanto durar a mesma promoção; filtro "Ciente" com "Voltar a mostrar"; caixa das outras variações).
+- Detalhe do anúncio: cada botão fica no card da oferta a que se refere ("Aplicar a melhor oferta" no card da melhor,
+  "Aplicar mesmo assim" no da barrada, "Aplicar a cabível" no da cabível, "Sair da promoção" no de hoje; na lista de
+  barradas e na tabela de ofertas, o botão fica junto do nome da oferta).

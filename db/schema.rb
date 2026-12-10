@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -238,6 +238,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_220000) do
     t.uuid "owner_user_id"
     t.datetime "blocked_at"
     t.string "blocked_reason"
+    t.string "promo_engine", default: "atual", null: false
+    t.boolean "promo_limits_follow_product", default: true, null: false
+    t.boolean "promo_renew_own_discount", default: true, null: false
+    t.decimal "promo_max_discount_pct", precision: 5, scale: 2
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 
@@ -986,6 +990,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_220000) do
     t.text "rules_note"
     t.datetime "review_dismissed_at"
     t.uuid "review_dismissed_by_id"
+    t.string "temp_limit_mode"
+    t.decimal "temp_min_margin_pct", precision: 6, scale: 2
+    t.decimal "temp_max_margin_pct", precision: 6, scale: 2
+    t.decimal "temp_min_price", precision: 12, scale: 2
+    t.decimal "temp_max_price", precision: 12, scale: 2
+    t.date "temp_until"
+    t.string "review_dismissed_promo"
     t.index ["ml_account_id", "item_id"], name: "index_ml_promotion_settings_unique", unique: true
     t.index ["review_dismissed_by_id"], name: "index_ml_promotion_settings_on_review_dismissed_by_id"
     t.index ["updated_by_id"], name: "index_ml_promotion_settings_on_updated_by_id"
@@ -1268,7 +1279,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_220000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end

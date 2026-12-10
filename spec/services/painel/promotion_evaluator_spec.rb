@@ -209,4 +209,70 @@ RSpec.describe Painel::PromotionEvaluator do
     item.available_quantity = 3
     expect(evaluator.evaluate_offer(lightning)).to include(valid: false, reason: "estoque insuficiente para reservar (pede 5, tem 3)")
   end
+
+  describe "regra nova (engine: nova)" do
+    def fixed(type, price, meli: nil, status: "candidate")
+      offer(type, price: price, meli_percentage: meli, status: status, start_date: 1.day.ago, finish_date: 10.days.from_now,
+            fees: { "price" => price, "sale_fee" => price * 0.1, "percentage_fee" => 10, "fixed_fee" => 0 })
+    end
+
+    # lucro = 0,75 × preço − 50 + parte do ML (custo 40, frete 10, tarifa 10%, imposto 10%, despesas 5%)
+    it "empate no lucro em reais (sem centavos): vence o menor preço, mesmo com margem % maior" do
+      a = fixed("DEAL", 80)            # lucro 10,00 (12,5%)
+      b = fixed("SMART", 79, meli: 1)  # lucro 10,25 (12,97%), com parte do ML
+      old = evaluator(min: 10)
+      expect(old.best([ old.evaluate_offer(a), old.evaluate_offer(b) ])[:offer]).to eq(a)
+
+      e = evaluator(min: 10, engine: "nova")
+      expect(e.best([ e.evaluate_offer(a), e.evaluate_offer(b) ])[:offer]).to eq(b)
+    end
+
+    it "descarta a oferta dominada: preço maior e lucro menor perde para a com rebate" do
+      c = fixed("DEAL", 93)            # lucro 19,75
+      d = fixed("SMART", 91, meli: 3)  # lucro 21,25, preço menor
+      old = evaluator(min: 10)
+      expect(old.best([ old.evaluate_offer(c), old.evaluate_offer(d) ])[:offer]).to eq(c)
+
+      e = evaluator(min: 10, engine: "nova")
+      expect(e.best([ e.evaluate_offer(c), e.evaluate_offer(d) ])[:offer]).to eq(d)
+    end
+
+    it "sem trava de lucro: com a atual valendo, troca só se baixar o preço (dentro dos limites)" do
+      current = fixed("DEAL", 90, status: "started")       # lucro 17,50 hoje
+      cheaper = fixed("MARKETPLACE_CAMPAIGN", 85)          # lucro 13,75: reduz o lucro, mas baixa o preço
+      pricier = fixed("SMART", 95, meli: 2)                # subiria o preço
+
+      old = evaluator(min: 10, current: 90)
+      old_eval = old.evaluate([ current, cheaper, pricier ])
+      expect(old_eval.find { |x| x[:offer] == cheaper }[:reason]).to start_with("reduziria o lucro")
+
+      e = evaluator(min: 10, current: 90, engine: "nova")
+      ev = e.evaluate([ current, cheaper, pricier ])
+      expect(ev.find { |x| x[:offer] == cheaper }).to include(valid: true)
+      expect(ev.find { |x| x[:offer] == pricier }[:reason]).to start_with("aumentaria o preço")
+      expect(e.best(ev)[:offer]).to eq(cheaper)
+      expect(e.baseline_valid?).to be(true)
+      expect(e.drop_info).to be_nil
+    end
+
+    it "teto de desconto: nenhum preço abaixo do cheio menos o teto" do
+      e = evaluator(min: 5, cap: 100, max_discount_pct: 10, engine: "nova")
+      expect(e.evaluate_offer(campaign)).to include(price: 90.0, valid: true) # a faixa desceria até a mínima; o teto segura em 90
+      expect(e.evaluate_offer(fixed("DEAL", 85))[:reason]).to eq("desconto acima do teto de 10%")
+    end
+
+    it "diz se o preço cheio, sem promoção, cabe nos limites" do
+      expect(evaluator(min: 10, cap: 100, engine: "nova").full_price_fits?).to be(true)   # lucro 25 no preço cheio
+      expect(evaluator(min: 30, cap: 100, engine: "nova").full_price_reason).to eq("abaixo da margem mínima")
+      expect(evaluator(min_price: 60, max_price: 90, cap: 100, engine: "nova").full_price_reason).to eq("acima do valor máximo")
+    end
+
+    it "nada mais barato que caiba: fica na atual" do
+      current = fixed("DEAL", 90, status: "started")
+      too_cheap = fixed("MARKETPLACE_CAMPAIGN", 70) # lucro 2,50: abaixo da mínima de 10%
+      e = evaluator(min: 10, current: 90, engine: "nova")
+      ev = e.evaluate([ current, too_cheap ])
+      expect(e.best(ev)).to include(as_is: true)
+    end
+  end
 end

@@ -110,6 +110,7 @@ module Painel
       return Result.new(ok: false, message: "O anúncio não está em nenhuma promoção de preço.") if current.nil?
 
       log = record("sair", ev[:item].item_id, current, nil)
+      return blocked(log) if Ml::Client.promo_writes_blocked?
       begin
         leave_offer(client, ev[:item].item_id, current[:offer])
         log.update!(ok: true)
@@ -169,6 +170,7 @@ module Painel
       ev = PromotionsQuery.evaluate_item(@account, item_id)
       entry = ev[:evaluated].find { |e| e[:as_is] && e[:offer] == from }
       log = record("sair", item_id, entry, nil)
+      return blocked(log) if Ml::Client.promo_writes_blocked?
       leave_offer(client, item_id, from)
       log.update!(ok: true, error: "saiu ao começar #{to.name.presence || to.promotion_type}")
       Result.new(ok: true, message: "Saiu de #{from.name.presence || from.promotion_type}: a nova promoção começou.", action: log)
@@ -183,6 +185,7 @@ module Painel
     def schedule(client, item, current, chosen)
       start = self.class.start_of(@account, chosen[:offer])
       log = record("agendar", item.item_id, current, chosen)
+      return blocked(log) if Ml::Client.promo_writes_blocked?
       begin
         client.join_promotion(item.item_id, join_body(chosen[:offer], chosen[:price]))
       rescue Ml::Client::Error => e
@@ -268,6 +271,7 @@ module Painel
 
     def execute(client, item, kind, current, chosen)
       log = record(kind, item.item_id, current, chosen)
+      return blocked(log) if Ml::Client.promo_writes_blocked?
       if current
         begin
           leave_offer(client, item.item_id, current[:offer])
@@ -375,6 +379,12 @@ module Painel
         gain: from && to ? (to[:profit] - from[:profit]).round(2) : nil,
         forced_reason: to ? @forced_reason : nil
       )
+    end
+
+    # Ambiente sem escrita de promoções (Ml::Client.promo_writes_blocked?): registra o que faria e não envia nada.
+    def blocked(log)
+      log.update!(ok: false, error: Ml::Client::PROMO_WRITES_BLOCKED_MESSAGE)
+      Result.new(ok: false, action: log, message: "Simulado: este ambiente não grava promoções no Mercado Livre; nada foi enviado.")
     end
 
     def failed(log, message, error)
