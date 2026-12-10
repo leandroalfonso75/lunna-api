@@ -15,7 +15,7 @@
 
 - `companies` 1—N `users` (um usuário pertence a exatamente uma empresa). Papéis: `admin` | `member`. O usuário do cadastro é `admin`. Não é permitido remover nem rebaixar o último admin, nem o usuário remover a si mesmo.
 - `companies` 1—N `ml_accounts` (contas do Mercado Livre). **Nada fixo de seller**: `allowed_seller_id` não existe. Qualquer empresa conecta qualquer conta ML. `ml_accounts.seller_id` é **único global**: uma conta ML pertence a uma só empresa. Reconectar a mesma conta na mesma empresa atualiza tokens; tentar conectar numa segunda empresa é recusado (`outra_empresa`).
-- Configuração global (env) é só o app do ML (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`). A IA (OpenRouter) é configurada por empresa (§10).
+- Configuração global (env) é só o app do ML (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`). A IA (OpenRouter) é única do Lunna, configurada no Painel do Lunna desde 10/12/2026 (§10).
 - **Escopo obrigatório**: toda leitura parte de `Current.company`. Conta: `Current.company.ml_accounts.find(params[:account_id])`. Anúncio: `account.ml_items` / `account.item_metrics` — nunca `MlItem.find` direto (IDs MLB são públicos; buscar sem escopo vazaria dados entre empresas). `ml_order_items` sempre via `ml_orders` da conta. Nunca aceitar `company_id` de params.
 - O painel mostra **uma conta por vez**. Todo endpoint de leitura/sync/IA recebe `account_id` (UUID da `ml_accounts`) como query param; conta de outra empresa ou inexistente → 404.
 - Desconectar conta apaga todos os dados dela (FKs `on_delete: :cascade`).
@@ -119,6 +119,13 @@ Endpoints da SPEC 10.3–10.6 seguem **exatamente** o formato da SPEC, com `acco
 Escrita no ML, webhook processando tópicos, custos do ERP (tabela existe, sem carga/UI), frete exato por pedido, migração dos dados do Supabase, esqueci-senha.
 
 ## 10. Plano de ação com IA via OpenRouter (por empresa) — decisão de 2026-09-25
+
+> **Substituída em 10/12/2026 (decisão do dono): IA única do Lunna.** Uma chave da OpenRouter (conta da Lunna) e os
+> modelos (texto, ler fotos, imagens) ficam em `platform_settings`, editados só no Painel do Lunna › Inteligência
+> artificial (`GET/PATCH /api/admin/ai`, `Ai::Platform`). Os clientes não contratam IA; o custo de cada chamada fica em
+> `ai_usages` (e nas tabelas das fotos) por empresa. As colunas de IA de `companies` ficam sem uso (não apagadas). Modelo
+> fora da OpenRouter ou sem chave: o usuário vê "A IA está indisponível no momento; o administrador do Lunna foi avisado" e
+> o Painel mostra o alerta. O texto abaixo é o histórico da decisão anterior.
 
 Substitui a chamada direta à Claude API da SPEC 9: o plano com IA usa a **OpenRouter** (API compatível com OpenAI) e cada empresa configura a própria chave e o próprio modelo. Não existe chave global nem `ANTHROPIC_*` no ambiente.
 

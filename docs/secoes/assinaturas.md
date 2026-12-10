@@ -35,6 +35,28 @@ controle manual pelo painel.
 - Exceção consciente à regra "tudo escopado por `Current.company`" (ver DECISOES §12): o painel vê os **clientes**,
   nunca os dados de negócio deles.
 
+## Painel do Lunna › Inteligência artificial (desde 10/12/2026)
+- **IA única do Lunna:** uma chave da OpenRouter (da Lunna, criptografada; a tela mostra só os 4 últimos caracteres, com
+  "Remover chave") e três modelos: **texto** (padrão `anthropic/claude-sonnet-5`), **ler fotos** (vazio = o de texto) e
+  **imagens** (padrão `google/gemini-3-pro-image`). Valem para todos os clientes, que não contratam IA nem OpenRouter.
+- Ao salvar, `PATCH /api/admin/ai` confere cada modelo na OpenRouter (`GET /models`, sem custo): se existe, se lê imagens
+  (fotos) e se gera imagens.
+- **Todas as funções de IA** usam essa configuração (`Ai::Platform`): rascunho do Criar Produto, fotos e artes, conferência
+  das fotos, títulos, ficha técnica, ordem das fotos, Perguntas, Reclamações, Curva ABC (títulos, ficha, modelo, descrição,
+  fotos, checagem de capa) e plano de ação. Não há mais modelo fixo no código (o `google/gemini-2.5-flash`, retirado da
+  OpenRouter, causava "A IA não respondeu agora (status 404)" no rascunho com fotos em 10/12/2026).
+- **Custo por empresa:** cada chamada de texto/visão fica em `ai_usages` com o custo real (`usage.include`); fotos seguem em
+  `catalog_image_generations` e `ml_generated_photos`. O Painel mostra chamadas e custo (US$) por empresa no mês atual e
+  no anterior.
+- **Alerta:** sem chave, chave recusada, sem créditos ou modelo fora da OpenRouter → o usuário vê "A IA está
+  indisponível no momento; o administrador do Lunna foi avisado" e o Painel mostra o alerta (modelo e resposta da
+  OpenRouter). Salvar a configuração limpa o alerta.
+- Configurações › Empresa não tem mais a seção da OpenRouter; as colunas `companies.openrouter_api_key`, `ai_model` e
+  `ai_image_model` ficam sem uso (não apagadas).
+- **Na publicação:** a migração copia para a plataforma a chave da empresa do administrador do Lunna (a que já
+  funcionava), para a IA não parar. Depois de publicar, confira em Painel do Lunna › Inteligência artificial (chave e
+  modelos) e salve.
+
 ## Cancelar assinatura (página Assinatura, administradores da conta)
 - `POST /api/subscription/cancel`: cancela no Asaas (`Billing::Cancel`) e marca `canceled`; o acesso segue até o fim do
   período pago (ou do teste); os dados ficam. A tela explica as consequências e pede confirmação. Reativar: cadastrar o

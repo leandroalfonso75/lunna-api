@@ -26,5 +26,21 @@ class CreatePlatformAi < ActiveRecord::Migration[8.1]
       t.datetime :created_at, null: false
     end
     add_index :ai_usages, [ :company_id, :created_at ]
+
+    # Para a IA não parar na publicação: a chave e o modelo de texto da empresa do administrador do Lunna (a que já
+    # funcionava) viram os da plataforma. Depois, tudo se ajusta no Painel do Lunna › Inteligência artificial.
+    reversible { |dir| dir.up { seed_from_platform_admin_company } }
+  end
+
+  private
+
+  def seed_from_platform_admin_company
+    company_id = select_value("SELECT company_id FROM users WHERE platform_admin = TRUE ORDER BY created_at LIMIT 1")
+    company = company_id && Company.find_by(id: company_id)
+    key = company&.openrouter_api_key.presence || Company.where.not(openrouter_api_key: nil).order(:created_at).first&.openrouter_api_key
+    PlatformSetting.reset_column_information
+    PlatformSetting.create!(openrouter_api_key: key, updated_by_email: "migracao")
+  rescue StandardError => e
+    say "IA da plataforma: chave não copiada (#{e.class}); cadastre no Painel do Lunna."
   end
 end
