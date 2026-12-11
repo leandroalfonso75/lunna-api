@@ -1,6 +1,8 @@
 # This file is copied to spec/ when you run 'rails generate rspec:install'
 require "spec_helper"
 ENV["RAILS_ENV"] ||= "test"
+# A trava do Lunna local (LUNNA_ERP_WRITES=off, no docker-compose.override) não vale nos testes: o Olist é simulado aqui.
+ENV.delete("LUNNA_ERP_WRITES")
 require_relative "../config/environment"
 # Prevent database truncation if the environment is production
 abort("The Rails environment is running in production mode!") if Rails.env.production?

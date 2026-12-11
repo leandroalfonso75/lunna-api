@@ -52,3 +52,13 @@ RSpec.describe Erp::OlistProductExport do
     expect { described_class.new(company, user: nil, client: FakeOlist.new).call(product) }.to raise_error(described_class::Invalid)
   end
 end
+
+RSpec.describe Olist::Client do
+  it "LUNNA_ERP_WRITES=off barra a escrita antes de chamar o Olist" do
+    ENV["LUNNA_ERP_WRITES"] = "off"
+    client = described_class.new(build(:olist_connection))
+    expect { client.create_product({}) }.to raise_error(Olist::Client::Error, /LUNNA_ERP_WRITES=off/)
+  ensure
+    ENV.delete("LUNNA_ERP_WRITES")
+  end
+end
