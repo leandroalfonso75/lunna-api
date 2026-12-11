@@ -55,6 +55,8 @@ Rails.application.routes.draw do
     post "catalog_products/:id/generate", to: "catalog_products#generate"
     post "catalog_products/:id/reimport", to: "catalog_products#reimport"
     post "catalog_products/:id/erp_edit", to: "catalog_products#erp_edit"
+    get "catalog_products/:id/erp_export", to: "catalog_products#erp_export_preview"
+    post "catalog_products/:id/erp_export", to: "catalog_products#erp_export"
     post "catalog_products/:id/reset_override", to: "catalog_products#reset_override"
     post "catalog_products/:id/images", to: "catalog_products#generate_images"
     post "catalog_products/:id/images/order", to: "catalog_products#order_images"

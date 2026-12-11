@@ -122,6 +122,8 @@ module Olist
     # Edição da ficha (28/11/2026). PUT /produtos/{id}: o objeto inteiro (quem chama relê o produto antes e só troca o
     # que mudou). PUT /produtos/{id}/variacoes/{idVariacao}. PUT /produtos/{id}/kit: [{ produto: { id }, quantidade }].
     def update_product(id, body) = write(:put, "/produtos/#{Integer(id)}", body)
+    # Cria o produto no Olist (exportação do produto criado no Lunna, 11/12/2026): POST /produtos com o mesmo formato do GET.
+    def create_product(body) = write(:post, "/produtos", body)
     def update_variation(id, variation_id, body) = write(:put, "/produtos/#{Integer(id)}/variacoes/#{Integer(variation_id)}", body)
     def update_kit(id, items) = write(:put, "/produtos/#{Integer(id)}/kit", items)
 
@@ -170,6 +172,9 @@ module Olist
 
     # Uma única tentativa: se falhar (inclusive por timeout), o chamador decide.
     def write(verb, path, body)
+      # LUNNA_ERP_WRITES=off (o Lunna local, 11/12/2026): nada é gravado no Olist de verdade daqui
+      raise Error.new(status: nil, path: path, body: "simulado: este ambiente não grava no ERP (LUNNA_ERP_WRITES=off)") if ENV["LUNNA_ERP_WRITES"].to_s.downcase == "off"
+
       ensure_usable!(path)
 
       response = http.public_send(verb, path.delete_prefix("/")) do |req|

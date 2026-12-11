@@ -24,8 +24,8 @@
 class CatalogProductsController < ApplicationController
   # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
   # administrador (regra de ouro 3).
-  before_action :require_admin!, only: [ :erp_edit ]
-  before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :reset_override, :add_photo,
+  before_action :require_admin!, only: [ :erp_edit, :erp_export_preview, :erp_export ]
+  before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 
   EDITABLE = %i[
@@ -71,6 +71,24 @@ class CatalogProductsController < ApplicationController
     render_errors([ e.message ], status: :unprocessable_content)
   rescue ActiveRecord::RecordInvalid => e
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
+  end
+
+  # Exportar para o ERP (11/12/2026): prévia (o que vai, o que fica de fora, SKU já existente) e a criação/vínculo.
+  def erp_export_preview
+    r = Erp::OlistProductExport.new(Current.company, user: Current.user).preview(@product)
+    render json: { status: r.status, existing: r.existing, preview: r.preview }
+  rescue Erp::OlistProductExport::Invalid, Olist::Client::Error => e
+    render_errors([ e.message ], status: :unprocessable_content)
+  end
+
+  def erp_export
+    link = ActiveModel::Type::Boolean.new.cast(params[:link]) == true
+    r = Erp::OlistProductExport.new(Current.company, user: Current.user).call(@product, link: link)
+    return render(json: { status: r.status, existing: r.existing }, status: :conflict) if r.status == "exists"
+
+    render json: { status: r.status, olist_id: r.olist_id, warnings: r.warnings, product: detail(r.product.reload) }
+  rescue Erp::OlistProductExport::Invalid => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   def reset_override
