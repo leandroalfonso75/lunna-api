@@ -43,10 +43,8 @@ module Payloads
       group_up_pct: company.group_up_pct.to_f,
       group_down_pct: company.group_down_pct.to_f,
       fixed_expenses_pct: company.fixed_expenses_pct.to_f,
-      ai_model: company.ai_model,
-      ai_image_model: company.ai_image_model,
+      # IA única do Lunna: a empresa só sabe se está disponível (chave e modelos ficam no Painel do Lunna)
       ai_configured: company.ai_configured?,
-      ai_key_hint: company.ai_key_hint,
       # ERP conectado à empresa (27/11/2026): a tela mostra o nome dele nos textos, em vez de um ERP fixo (multi-loja)
       erp: erp_payload(company)
     }
@@ -106,7 +104,13 @@ module Payloads
       price: sub&.price&.to_f,
       trial_ends_at: sub&.trial_ends_at,
       trial_days_left: sub&.trial_days_left,
-      current_period_ends_at: sub&.current_period_ends_at
+      current_period_ends_at: sub&.current_period_ends_at,
+      access_until: sub&.access_until,
+      cancelable: sub&.cancelable? || false,
+      card: sub&.card_last4 ? { brand: sub.card_brand, last4: sub.card_last4 } : nil,
+      payment_method_registered: sub&.provider_subscription_id.present?,
+      last_payment_status: sub&.last_payment_status,
+      last_payment_error: sub&.last_payment_error
     }
   end
 

@@ -10,7 +10,7 @@ module Ai
     READ_TIMEOUT = 120
     MAX_TOKENS = 4096
 
-    CONFIG_ERROR = "Configure a chave e o modelo da OpenRouter em Configurações › Empresa."
+    CONFIG_ERROR = Ai::Platform::UNAVAILABLE
     GENERIC_ERROR = "Não foi possível gerar o plano agora. Tente de novo."
     EMPTY_ERROR = "A IA não devolveu o plano. Tente de novo."
     LENGTH_ERROR = "O modelo gastou todo o limite de tokens raciocinando e não gerou o plano. " \
@@ -26,14 +26,15 @@ module Ai
     end
 
     def call(&block)
-      raise Error, CONFIG_ERROR unless @company.ai_configured?
+      raise Error, Platform::UNAVAILABLE unless Platform.configured?
+      @model = Platform.text_model
 
       status = nil
       buffer = +""
       error_body = +""
 
       response = connection.post(URL) do |req|
-        req.headers["Authorization"] = "Bearer #{@company.openrouter_api_key}"
+        req.headers["Authorization"] = "Bearer #{Platform.key!}"
         req.headers["HTTP-Referer"] = ENV["FRONT_URL"] if ENV["FRONT_URL"].present?
         req.headers["X-Title"] = "Lunna"
         req.body = request_body
@@ -53,12 +54,15 @@ module Ai
       if success?(status)
         # Stream "ok" sem nenhum texto: o modelo pensou até o limite de tokens
         # (finish_reason "length") ou devolveu vazio — nunca entregar plano vazio.
+        Platform.record_usage(@company, "plano_acao", @model, @usage || {}) if @usage
         raise Error, (@finish_reason == "length" ? LENGTH_ERROR : EMPTY_ERROR) unless @emitted
 
         return
       end
 
       Rails.logger.error("Ai::ActionPlan: status #{status} da OpenRouter — #{error_body.byteslice(0, 200)}")
+      raise Error, Platform::UNAVAILABLE if Platform.unavailable_response?(status, error_body, @model)
+
       raise_for_status(status)
     rescue Faraday::ConnectionFailed, Faraday::TimeoutError
       raise Error, GENERIC_ERROR
@@ -71,7 +75,8 @@ module Ai
     # precisa disso.
     def request_body
       {
-        model: @company.ai_model,
+        model: @model,
+        usage: { include: true },
         stream: true,
         max_tokens: MAX_TOKENS,
         reasoning: { enabled: false },
@@ -99,6 +104,8 @@ module Ai
       event = JSON.parse(data)
       raise Error, GENERIC_ERROR if event["error"]
 
+      @usage = event if event["usage"] # o último evento traz o custo (usage.include)
+
       choice = event.dig("choices", 0)
       @finish_reason = choice["finish_reason"] if choice&.dig("finish_reason")
 
@@ -115,10 +122,7 @@ module Ai
     def raise_for_status(status)
       message =
         case status
-        when 401, 403 then "A OpenRouter recusou a chave. Confira em Configurações › Empresa."
-        when 402 then "Sem créditos na OpenRouter."
         when 429 then "Limite de uso atingido, tente em instantes."
-        when 400, 404 then "A OpenRouter não aceitou o modelo \"#{@company.ai_model}\". Confira o nome em Configurações › Empresa."
         else GENERIC_ERROR
         end
 

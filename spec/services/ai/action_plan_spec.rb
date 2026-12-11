@@ -39,14 +39,15 @@ RSpec.describe Ai::ActionPlan do
     expect(WebMock).to have_requested(:post, url)
       .with(
         headers: {
-          "Authorization" => "Bearer #{company.openrouter_api_key}",
+          "Authorization" => "Bearer #{PlatformSetting.current.openrouter_api_key}",
           "HTTP-Referer" => "https://app.lunna.test",
           "X-Title" => "Lunna"
         },
         body: {
-          model: company.ai_model,
+          model: Ai::Platform.text_model,
           stream: true,
           max_tokens: 4096,
+          usage: { include: true },
           reasoning: { enabled: false },
           messages: [
             { role: "system", content: "prompt do sistema" },
@@ -85,30 +86,22 @@ RSpec.describe Ai::ActionPlan do
       .to raise_error(Ai::ActionPlan::Error, "A IA não devolveu o plano. Tente de novo.")
   end
 
-  it "empresa sem chave e sem modelo -> erro de configuração, sem nenhuma requisição" do
-    sem_ia = build(:company)
+  it "sem a chave da IA do Lunna -> mensagem de indisponível, sem nenhuma requisição" do
+    PlatformSetting.current.update!(openrouter_api_key: nil)
 
-    expect { described_class.stream(sem_ia, prompt) { |_text| } }
-      .to raise_error(Ai::ActionPlan::Error, "Configure a chave e o modelo da OpenRouter em Configurações › Empresa.")
-
-    expect(WebMock).not_to have_requested(:post, url)
-  end
-
-  it "empresa sem modelo -> erro de configuração, sem nenhuma requisição" do
-    sem_modelo = build(:company, openrouter_api_key: "sk-or-v1-chave")
-
-    expect { described_class.stream(sem_modelo, prompt) { |_text| } }
-      .to raise_error(Ai::ActionPlan::Error, "Configure a chave e o modelo da OpenRouter em Configurações › Empresa.")
+    expect { described_class.stream(build(:company), prompt) { |_text| } }
+      .to raise_error(Ai::ActionPlan::Error, Ai::Platform::UNAVAILABLE)
 
     expect(WebMock).not_to have_requested(:post, url)
   end
 
   {
-    401 => "A OpenRouter recusou a chave. Confira em Configurações › Empresa.",
-    403 => "A OpenRouter recusou a chave. Confira em Configurações › Empresa.",
-    402 => "Sem créditos na OpenRouter.",
+    # chave recusada, sem créditos ou modelo fora: o usuário vê a mensagem padrão e o Painel recebe o alerta
+    401 => Ai::Platform::UNAVAILABLE,
+    403 => Ai::Platform::UNAVAILABLE,
+    402 => Ai::Platform::UNAVAILABLE,
     429 => "Limite de uso atingido, tente em instantes.",
-    404 => 'A OpenRouter não aceitou o modelo "anthropic/claude-sonnet-4.5". Confira o nome em Configurações › Empresa.',
+    404 => Ai::Platform::UNAVAILABLE,
     500 => "Não foi possível gerar o plano agora. Tente de novo."
   }.each do |status, message|
     it "HTTP #{status} -> #{message.inspect}" do

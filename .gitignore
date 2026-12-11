@@ -24,3 +24,6 @@
 # Rascunhos locais (scripts de console) e arquivo "nul" criado por redirecionamento no Windows
 /scratchpad/
 /nul
+
+# capturas e logs do navegador de teste (Playwright MCP)
+.playwright-mcp/

@@ -15,7 +15,7 @@
 
 - `companies` 1—N `users` (um usuário pertence a exatamente uma empresa). Papéis: `admin` | `member`. O usuário do cadastro é `admin`. Não é permitido remover nem rebaixar o último admin, nem o usuário remover a si mesmo.
 - `companies` 1—N `ml_accounts` (contas do Mercado Livre). **Nada fixo de seller**: `allowed_seller_id` não existe. Qualquer empresa conecta qualquer conta ML. `ml_accounts.seller_id` é **único global**: uma conta ML pertence a uma só empresa. Reconectar a mesma conta na mesma empresa atualiza tokens; tentar conectar numa segunda empresa é recusado (`outra_empresa`).
-- Configuração global (env) é só o app do ML (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`). A IA (OpenRouter) é configurada por empresa (§10).
+- Configuração global (env) é só o app do ML (`ML_CLIENT_ID`, `ML_CLIENT_SECRET`). A IA (OpenRouter) é única do Lunna, configurada no Painel do Lunna desde 10/12/2026 (§10).
 - **Escopo obrigatório**: toda leitura parte de `Current.company`. Conta: `Current.company.ml_accounts.find(params[:account_id])`. Anúncio: `account.ml_items` / `account.item_metrics` — nunca `MlItem.find` direto (IDs MLB são públicos; buscar sem escopo vazaria dados entre empresas). `ml_order_items` sempre via `ml_orders` da conta. Nunca aceitar `company_id` de params.
 - O painel mostra **uma conta por vez**. Todo endpoint de leitura/sync/IA recebe `account_id` (UUID da `ml_accounts`) como query param; conta de outra empresa ou inexistente → 404.
 - Desconectar conta apaga todos os dados dela (FKs `on_delete: :cascade`).
@@ -120,6 +120,13 @@ Escrita no ML, webhook processando tópicos, custos do ERP (tabela existe, sem c
 
 ## 10. Plano de ação com IA via OpenRouter (por empresa) — decisão de 2026-09-25
 
+> **Substituída em 10/12/2026 (decisão do dono): IA única do Lunna.** Uma chave da OpenRouter (conta da Lunna) e os
+> modelos (texto, ler fotos, imagens) ficam em `platform_settings`, editados só no Painel do Lunna › Inteligência
+> artificial (`GET/PATCH /api/admin/ai`, `Ai::Platform`). Os clientes não contratam IA; o custo de cada chamada fica em
+> `ai_usages` (e nas tabelas das fotos) por empresa. As colunas de IA de `companies` ficam sem uso (não apagadas). Modelo
+> fora da OpenRouter ou sem chave: o usuário vê "A IA está indisponível no momento; o administrador do Lunna foi avisado" e
+> o Painel mostra o alerta. O texto abaixo é o histórico da decisão anterior.
+
 Substitui a chamada direta à Claude API da SPEC 9: o plano com IA usa a **OpenRouter** (API compatível com OpenAI) e cada empresa configura a própria chave e o próprio modelo. Não existe chave global nem `ANTHROPIC_*` no ambiente.
 
 - **Colunas em `companies`**: `openrouter_api_key` (text, `encrypts`, nunca sai da API) e `ai_model` (string, id da OpenRouter no formato `fornecedor/modelo`, ex.: `anthropic/claude-sonnet-4.5`; validação `\A[^\s\/]+\/\S+\z`, até 120 caracteres; vazio = nil).
@@ -184,7 +191,8 @@ Substitui o SSE do `POST /api/items/:id/ai-plan` (a resposta longa ficava presa 
 
 ## 12. Assinaturas e painel do administrador do Lunna — decisões de 08/12/2026 (pedido do usuário)
 - Plano único, sem limites; mensal e anual recorrentes; preços definidos pelo administrador do Lunna em /admin.
-- Cobrança pelo **Asaas** (etapa 4). Teste grátis de **14 dias**. Falha de cobrança: o Asaas tenta de novo e avisa;
+- Cobrança pelo **Asaas**, **só cartão de crédito** (decisão do usuário em 08/12/2026). Teste grátis de **7 dias**
+  (era 14). Preço mínimo R$ 5,00 (limite do Asaas no cartão). Falha de cobrança: o Asaas tenta de novo e avisa;
   o Lunna mantém o acesso em `past_due` e só barra quando a assinatura é cancelada (ou o teste vence sem pagamento,
   ou o administrador do Lunna bloqueia). Nada é apagado.
 - Permissões por seção: sem acesso, só ver, ver e alterar (+ ver CPF completo em Vendas).

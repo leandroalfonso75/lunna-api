@@ -35,7 +35,7 @@ module Ai
     TXT
 
     def self.call(company, facts, http: nil)
-      data = Ai::JsonChat.call(company, system: SYSTEM, user: facts, http: http, max_tokens: 2500)
+      data = Ai::JsonChat.call(company, system: SYSTEM, user: facts, http: http, max_tokens: 2500, feature: "reclamacoes")
       text = data["text"].to_s.gsub("**", "").strip
       raise Ai::JsonChat::Error, "A IA não devolveu a contestação. Tente de novo." if text.blank?
 

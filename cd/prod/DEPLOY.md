@@ -77,6 +77,13 @@ senhas: sem as chaves `ACTIVE_RECORD_ENCRYPTION_*` todas as empresas precisariam
 Quando uma funcionalidade nova precisar de uma chave nova: ela é testada primeiro no `.env`
 local; funcionando aqui, vai para produção com `secrets.sh add` antes do deploy.
 
+## IA do Lunna (OpenRouter), desde 10/12/2026
+
+A chave da OpenRouter e os modelos **não** são segredo de servidor: ficam no banco (criptografados) e são editados no
+**Painel do Lunna › Inteligência artificial**. Na primeira publicação com essa mudança, a migração copia a chave da
+empresa do administrador do Lunna. Depois de publicar: abra o Painel › Inteligência artificial, confira a chave (4
+últimos caracteres) e os modelos e clique em Salvar (o Lunna confere os modelos na OpenRouter).
+
 ## URLs de retorno dos apps (Olist e Mercado Livre)
 
 - **Olist:** o app "Lunna" (ERP do Olist › Configurações › Aplicativos API) tem um único campo de

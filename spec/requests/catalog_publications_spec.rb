@@ -101,6 +101,7 @@ RSpec.describe "/api/catalog_publications", type: :request do
   end
 
   it "categoria: lê os campos no ML, liga a variação ao campo do ML e cobra os obrigatórios" do
+    PlatformSetting.current.update!(openrouter_api_key: nil) # sem IA: a ficha não é preenchida pela IA aqui
     pub = open_draft["publication"]
     stub_category
     post "/api/catalog_publications/#{pub['id']}/category", params: { category_id: "MLB5412" }, headers: auth_headers(admin), as: :json
@@ -171,6 +172,7 @@ RSpec.describe "/api/catalog_publications", type: :request do
   end
 
   it "publicar: só com confirmação, sem pendências e uma vez só; enfileira a publicação" do
+    PlatformSetting.current.update!(openrouter_api_key: nil) # sem IA: a ficha não é preenchida pela IA aqui
     photo!
     pub_id = open_draft["publication"]["id"]
     post "/api/catalog_publications/#{pub_id}/publish", headers: auth_headers(admin), as: :json

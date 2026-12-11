@@ -12,18 +12,24 @@ Rails.application.routes.draw do
 
   namespace :webhooks do
     post "ml", to: "ml#create"
+    post "asaas", to: "asaas#create"
   end
 
   scope :api do
     get "me", to: "me#show"
     get "subscription", to: "subscription#show"
+    post "subscription/card", to: "subscription#card"
+    post "subscription/refresh", to: "subscription#refresh"
+    post "subscription/cancel", to: "subscription#cancel"
 
     namespace :admin do
-      resources :companies, only: [ :index, :show, :update ] do
+      resources :companies, only: [ :index, :show, :update, :destroy ] do
         post :owner_password, on: :member
       end
       get "plan", to: "plans#show"
       patch "plan", to: "plans#update"
+      get "ai", to: "ai#show"
+      patch "ai", to: "ai#update"
     end
     resource :company, only: [ :show, :update, :destroy ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]

@@ -37,7 +37,7 @@ module Ai
         Buscas mais feitas na categoria (da mais buscada para a menos):
         #{trends.each_with_index.map { |t, i| "#{i + 1}. #{t}" }.join("\n").presence || '(lista vazia)'}
       TXT
-      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http)
+      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, feature: "palavras_chave")
       picked = pick(data["keywords"], trends, info[:brand])
       options = build_options(picked, trends, limit)
       detailed = data["detailed_model"].to_s.squish.first(255).presence || info[:detailed_model].presence || info[:model]

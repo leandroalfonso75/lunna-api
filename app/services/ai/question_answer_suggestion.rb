@@ -37,7 +37,7 @@ module Ai
         Exemplos recentes de respostas da loja (só para copiar o tom, cumprimento e assinatura):
         #{tone.map { |q| q.answer_text.to_s.squish }.join("\n").presence || '—'}
       TXT
-      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 1200, images: pictures)
+      data = Ai::JsonChat.call(company, system: SYSTEM, user: user, http: http, max_tokens: 1200, images: pictures, feature: "perguntas")
       answer = data["answer"].to_s.strip
       raise Ai::JsonChat::Error, "A IA não devolveu uma resposta. Tente de novo." if answer.blank?
 

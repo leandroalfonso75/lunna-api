@@ -37,7 +37,7 @@ module Catalog
         raise Error, "Informe ao menos uma referência: link, texto, foto ou SKUs que compõem o kit."
       end
 
-      data = @chat.call(@product.company, system: system_prompt, user: user_prompt(evidence), images: evidence.images, max_tokens: 6000)
+      data = @chat.call(@product.company, system: system_prompt, user: user_prompt(evidence), images: evidence.images, max_tokens: 6000, feature: "rascunho_produto")
       apply(data, evidence)
       @product
     rescue Ai::JsonChat::Error => e

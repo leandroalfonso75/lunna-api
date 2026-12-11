@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -50,6 +50,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ml_account_id", "item_id"], name: "index_ai_plans_on_ml_account_id_and_item_id", unique: true
+  end
+
+  create_table "ai_usages", force: :cascade do |t|
+    t.uuid "company_id"
+    t.string "feature", null: false
+    t.string "model", null: false
+    t.integer "prompt_tokens"
+    t.integer "completion_tokens"
+    t.decimal "cost_usd", precision: 12, scale: 6
+    t.boolean "ok", default: true, null: false
+    t.datetime "created_at", null: false
+    t.index ["company_id", "created_at"], name: "index_ai_usages_on_company_id_and_created_at"
+    t.index ["company_id"], name: "index_ai_usages_on_company_id"
   end
 
   create_table "billing_events", force: :cascade do |t|
@@ -1256,6 +1269,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
     t.datetime "updated_at", null: false
   end
 
+  create_table "platform_settings", force: :cascade do |t|
+    t.text "openrouter_api_key"
+    t.string "ai_text_model", default: "anthropic/claude-sonnet-5", null: false
+    t.string "ai_vision_model"
+    t.string "ai_image_model", default: "google/gemini-3-pro-image", null: false
+    t.string "ai_alert_model"
+    t.string "ai_alert_message"
+    t.datetime "ai_alert_at"
+    t.string "updated_by_email"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
   create_table "question_templates", force: :cascade do |t|
     t.uuid "company_id", null: false
     t.string "title", null: false
@@ -1513,6 +1539,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_130000) do
   end
 
   add_foreign_key "ai_plans", "ml_accounts", on_delete: :cascade
+  add_foreign_key "ai_usages", "companies", on_delete: :cascade
   add_foreign_key "catalog_image_generations", "catalog_products", on_delete: :nullify
   add_foreign_key "catalog_image_generations", "companies"
   add_foreign_key "catalog_image_generations", "users"

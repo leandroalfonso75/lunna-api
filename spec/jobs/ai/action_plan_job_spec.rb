@@ -33,7 +33,9 @@ RSpec.describe Ai::ActionPlanJob do
 
     described_class.perform_now(plan.id)
 
-    expect(plan.reload).to have_attributes(status: "error", error: "Sem créditos na OpenRouter.")
+    # sem créditos na conta do Lunna: o usuário vê a mensagem padrão e o Painel recebe o alerta
+    expect(plan.reload).to have_attributes(status: "error", error: Ai::Platform::UNAVAILABLE)
+    expect(PlatformSetting.current.ai_alert_message).to include("Sem créditos")
   end
 
   it "modelo que só raciocina (content vazio + finish_reason length) vira erro, nunca done vazio" do

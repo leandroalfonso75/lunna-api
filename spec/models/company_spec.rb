@@ -89,23 +89,10 @@ RSpec.describe Company, type: :model do
   end
 
   describe "#ai_configured?" do
-    it "só é true com chave e modelo" do
-      expect(build(:company)).not_to be_ai_configured
-      expect(build(:company, openrouter_api_key: "chave")).not_to be_ai_configured
-      expect(build(:company, ai_model: "anthropic/claude-sonnet-4.5")).not_to be_ai_configured
-      expect(build(:company, :with_ai)).to be_ai_configured
-    end
-  end
-
-  describe "#ai_key_hint" do
-    it "mostra só os 4 últimos caracteres da chave" do
-      company = build(:company, openrouter_api_key: "sk-or-v1-abcdef1234")
-
-      expect(company.ai_key_hint).to eq("…1234")
-    end
-
-    it "é nil sem chave" do
-      expect(build(:company).ai_key_hint).to be_nil
+    it "segue a IA única do Lunna (chave no Painel do Lunna), não a chave da empresa" do
+      expect(build(:company)).to be_ai_configured
+      PlatformSetting.current.update!(openrouter_api_key: nil)
+      expect(build(:company, :with_ai)).not_to be_ai_configured
     end
   end
 end
