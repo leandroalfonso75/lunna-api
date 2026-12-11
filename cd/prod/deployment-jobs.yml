@@ -33,5 +33,6 @@ spec:
             - configMapRef: { name: lunna-api-config }
             - secretRef: { name: lunna-api-secrets }
           resources:
-            requests: { cpu: 150m, memory: 256Mi }
-            limits: { cpu: "1", memory: 768Mi }
+            # 11/12/2026: o recorte das fotos (rembg) passava de 768Mi e o serviço caía (OOMKilled) no Criar Produto com IA
+            requests: { cpu: 150m, memory: 512Mi }
+            limits: { cpu: "1", memory: 3Gi }
