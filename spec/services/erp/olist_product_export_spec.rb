@@ -21,7 +21,7 @@ RSpec.describe Erp::OlistProductExport do
     fake = FakeOlist.new
     r = described_class.new(company, user: nil, client: fake).call(product)
     expect(r.status).to eq("created")
-    expect(fake.created).to include("sku" => "MASC-1", "descricao" => "Máscara Capilar", "tipo" => "S", "ncm" => "33059000")
+    expect(fake.created).to include("sku" => "MASC-1", "descricao" => "Máscara Capilar", "tipo" => "S", "ncm" => "3305.90.00")
     expect(fake.created["precos"]).to eq("preco" => 49.9, "precoCusto" => 20.0)
     expect(fake.created.to_json).not_to include("Título A", "Marca X")
     expect(fake.stocks).to eq([ [ 999, { type: "B", quantity: 15.0, unit_price: 20.0, note: "Estoque inicial (Lunna)" } ] ])
@@ -47,6 +47,22 @@ RSpec.describe Erp::OlistProductExport do
     expect(r.preview[:sends].join).to include("Estoque inicial (15)")
   end
 
+  it "manda palavras-chave em lista e NCM com pontos, como o Olist espera" do
+    product.update!(keywords: "rimel, boca rosa")
+    fake = FakeOlist.new
+    described_class.new(company, user: nil, client: fake).call(product)
+    expect(fake.created.dig("seo", "keywords")).to eq([ "rimel", "boca rosa" ])
+    expect(fake.created["ncm"]).to eq("3305.90.00")
+  end
+
+  it "recusa do Olist vira motivo em português e o produto continua no Lunna" do
+    fake = FakeOlist.new
+    def fake.create_product(_) = raise(Olist::Client::Error.new(status: 400, path: "/produtos", body: { mensagem: "Dados inválidos", detalhes: [ { campo: "seo.keywords", mensagem: "deve ser uma lista" } ] }.to_json))
+    expect { described_class.new(company, user: nil, client: fake).call(product) }
+      .to raise_error(described_class::Invalid, /nada foi criado.*Dados inválidos — seo.keywords: deve ser uma lista/)
+    expect(product.reload.source).to eq("lunna")
+  end
+
   it "recusa produto que já é do ERP" do
     product.update!(source: "erp", erp_key: "olist", erp_id: 1)
     expect { described_class.new(company, user: nil, client: FakeOlist.new).call(product) }.to raise_error(described_class::Invalid)
@@ -60,5 +76,14 @@ RSpec.describe Olist::Client do
     expect { client.create_product({}) }.to raise_error(Olist::Client::Error, /LUNNA_ERP_WRITES=off/)
   ensure
     ENV.delete("LUNNA_ERP_WRITES")
+  end
+end
+
+RSpec.describe Olist::Client do
+  it "erro do Olist com acento cortado no meio não quebra a mensagem" do
+    body = ("á" * 600).b
+    response = Struct.new(:status, :body).new(400, body)
+    client = described_class.new(build(:olist_connection))
+    expect { client.send(:raise_for, response, "/produtos") }.to raise_error(Olist::Client::Error) { |e| expect(e.message).to be_valid_encoding }
   end
 end

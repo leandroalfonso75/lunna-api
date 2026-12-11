@@ -59,12 +59,27 @@ module Erp
       warnings += stock!(olist_id, product)
       finish(product, olist_id, warnings, linked: false)
     rescue Olist::Client::Error => e
-      raise Invalid, "O Olist recusou: #{e.message.to_s.first(300)}"
+      raise Invalid, olist_reason(e)
+    end
+
+    # Motivo do Olist em português, sem o detalhe técnico do endereço.
+    def self.reason_from(body)
+      data = JSON.parse(body.to_s) rescue nil
+      list = Array(data.is_a?(Hash) ? (data["detalhes"] || data["erros"] || data["errors"]) : nil).map { |d| d.is_a?(Hash) ? [ d["campo"], d["mensagem"] || d["message"] ].compact.join(": ") : d.to_s }
+      msg = data.is_a?(Hash) ? (data["mensagem"] || data["message"]) : nil
+      [ msg, list.compact_blank.join("; ") ].compact_blank.join(" — ").presence || body.to_s.first(300)
     end
 
     private
 
     def client = @client ||= Olist::Client.new(@company.olist_connection)
+
+    def olist_reason(e)
+      return "A conexão com o Olist precisa ser refeita em Configurações › ERP." if e.status == 401
+      return "O Olist não respondeu agora. Nada foi criado; tente de novo em alguns minutos." if e.status.nil? || e.status.to_i >= 500
+
+      "O Olist recusou o cadastro (nada foi criado): #{self.class.reason_from(e.body)}"
+    end
 
     def check!(product)
       raise Invalid, "Só produtos criados no Lunna são exportados por aqui." if product.from_erp?
@@ -88,7 +103,10 @@ module Erp
         v = p.public_send(field)
         next if v.blank? && v != false
 
-        set(b, path, field == "icms_origin" ? v.to_s : v)
+        # mesmo formato da edição (palavras-chave em lista, NCM com pontos, números...); 11/12/2026: palavras-chave
+        # iam como texto e o Olist recusou
+        val = OlistProductWriter.erp_value(field, v)
+        set(b, path, field == "icms_origin" ? val.to_s : val)
       end
       if p.kind == "variations"
         b["variacoes"] = p.variations.map do |v|

@@ -24,7 +24,7 @@ module Olist
     OPEN_TIMEOUT = 5
     READ_TIMEOUT = 30
     MAX_ATTEMPTS = 3
-    BODY_EXCERPT_SIZE = 200
+    BODY_EXCERPT_SIZE = 1000
     PAGE_SIZE = 100
     MAX_PAGES = 500
 
@@ -210,7 +210,8 @@ module Olist
 
     def raise_for(response, path)
       klass = { 404 => NotFound, 403 => Forbidden }.fetch(response.status, Error)
-      raise klass.new(status: response.status, path: path, body: response.body.to_s.byteslice(0, BODY_EXCERPT_SIZE))
+      # o Olist responde em UTF-8 sem dizer; cortar por bytes pode partir um acento (11/12/2026: erro 500 ao montar a mensagem)
+      raise klass.new(status: response.status, path: path, body: response.body.to_s.dup.force_encoding(Encoding::UTF_8).byteslice(0, BODY_EXCERPT_SIZE).scrub)
     end
 
     def http

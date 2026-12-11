@@ -89,6 +89,9 @@ class CatalogProductsController < ApplicationController
     render json: { status: r.status, olist_id: r.olist_id, warnings: r.warnings, product: detail(r.product.reload) }
   rescue Erp::OlistProductExport::Invalid => e
     render_errors([ e.message ], status: :unprocessable_content)
+  rescue StandardError => e
+    Rails.logger.error("erp_export #{@product.id}: #{e.class}: #{e.message}")
+    render_errors([ "Erro inesperado ao exportar (#{e.class.name.demodulize}). Confira no ERP se o produto foi criado antes de tentar de novo." ], status: :unprocessable_content)
   end
 
   def reset_override

@@ -105,7 +105,10 @@ module Erp
       node[key] = value
     end
 
-    def erp_value(field, value)
+    def erp_value(field, value) = self.class.erp_value(field, value)
+
+    # Valor no formato do Olist (também usado pela exportação de produto do Lunna, Erp::OlistProductExport).
+    def self.erp_value(field, value)
       case field
       when "keywords" then value.to_s.split(",").map(&:strip).compact_blank
       when "ncm" then (d = value.to_s.gsub(/\D/, "")).size == 8 ? "#{d[0, 4]}.#{d[4, 2]}.#{d[6, 2]}" : d
