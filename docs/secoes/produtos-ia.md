@@ -247,3 +247,12 @@ que o Olist não tem, para não dar conflito nem erro:
 | brand, category, supplier | marca, categoria, fornecedor (o Olist pede o código dele) | não (ignorado) |
 | fotos | imagens (só por endereço público) | não (ignorado) |
 | titles (títulos sugeridos), technical_sheet (ficha técnica livre), condition, sale_format, line, model, ai_* , images_job, publicações | — | não existem no Olist: ignorados |
+
+### Exportar para o ERP (11/12/2026, construído)
+- Botão "Exportar para o ERP" no Criar Produto com IA (habilitado com o produto **pronto** e salvo) e na ficha
+  (`/produtos/ficha/lunna-<id>`). Abre a confirmação com o que vai e o que fica só no Lunna.
+- `Erp::OlistProductExport`: procura o SKU no Olist; se já existe, não cria — oferece **vincular** a esse cadastro.
+  Se não existe, cria (POST /produtos) com o mapa acima, lança o estoque inicial (balanço) e passa o produto para o ERP
+  (`source: "erp"`, `erp_id`), registrando em `erp_exports["olist"]`. Avisos (ex.: componente do kit sem cadastro no
+  Olist) aparecem na tela. Sem retentativa automática. Só administradores.
+- `LUNNA_ERP_WRITES=off` (Lunna local) barra toda escrita no Olist no `Olist::Client`; produção grava normalmente.
