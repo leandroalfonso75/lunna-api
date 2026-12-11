@@ -494,7 +494,9 @@ module Catalog
       end
 
       def progress(**attrs)
-        @product.update_columns(images_job: @product.reload.images_job.merge(attrs.transform_keys(&:to_s)), updated_at: Time.current)
+        # beat_at: sinal de vida da geração (a tela trata como parada quando ele envelhece; ver CatalogProductsController)
+        @product.update_columns(images_job: @product.reload.images_job.merge(attrs.transform_keys(&:to_s)).merge("beat_at" => Time.current.iso8601),
+                                updated_at: Time.current)
       end
 
       def kit_source = @kit_source ||= KitSource.new(@product.company)

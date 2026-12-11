@@ -260,10 +260,23 @@ class CatalogProductsController < ApplicationController
 
   private
 
-  # parado há mais de 20 min (job perdido) não trava uma nova geração
+  # Geração de fotos sem sinal de vida há IMAGES_STALE (o serviço de tarefas caiu, ex.: falta de memória em 11/12/2026):
+  # a tela mostra "parou; tente de novo" e uma nova geração pode começar.
+  IMAGES_STALE = 12.minutes
+  IMAGES_STALE_MESSAGE = "A geração das fotos parou; tente de novo.".freeze
+
+  def self.images_job_view(job, now: Time.current)
+    job = (job || {}).dup
+    return job unless %w[queued running].include?(job["state"])
+
+    last = [ job["beat_at"], job["started_at"] ].compact.filter_map { |t| Time.zone.parse(t.to_s) rescue nil }.max
+    return job if last.nil? || last > now - IMAGES_STALE
+
+    job.merge("state" => "failed", "message" => IMAGES_STALE_MESSAGE, "stale" => true)
+  end
+
   def images_running?(product)
-    job = product.images_job
-    job["state"] == "running" && job["started_at"].present? && Time.zone.parse(job["started_at"]) > 20.minutes.ago
+    %w[queued running].include?(self.class.images_job_view(product.images_job)["state"])
   end
 
   def start_images_job(product, opts)
@@ -317,7 +330,7 @@ class CatalogProductsController < ApplicationController
   # fotos com IA: andamento, cenas da galeria e quanto ainda dá para gerar hoje (limite da conta)
   def images_info(p)
     cfg = Catalog::Images::Config.new(Current.company)
-    { job: p.images_job, daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
+    { job: self.class.images_job_view(p.images_job), daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
       arts: Catalog::Images::ArtText::ARTS.map { |k, v| { key: k, label: v[:label] } },
       kit: p.kind == "kit" && p.component_skus.any? && !p.no_reference_skus,
       scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k) } } }
