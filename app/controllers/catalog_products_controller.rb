@@ -44,7 +44,7 @@ class CatalogProductsController < ApplicationController
       q = "%#{CatalogProduct.sanitize_sql_like(params[:q].to_s.strip)}%"
       scope = scope.where("name ILIKE :q OR sku ILIKE :q OR gtin ILIKE :q", q: q)
     end
-    render json: { products: scope.limit(200).map { |p| summary(p) }, total: scope.count }
+    render json: { products: scope.includes(:assets).limit(200).map { |p| summary(p) }, total: scope.count }
   end
 
   def show
@@ -312,19 +312,31 @@ class CatalogProductsController < ApplicationController
   def summary(p)
     { id: p.id, kind: p.kind, status: p.status, name: p.name, sku: p.sku, price: p.price&.to_f,
       variations_count: p.variations.size, components_count: p.kit_components.size, updated_at: p.updated_at,
-      ai_generated_at: p.ai_generated_at, review_count: p.ai_review.size, exported: p.erp_exports.present? }
+      ai_generated_at: p.ai_generated_at, review_count: p.ai_review.size, exported: p.erp_exports.present?,
+      # mesmas colunas da lista de produtos do ERP (11/12/2026): custo e estoque cadastrados no Lunna, e a capa
+      cost: p.cost_price&.to_f, stock: p.variations.any? ? p.variations.sum { |v| v["stock"].to_f } : p.initial_stock&.to_f,
+      cover_asset_id: p.assets.select { |a| a.kind == "foto" }.min_by { |a| [ a.position.to_i, a.id ] }&.id ||
+                      p.assets.select { |a| a.kind == "referencia" }.min_by { |a| [ a.position.to_i, a.id ] }&.id }
   end
 
   def detail(p)
     p.as_json(except: %w[company_id]).merge(
       "assets" => p.assets.map { |a| asset_json(a) },
       "components_info" => components_info(p),
-      "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : nil,
+      # produto criado no Lunna: o mesmo formato, com o estoque e o custo cadastrados no Lunna (11/12/2026)
+      "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : lunna_stock(p),
+      "stock_source" => p.from_erp? ? "erp" : "lunna",
       # anúncios vinculados ao produto, por canal de venda (28/11/2026)
       "channels" => Catalog::ChannelListings.call(Current.company, p), # também os produtos do Lunna (Anunciar, 30/11/2026)
       "erp_name" => p.from_erp? ? (p.erp_key == "olist" ? "Olist" : p.erp_key) : nil,
       "images_info" => p.from_erp? ? nil : images_info(p)
     )
+  end
+
+  def lunna_stock(p)
+    vars = Array(p.variations).to_h { |v| [ v["key"], { stock: v["stock"]&.to_f, cost: p.cost_price&.to_f } ] }
+    { stock: p.initial_stock&.to_f, total_stock: vars.any? ? vars.values.sum { |v| v[:stock].to_f } : p.initial_stock&.to_f,
+      cost: p.cost_price&.to_f, variations: vars, parts: [] }
   end
 
   # fotos com IA: andamento, cenas da galeria e quanto ainda dá para gerar hoje (limite da conta)

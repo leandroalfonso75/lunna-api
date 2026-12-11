@@ -215,3 +215,35 @@ Caminhos do ML usados: GET /sites/MLB/domain_discovery/search, /categories/:id, 
 /trends/MLB/:cat, /sites/MLB/listing_prices, /users/:id/shipping_options/free, /flex/sites/MLB/users/:id/subscriptions/v1,
 POST /items/validate; ao publicar: POST /pictures/items/upload, POST /items, POST /items/:id/description,
 POST /flex/sites/MLB/items/:id/v2, GET /users/:id/items/search?seller_sku= (recuperação sem duplicar).
+
+## Depois de criado: a mesma ficha dos produtos do ERP (11/12/2026, pedido do dono)
+- Em Produtos, o quadro **"Criados no Lunna"** tem as mesmas colunas da lista do ERP (SKU, produto com a capa, situação,
+  preço, custo, estoque, Full, total), busca por nome/SKU e contador. Rascunho/em revisão abre o Criar Produto com IA;
+  **pronto** abre a mesma ficha dos produtos do ERP (`/produtos/ficha/lunna-<id>`), com "Editar", "Anunciar" e "Fotos e
+  textos com IA".
+- No editor da ficha, o produto do Lunna salva **só no Lunna** (não há "Salvar no Lunna e ERP" enquanto não estiver no
+  ERP) e ganha os campos **Estoque** (`initial_stock`, usado no Anunciar) e **Custo** (`cost_price`) — no produto do ERP
+  eles vêm do ERP e não são editáveis (`Erp::CatalogEdit::LUNNA_ONLY`).
+- A API devolve `erp_stock` também para o produto do Lunna (estoque e custo cadastrados nele) e `stock_source`
+  (`erp` | `lunna`), para a ficha mostrar igual.
+
+## Exportação para o ERP (Olist): mapeamento preparado (ainda não existe exportação)
+Quando a exportação for feita, ela usa o mesmo mapa da edição (`Erp::OlistProductWriter::PATHS`) e **ignora** os campos
+que o Olist não tem, para não dar conflito nem erro:
+
+| Lunna | Olist | Vai? |
+|---|---|---|
+| name | descricao | sim |
+| sku, gtin, unit, ncm | sku, gtin, unidade, ncm | sim |
+| cest, icms_origin | codigoEspecificadorSubstituicaoTributaria, origem | sim |
+| warranty, notes, description | garantia, observacoes, descricaoComplementar | sim |
+| price | precos.preco | sim |
+| weight_net, weight_gross, package_width/height/length | dimensoes.* | sim |
+| stock_control, min_stock, max_stock, location, preparation_days | estoque.* | sim |
+| seo_title, seo_description, keywords, video_url | seo.* | sim |
+| variações (sku, gtin, preço) e componentes do kit | variacoes / kit | sim |
+| initial_stock | lançamento de estoque inicial (não é campo do cadastro) | à parte, depois de criar |
+| cost_price | precoCusto | sim, só na criação |
+| brand, category, supplier | marca, categoria, fornecedor (o Olist pede o código dele) | não (ignorado) |
+| fotos | imagens (só por endereço público) | não (ignorado) |
+| titles (títulos sugeridos), technical_sheet (ficha técnica livre), condition, sale_format, line, model, ai_* , images_job, publicações | — | não existem no Olist: ignorados |

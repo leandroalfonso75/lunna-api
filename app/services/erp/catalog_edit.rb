@@ -22,6 +22,11 @@ module Erp
       "kit_components" => "Componentes do kit", "images" => "Fotos"
     }.freeze
 
+    # Produto criado no Lunna (ainda fora do ERP, 11/12/2026): a mesma ficha e o mesmo editor dos produtos do ERP, salvando
+    # só no Lunna (sem "ajustes do Lunna"); aqui o estoque e o custo são do próprio Lunna e editáveis.
+    LUNNA_ONLY = %w[initial_stock cost_price].freeze
+    LABELS_LUNNA = { "initial_stock" => "Estoque", "cost_price" => "Custo" }.freeze
+
     Result = Struct.new(:product, :changes, :erp, keyword_init: true)
 
     def initialize(company, user:, writer: nil)
@@ -33,7 +38,8 @@ module Erp
     # params: { "fields" => {campo => valor}, "variations" => {key => {"sku","gtin","price","attrs"}}, "kit_components" => [...],
     #           "variation_components" => {key => [...]}, "photos" => [ids na ordem] }. mode: "lunna" | "erp"; dry_run: só a prévia.
     def call(product, params, mode:, dry_run: false)
-      raise Invalid, "Só fichas vindas do ERP são editadas por aqui." unless product.from_erp?
+      lunna = !product.from_erp?
+      raise Invalid, "Este produto ainda não está no ERP: salve só no Lunna." if lunna && mode == "erp"
 
       params = params.to_h.deep_stringify_keys
       changes = diff(product, params)
@@ -42,7 +48,7 @@ module Erp
       before = snapshot(product)
       apply!(product, params, changes)
       erp = mode == "erp" ? send_to_erp(product, changes) : nil
-      mark_overrides!(product, changes, before, erp)
+      mark_overrides!(product, changes, before, erp) unless lunna
       Result.new(product: product.reload, changes: changes, erp: erp)
     end
 
@@ -74,6 +80,14 @@ module Erp
         next if same?(old, v)
 
         list << item(f, LABELS[f], old, v)
+      end
+      unless product.from_erp?
+        Hash(params["fields"]).slice(*LUNNA_ONLY).each do |f, v|
+          v = v.to_s.strip.empty? ? nil : v.to_s.tr(",", ".").to_f
+          next if same?(product.public_send(f)&.to_f, v)
+
+          list << { key: f, label: LABELS_LUNNA[f], from: product.public_send(f)&.to_f, to: v, erp: false, reason: "só no Lunna (produto ainda fora do ERP)" }
+        end
       end
       Hash(params["variations"]).each do |key, ch|
         var = product.variations.find { |x| x["key"] == key } or next
@@ -123,7 +137,7 @@ module Erp
 
     def apply!(product, params, changes)
       changes.each do |c|
-        if FIELDS.include?(c[:key])
+        if FIELDS.include?(c[:key]) || (LUNNA_ONLY.include?(c[:key]) && !product.from_erp?)
           product.public_send("#{c[:key]}=", c[:to])
         elsif c[:key] == "kit_components"
           product.kit_components = c[:to]

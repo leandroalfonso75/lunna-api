@@ -215,6 +215,8 @@ class CatalogPublicationsController < ApplicationController
       end,
       channels: ctx.channels, flex_available: pub ? flex_available(pub) : nil,
       listing_types: CatalogPublication::LISTING_TYPE_LABELS, max_listings: CatalogPublication::MAX_LISTINGS,
+      # títulos sugeridos na criação ainda não publicados neste canal: o passo "Quantos anúncios?" preenche um por anúncio
+      title_pool: p.unused_titles(pub&.channel || "mercado_livre", except: pub),
       photos: photos_json(ctx),
       # vazio na promoção = estas margens (Configurações › Promoções), como na seção Promoções
       company: { min_margin_pct: Current.company.min_margin_pct&.to_f, max_margin_pct: Current.company.max_margin_pct&.to_f },

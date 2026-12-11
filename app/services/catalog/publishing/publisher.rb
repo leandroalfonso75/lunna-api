@@ -48,7 +48,17 @@ module Catalog
         states = @pub.listings.map { |l| results.dig(l["key"], "status") }
         status = if states.all?("publicado") then "publicado" elsif states.include?("publicado") then "parcial" else "erro" end
         @pub.update!(status: status, results: results, published_at: (status == "erro" ? @pub.published_at : Time.current))
+        sync_new_items(results)
         @pub
+      end
+
+      # Os anúncios novos entram já na lista de Anúncios do Lunna (sem esperar a sincronização de 5 minutos): a tela leva
+      # para lá depois de publicar (11/12/2026). Só leitura no ML; falha aqui não muda o resultado da publicação.
+      def sync_new_items(results)
+        ids = @pub.listings.flat_map { |l| results.dig(l["key"], "items").to_h.values.filter_map { |it| it["id"] } }.uniq
+        Ml::Sync::Items.call(@client, @account, ids) if ids.any? && @account
+      rescue StandardError => e
+        Rails.logger.warn("[publicar] anúncios novos não sincronizados agora: #{e.class}: #{e.message}")
       end
 
       private

@@ -54,6 +54,17 @@ class CatalogProduct < ApplicationRecord
   end
 
   # Componentes efetivos de uma variação marcada como kit: os comuns + os próprios (mesmo SKU soma a quantidade).
+  # Títulos sugeridos na criação (até 6) ainda não usados em anúncio PUBLICADO deste produto no canal (pedido do dono em
+  # 11/12/2026): o Anunciar preenche um por anúncio, na ordem; os que sobram ficam para anúncios futuros no mesmo canal.
+  # Título publicado não volta (o ML inativa anúncios com títulos repetidos). except: a publicação em edição.
+  def unused_titles(channel = "mercado_livre", except: nil)
+    used = publications.where(channel: channel).where.not(id: except&.id).flat_map do |pub|
+      Array(pub.data.to_h["listings"]).select { |l| pub.results.to_h.dig(l["key"], "status") == "publicado" }
+                                       .map { |l| l["title"].to_s.squish.downcase }
+    end.to_set
+    Array(titles).reject { |t| used.include?(t.to_s.squish.downcase) }
+  end
+
   def components_for(variation)
     return [] unless variation["kit"]
 

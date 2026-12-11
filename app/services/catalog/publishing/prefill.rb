@@ -10,7 +10,7 @@ module Catalog
 
       def call(product, ctx = Context.new(product))
         price = product.price&.to_f || ctx.slots.filter_map { |s| s[:price] }.first
-        title = Array(product.titles).first.presence || product.seo_title.presence || product.name.to_s
+        title = product.unused_titles.first.presence || product.seo_title.presence || product.name.to_s
         eans = ctx.slots.to_h { |s| [ s[:key], s[:gtin] ] }.compact
         {
           "account_id" => ctx.accounts.find { |a| a.status == "active" }&.id || ctx.accounts.first&.id,
