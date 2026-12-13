@@ -10,7 +10,8 @@ metadata:
     nginx.ingress.kubernetes.io/limit-connections: "50"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     cert-manager.io/cluster-issuer: "letsencrypt-prod"
-    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    # 13/12/2026: fotos anexadas (até 4 por pedido, em base64) passavam de 1 MB e o pedido era barrado (413)
+    nginx.ingress.kubernetes.io/proxy-body-size: "25m"
     # Plano com IA responde em streaming (SSE): sem buffer e com leitura longa.
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
