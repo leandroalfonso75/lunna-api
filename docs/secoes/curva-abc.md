@@ -178,3 +178,11 @@ Classifica os anúncios por faturamento (A, B, C) e mostra lucro, margem e suges
   (descrição feita com o Claude) não recebem sugestões de descrição. Marcação com
   `bin/rails "abc:descricao_ia[MLBs,SKUs]"` (MLBs dos anúncios e SKUs das variações da ficha; inclui as variações da mesma
   família com SKU da ficha). Rodado em 14/11 para as 7 fichas com MLB: 296 anúncios. Rodar de novo a cada ficha publicada.
+
+## Fotos com IA: anexos e limite de envio (v0.7.3, 13/12/2026)
+- Anúncios › Editar › Imagens e Curva ABC › Fotos usam a IA única do Lunna (chave e modelos do Painel do Lunna).
+- As fotos anexadas são reduzidas no navegador antes de enviar (lado maior 1.600 px, JPEG 85%); escolher arquivos de
+  novo substitui os anexos (máx. 4). O mesmo vale para as fotos do Criar Produto com IA e do Editar da ficha.
+- Entrada da API em produção (`cd/prod/ingress.yml`): `proxy-body-size` de 1 MB para 25 MB. Antes, pedidos com
+  anexos grandes eram barrados com 413 sem chegar ao Lunna ("Não foi possível pedir a geração").
+- 413 na tela vira "Os arquivos enviados passaram do tamanho aceito…".
