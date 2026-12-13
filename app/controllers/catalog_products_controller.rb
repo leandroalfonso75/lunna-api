@@ -275,8 +275,18 @@ class CatalogProductsController < ApplicationController
     rows = Current.company.olist_products.where(hidden_at: nil).where.not(status: "E").where.not(variation_kind: "P")
                   .where.not(sku: [ nil, "" ]).where("sku ILIKE :q OR description ILIKE :q OR gtin ILIKE :q", q: like)
                   .order(Arel.sql("CASE WHEN sku ILIKE #{OlistProduct.connection.quote("#{q}%")} THEN 0 ELSE 1 END"), :description).limit(15)
-    render json: { items: rows.map { |p| { sku: p.sku, name: p.description, gtin: p.gtin, unit: p.unit, price: p.price&.to_f,
-                                           cost: (p.fifo_unit_cost || p.cost_price)&.to_f, kit: p.kind == "K", source: "erp" } } }
+    items = rows.map { |p| { sku: p.sku, name: p.description, gtin: p.gtin, unit: p.unit, price: p.price&.to_f,
+                             cost: (p.fifo_unit_cost || p.cost_price)&.to_f, kit: p.kind == "K", source: "erp" } }
+    # 13/12/2026: também os produtos criados no Lunna, mesmo antes de irem ao ERP (o SKU do ERP vale se existir nos dois)
+    lunna = Current.company.catalog_products.where(source: "lunna").where.not(sku: [ nil, "" ]).where.not(id: params[:exclude].presence)
+                   .where("sku ILIKE :q OR name ILIKE :q OR gtin ILIKE :q", q: like).order(:name).limit(15)
+    seen = items.map { |i| i[:sku].to_s.downcase }.to_set
+    lunna.each do |p|
+      next if seen.include?(p.sku.downcase)
+
+      items << { sku: p.sku, name: p.name, gtin: p.gtin, unit: p.unit, price: p.price&.to_f, cost: p.cost_price&.to_f, kit: p.kind == "kit", source: "lunna" }
+    end
+    render json: { items: items.first(20) }
   end
 
   private
@@ -378,7 +388,10 @@ class CatalogProductsController < ApplicationController
     skus = (p.kit_components + p.common_components + p.variations.flat_map { |v| Array(v["components"]) }).map { |c| c["sku"] }.uniq
     return {} if skus.empty?
 
-    Current.company.olist_products.where(sku: skus).where.not(status: "E").order(:updated_at).each_with_object({}) do |o, h|
+    info = Current.company.catalog_products.where(source: "lunna", sku: skus).each_with_object({}) do |c, h|
+      h[c.sku] = { name: c.name, cost: c.cost_price&.to_f, price: c.price&.to_f, gtin: c.gtin, source: "lunna" }
+    end
+    Current.company.olist_products.where(sku: skus).where.not(status: "E").order(:updated_at).each_with_object(info) do |o, h|
       h[o.sku] = { name: o.description, cost: (o.fifo_unit_cost || o.cost_price)&.to_f, price: o.price&.to_f, gtin: o.gtin }
     end
   end

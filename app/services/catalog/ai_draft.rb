@@ -97,6 +97,7 @@ module Catalog
       <<~TXT
         TIPO: #{kind}#{@product.kind == 'kit' && @product.no_reference_skus ? ' (sem SKUs de referência: use as referências livres)' : ''}#{@product.kind == 'kit' && @product.use_component_references && !@product.no_reference_skus && @product.component_skus.any? ? ' (referências = os produtos que formam o kit: use as descrições, fichas técnicas e especificações de cada componente, sem misturar atributos entre eles)' : ''}
         #{variation_kit_text}
+        #{kit_composition_text}
         #{"VARIAÇÕES JÁ CRIADAS PELO USUÁRIO (#{@product.variation_axes.join(' / ')}): #{variations.join(' | ')}" if variations.any?}
         #{"JÁ PREENCHIDO PELO USUÁRIO (não mude, use como fato): #{filled}" if filled.present?}
 
@@ -105,6 +106,20 @@ module Catalog
         #{"\nAVISOS DA COLETA: #{evidence.warnings.join(' | ')}" if evidence.warnings.any?}
         #{evidence.images.any? ? "\n#{evidence.images.size} foto(s) #{photos_origin} anexada(s): use para identificar o produto e o que vem nele, mas não deduza especificações técnicas pela foto." : ''}
       TXT
+    end
+
+    # Composição do kit com as quantidades (13/12/2026): "kit de 4 unidades do mesmo produto" muda título e descrição.
+    def kit_composition_text
+      return "" unless @product.kind == "kit" && !@product.kit_with_variations && @product.kit_components.any?
+
+      comps = @product.kit_components
+      if comps.size == 1 && comps.first["quantity"].to_f > 1
+        n = comps.first["quantity"].to_f.to_i
+        "COMPOSIÇÃO DO KIT: #{n} unidades do mesmo produto (SKU #{comps.first['sku']}). É um kit de #{n} unidades: diga a quantidade no título " \
+          "(ex.: \"Kit #{n} …\") e na descrição (o que vem: #{n} unidades), e use os dados de UMA unidade na ficha técnica."
+      else
+        "COMPOSIÇÃO DO KIT: " + comps.map { |c| "#{c['quantity'].to_f.to_i} × SKU #{c['sku']}" }.join(" + ")
+      end
     end
 
     # Kit com variações: diz à IA que o produto tem uma variação por variação do pai, cada uma junto do mesmo simples. Os

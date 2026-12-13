@@ -88,11 +88,18 @@ module Catalog
     def sku_block(sku)
       erp = @company.olist_products.where(sku: sku).where.not(status: "E").order(updated_at: :desc).first
       items = MlItem.where(ml_account_id: @company.ml_accounts.select(:id), sku: sku).order(sold_quantity: :desc).limit(2).to_a
-      if erp.nil? && items.empty?
-        @warnings << "SKU #{sku} não foi encontrado nos produtos do ERP nem nos anúncios."
+      # 13/12/2026: produto criado no Lunna (ainda fora do ERP) também serve de referência
+      own = erp ? nil : @company.catalog_products.where(source: "lunna", sku: sku).where.not(id: @product.id).first
+      if erp.nil? && items.empty? && own.nil?
+        @warnings << "SKU #{sku} não foi encontrado nos produtos do ERP, do Lunna nem nos anúncios."
         return nil
       end
       lines = [ "SKU DE REFERÊNCIA #{sku}:" ]
+      if own
+        lines << "- cadastro no Lunna: #{own.name}#{own.gtin.present? ? " · EAN #{own.gtin}" : ''}#{own.brand.present? ? " · marca #{own.brand}" : ''}"
+        lines << "  ficha técnica: #{Array(own.technical_sheet).filter_map { |r| "#{r['name']}: #{r['value']}" if r.is_a?(Hash) }.join('; ').first(1500)}" if own.technical_sheet.present?
+        lines << "  descrição: #{own.description.to_s.squish.first(2000)}" if own.description.present?
+      end
       lines << "- cadastro no ERP: #{erp.description}#{erp.gtin.present? ? " · EAN #{erp.gtin}" : ''}#{erp.unit.present? ? " · unidade #{erp.unit}" : ''}" if erp
       items.each_with_index do |it, i|
         lines << "- anúncio #{it.item_id}: #{it.title}#{it.brand.present? ? " · marca #{it.brand}" : ''}#{it.model.present? ? " · modelo #{it.model}" : ''}"

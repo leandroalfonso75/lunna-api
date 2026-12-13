@@ -36,10 +36,15 @@ module Erp
       sends += [ "Custo" ] if product.cost_price.present?
       sends += [ "Estoque inicial (#{product.initial_stock.to_f.to_i})" ] if product.initial_stock.to_f.positive?
       sends += [ "Variações (#{product.variations.size})" ] if product.variations.any?
-      sends += [ "Componentes do kit" ] if product.kind == "kit"
+      sends += [ "Componentes do kit (#{product.kit_components.map { |c| "#{c['quantity'].to_f.to_i} × #{c['sku']}" }.join(' + ')})" ] if product.kind == "kit" && product.kit_components.any?
       ignored = IGNORED.select { |k, _| k == "images" ? product.assets.any? { |a| a.kind == "foto" } : product.try(k).present? }.values
+      warnings = []
+      if product.kind == "kit"
+        missing = product.kit_components.map { |c| c["sku"] } - component_erp_ids(product.kit_components).keys
+        warnings << "Exporte primeiro para o ERP: #{missing.join(', ')}. Sem isso, o kit é criado sem a composição." if missing.any?
+      end
       Result.new(status: existing ? "exists" : "ready", product: product, existing: existing,
-                 preview: { sends: sends, ignored: ignored })
+                 preview: { sends: sends, ignored: ignored, warnings: warnings })
     end
 
     # link: o SKU já existe no Olist e o usuário escolheu vincular a ele (não cria nada).
@@ -73,6 +78,14 @@ module Erp
     private
 
     def client = @client ||= Olist::Client.new(@company.olist_connection)
+
+    # Código no Olist de cada componente: a cópia sincronizada do ERP ou o produto do Lunna já exportado.
+    def component_erp_ids(comps)
+      skus = Array(comps).map { |c| c["sku"] }
+      ids = @company.olist_products.where(sku: skus).where.not(status: "E").pluck(:sku, :olist_id).to_h
+      @company.catalog_products.where(sku: skus - ids.keys, erp_key: "olist").where.not(erp_id: nil).pluck(:sku, :erp_id).each { |s, id| ids[s] ||= id }
+      ids
+    end
 
     def olist_reason(e)
       return "A conexão com o Olist precisa ser refeita em Configurações › ERP." if e.status == 401
@@ -126,7 +139,7 @@ module Erp
     # Kit: a composição pelo código de cada componente no Olist (cópia sincronizada); sem o componente, avisa.
     def kit!(olist_id, p)
       comps = Array(p.kit_components)
-      ids = @company.olist_products.where(sku: comps.map { |c| c["sku"] }).pluck(:sku, :olist_id).to_h
+      ids = component_erp_ids(comps)
       missing = comps.reject { |c| ids[c["sku"]] }.map { |c| c["sku"] }
       items = comps.filter_map { |c| { "produto" => { "id" => ids[c["sku"]] }, "quantidade" => c["quantity"].to_f } if ids[c["sku"]] }
       client.update_kit(olist_id, items) if items.any?
