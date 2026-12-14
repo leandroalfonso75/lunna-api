@@ -105,6 +105,14 @@ module Ml
 
         order_rows.each_slice(UPSERT_BATCH_SIZE) { |batch| MlOrder.upsert_all(batch, unique_by: :order_id) }
         item_rows.each_slice(UPSERT_BATCH_SIZE) { |batch| MlOrderItem.upsert_all(batch) }
+        # conta com custo e estoque no Lunna: baixa as vendas pagas e estorna as canceladas (14/12/2026)
+        if account.lunna_stock?
+          begin
+            Stock::SalesDeduction.call(account, order_rows.map { |r| r[:order_id] })
+          rescue StandardError => e
+            Rails.logger.error("[estoque Lunna] baixa por venda falhou: #{e.class}: #{e.message}")
+          end
+        end
       end
       private_class_method :save
     end

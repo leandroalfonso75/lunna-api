@@ -136,7 +136,7 @@ module Painel
     def build_rows(orders)
       items = MlOrderItem.where(order_id: orders.map(&:order_id)).group_by(&:order_id)
       skus = items.values.flatten.map(&:sku).compact_blank.uniq
-      olist = Olist::UnitCost.for_skus(@company, skus)
+      olist = Olist::UnitCost.for_skus(@company, skus, account: @account)
       manual = @company.ml_costs.where(sku: skus).index_by(&:sku)
       thumbs = @account.ml_items.where(item_id: items.values.flatten.map(&:item_id).uniq).pluck(:item_id, :thumbnail).to_h
       groups = shipment_groups(orders)

@@ -16,7 +16,7 @@ module Payloads
       document: company.document,
       phone: company.phone,
       owner_user_id: company.owner_user_id,
-      cost_source: company.cost_source,
+      lunna_stock: company.lunna_stock?,
       # Excluir conta: não para a conta da administração do Lunna (Accounts::DeleteCompany).
       deletable: !company.users.where(platform_admin: true).exists?,
       tax_pct: company.tax_pct.to_f,
@@ -63,6 +63,7 @@ module Payloads
     {
       id: account.id,
       seller_id: account.seller_id,
+      cost_source: account.cost_source,
       nickname: account.nickname,
       status: account.status,
       last_error: account.last_error,

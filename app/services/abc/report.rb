@@ -61,7 +61,7 @@ module Abc
 
       # sem custo manual: o do Olist (PEPS, kit = soma) e, sem ele, o das variações vendidas (igual a Promoções;
       # 04/11/2026, para as sugestões de preço e frete mostrarem a margem)
-      @olist_costs = Olist::UnitCost.for_skus(@account.company, metrics.filter_map(&:sku).uniq - costs_by_sku.keys)
+      @olist_costs = Olist::UnitCost.for_skus(@account.company, metrics.filter_map(&:sku).uniq - costs_by_sku.keys, account: @account)
       missing = metrics.reject { |m| m.sku.present? && (costs_by_sku[m.sku] || @olist_costs[m.sku]) }.map(&:item_id)
       @variation_costs = Painel::VariationCost.for_items(@account, missing)
       @up_sold = Ml::TitleRule.up_sold(@account)

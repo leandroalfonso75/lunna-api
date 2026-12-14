@@ -27,7 +27,7 @@ module Painel
 
       items = @account.ml_items.where(item_id: @metrics.map(&:item_id)).index_by(&:item_id)
       skus = @metrics.map(&:sku).compact_blank
-      olist = Olist::UnitCost.for_skus(@company, skus)
+      olist = Olist::UnitCost.for_skus(@company, skus, account: @account)
       manual = @company.ml_costs.where(sku: skus).index_by(&:sku)
       ads = AdsUnitCost.for_items(@account, @metrics.map(&:item_id))
       # SKU do anúncio sem custo (anúncio com variações): custo pelos SKUs das variações vendidas

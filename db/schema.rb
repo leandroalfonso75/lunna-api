@@ -255,7 +255,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.boolean "promo_limits_follow_product", default: true, null: false
     t.boolean "promo_renew_own_discount", default: true, null: false
     t.decimal "promo_max_discount_pct", precision: 5, scale: 2
-    t.string "cost_source", default: "erp", null: false
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 
@@ -363,6 +362,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.datetime "full_replenishment_synced_at"
     t.integer "auth_retry_count", default: 0, null: false
     t.datetime "auth_retry_at"
+    t.string "cost_source", default: "erp", null: false
     t.index ["company_id"], name: "index_ml_accounts_on_company_id"
     t.index ["connected_by_user_id"], name: "index_ml_accounts_on_connected_by_user_id"
     t.index ["seller_id"], name: "index_ml_accounts_on_seller_id", unique: true
@@ -1512,6 +1512,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.text "note"
     t.string "origin", default: "manual", null: false
     t.string "origin_ref"
+    t.uuid "ml_account_id"
     t.decimal "balance_after", precision: 14, scale: 3
     t.uuid "user_id"
     t.datetime "created_at", null: false
@@ -1520,6 +1521,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.index ["catalog_product_id"], name: "index_stock_movements_on_catalog_product_id"
     t.index ["company_id", "origin", "origin_ref"], name: "index_stock_movements_on_origin", unique: true, where: "(origin_ref IS NOT NULL)"
     t.index ["company_id"], name: "index_stock_movements_on_company_id"
+    t.index ["ml_account_id"], name: "index_stock_movements_on_ml_account_id"
     t.index ["user_id"], name: "index_stock_movements_on_user_id"
   end
 
@@ -1652,6 +1654,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "stock_movements", "catalog_products", on_delete: :cascade
   add_foreign_key "stock_movements", "companies"
+  add_foreign_key "stock_movements", "ml_accounts", on_delete: :nullify
   add_foreign_key "stock_movements", "users"
   add_foreign_key "subscriptions", "companies", on_delete: :cascade
   add_foreign_key "subscriptions", "plans"

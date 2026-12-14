@@ -15,7 +15,7 @@ class MlAccountsController < ApplicationController
     return render_errors([ "sem permissão" ], status: :forbidden) unless Current.user&.admin?
 
     account = Current.company.ml_accounts.find(params[:id])
-    attrs = params.permit(:ads_roas_target_enabled, :ads_roas_target).to_h
+    attrs = params.permit(:ads_roas_target_enabled, :ads_roas_target, :cost_source).to_h
     attrs["ads_roas_target"] = attrs["ads_roas_target"].to_s.tr(",", ".").presence if attrs.key?("ads_roas_target")
     if ActiveModel::Type::Boolean.new.cast(attrs["ads_roas_target_enabled"]) && (attrs["ads_roas_target"] || account.ads_roas_target).blank?
       return render_errors([ "Informe o ROAS Objetivo para ligar." ], status: :unprocessable_content)

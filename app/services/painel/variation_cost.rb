@@ -22,7 +22,7 @@ module Painel
 
       skus = sold.keys.map(&:last).uniq
       company = account.company
-      olist = Olist::UnitCost.for_skus(company, skus)
+      olist = Olist::UnitCost.for_skus(company, skus, account: account)
       manual = company.ml_costs.where(sku: skus).index_by(&:sku)
       cost_of = ->(sku) { olist[sku]&.value&.to_f || (manual[sku] && manual[sku].cost.to_f + manual[sku].extra.to_f) }
 

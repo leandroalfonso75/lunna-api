@@ -38,7 +38,9 @@ class CatalogProductsController < ApplicationController
   JSON_FIELDS = %i[titles technical_sheet variation_axes variations kit_components common_components references regulatory].freeze
 
   def index
-    scope = Current.company.catalog_products.order(updated_at: :desc).where(source: params[:source] == "erp" ? "erp" : "lunna")
+    scope = Current.company.catalog_products.order(updated_at: :desc)
+    # "Criados no Lunna" (14/12/2026): continuam na lista depois de exportados/vinculados ao ERP (com o selo "No ERP")
+    scope = params[:source] == "erp" ? scope.where(source: "erp") : scope.where("source = 'lunna' OR erp_exports <> '{}'::jsonb")
     scope = scope.where(status: params[:status]) if CatalogProduct::STATUSES.include?(params[:status])
     if params[:q].present?
       # mesma busca da seção Produtos: cada palavra em qualquer ordem, sem acento/maiúscula, parte do SKU
@@ -367,12 +369,23 @@ class CatalogProductsController < ApplicationController
     attrs
   end
 
+  def erp_numbers(p)
+    return {} unless p.from_erp? && p.erp_id
+
+    o = Current.company.olist_products.find_by(olist_id: p.erp_id)
+    return {} unless o
+
+    { cost: Olist::UnitCost.cost_of(o)&.value&.to_f, stock: o.stock_available&.to_f, erp_id: p.erp_id }
+  end
+
   def summary(p)
     { id: p.id, kind: p.kind, status: p.status, name: p.name, sku: p.sku, price: p.price&.to_f,
       variations_count: p.variations.size, components_count: p.kit_components.size, updated_at: p.updated_at,
       ai_generated_at: p.ai_generated_at, review_count: p.ai_review.size, exported: p.erp_exports.present?,
       # mesmas colunas da lista de produtos do ERP (11/12/2026): custo e estoque cadastrados no Lunna, e a capa
       cost: p.cost_price&.to_f, stock: p.variations.any? ? p.variations.sum { |v| v["stock"].to_f } : p.initial_stock&.to_f,
+      # já no ERP (exportado/vinculado): custo e estoque da cópia sincronizada do ERP
+      **erp_numbers(p),
       cover_asset_id: p.assets.select { |a| a.kind == "foto" }.min_by { |a| [ a.position.to_i, a.id ] }&.id ||
                       p.assets.select { |a| a.kind == "referencia" }.min_by { |a| [ a.position.to_i, a.id ] }&.id }
   end
@@ -413,7 +426,7 @@ class CatalogProductsController < ApplicationController
   # nome e custo dos SKUs usados como componentes (para a tela mostrar e somar o custo do kit)
   def stock_movements_json(p)
     slots = p.variations.any? ? p.variations.map { |v| [ v["key"], v["attrs"].to_h.values.join(" / ").presence || v["sku"] ] } : [ [ nil, nil ] ]
-    { cost_source: Current.company.cost_source, kinds: StockMovement::KINDS,
+    { lunna_stock: Current.company.lunna_stock?, kinds: StockMovement::KINDS,
       slots: slots.map do |key, name|
         list = p.stock_movements.for_slot(key).chronological.to_a
         fifo = Stock::Fifo.call(list)

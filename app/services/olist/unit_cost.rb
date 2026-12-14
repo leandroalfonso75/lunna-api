@@ -6,13 +6,13 @@ module Olist
     Result = Struct.new(:value, :source, keyword_init: true)
 
     # => { "SKU" => Result } só para SKUs com custo conhecido no Olist.
-    def self.for_skus(company, skus)
+    # account (14/12/2026): conta com custo e estoque no Lunna usa o custo PEPS dos lançamentos do Lunna primeiro; o que
+    # não tiver cadastro no Lunna ainda usa o do ERP, se houver. Sem conta (ou conta no modo ERP): como sempre.
+    def self.for_skus(company, skus, account: nil)
       skus = skus.compact_blank.uniq
       return {} if skus.empty?
 
-      # custo e estoque no Lunna (14/12/2026): o custo PEPS dos lançamentos do Lunna vale primeiro; o que não tiver
-      # cadastro no Lunna ainda usa o do ERP, se houver
-      if company.respond_to?(:lunna_stock?) && company.lunna_stock?
+      if account&.lunna_stock?
         lunna = lunna_costs(company, skus)
         rest = skus - lunna.keys
         return lunna if rest.empty?

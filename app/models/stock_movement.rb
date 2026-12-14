@@ -6,6 +6,7 @@ class StockMovement < ApplicationRecord
   belongs_to :company
   belongs_to :catalog_product
   belongs_to :user, optional: true
+  belongs_to :ml_account, optional: true
 
   validates :kind, inclusion: { in: KINDS.keys }
   validates :quantity, numericality: { greater_than_or_equal_to: 0 }

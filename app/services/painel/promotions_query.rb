@@ -187,7 +187,7 @@ module Painel
 
     def context(items)
       skus = items.map(&:sku).compact_blank.uniq
-      olist = Olist::UnitCost.for_skus(@company, skus)
+      olist = Olist::UnitCost.for_skus(@company, skus, account: @account)
       manual = @company.ml_costs.where(sku: skus).index_by(&:sku)
       missing = items.reject { |i| olist[i.sku] || manual[i.sku] }.map(&:item_id)
       {

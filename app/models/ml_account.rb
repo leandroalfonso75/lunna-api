@@ -49,6 +49,10 @@ class MlAccount < ApplicationRecord
 
   validates :seller_id, presence: true, uniqueness: true
   validates :status, inclusion: { in: STATUSES }
+  # De onde vêm custo e estoque desta conta (14/12/2026): "erp" (sincronizado do ERP) ou "lunna" (lançamentos, PEPS)
+  COST_SOURCES = %w[erp lunna].freeze
+  validates :cost_source, inclusion: { in: COST_SOURCES }
+  def lunna_stock? = cost_source == "lunna"
 
   scope :active, -> { where(status: "active") }
 end
