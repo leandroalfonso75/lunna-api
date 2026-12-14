@@ -50,6 +50,10 @@ class Company < ApplicationRecord
   validates :ai_image_model, format: { with: AI_MODEL_FORMAT }, length: { maximum: 120 }, allow_nil: true
   validates :max_margin_pct, numericality: { greater_than: -100, less_than: 100 }, allow_nil: true
   validates :promo_routine_mode, inclusion: { in: %w[simulation apply] }
+  # De onde vêm custo e estoque (14/12/2026): "erp" (sincronizado do ERP) ou "lunna" (lançamentos no Lunna, PEPS)
+  COST_SOURCES = %w[erp lunna].freeze
+  validates :cost_source, inclusion: { in: COST_SOURCES }
+  def lunna_stock? = cost_source == "lunna"
   validates :ads_daily_budget_max, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true
   validates :ads_cost_days, inclusion: { in: Painel::AdsUnitCost::DAYS_OPTIONS }
   validates :promo_schedule_hour, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23 }

@@ -129,7 +129,12 @@ class CatalogPublicationsController < ApplicationController
       qty = value.to_s.tr(",", ".").to_f
       return render_errors([ "Estoque não pode ser negativo." ], status: :unprocessable_content) if qty.negative?
 
-      if key == CatalogPublication::SIMPLE_SLOT
+      if Current.company.lunna_stock?
+        # custo e estoque no Lunna: vira um lançamento de balanço (aparece no histórico e mantém o PEPS)
+        Stock::Record.call(product, { kind: "B", quantity: qty, variation_key: key == CatalogPublication::SIMPLE_SLOT ? nil : key,
+                                      note: "Informado no Anunciar" }, user: Current.user)
+        product.reload
+      elsif key == CatalogPublication::SIMPLE_SLOT
         product.initial_stock = qty
       else
         product.variations = product.variations.map { |v| v["key"] == key ? v.merge("stock" => qty) : v }
@@ -139,6 +144,8 @@ class CatalogPublicationsController < ApplicationController
     render json: payload(@pub.reload)
   rescue ActiveRecord::RecordInvalid => e
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
+  rescue Stock::Record::Invalid => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   def validate

@@ -24,8 +24,8 @@
 class CatalogProductsController < ApplicationController
   # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
   # administrador (regra de ouro 3).
-  before_action :require_admin!, only: [ :erp_edit, :erp_export_preview, :erp_export ]
-  before_action :set_product, only: [ :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
+  before_action :require_admin!, only: [ :create_stock_movement, :erp_edit, :erp_export_preview, :erp_export ]
+  before_action :set_product, only: [ :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 
   EDITABLE = %i[
@@ -95,6 +95,24 @@ class CatalogProductsController < ApplicationController
   rescue StandardError => e
     Rails.logger.error("erp_export #{@product.id}: #{e.class}: #{e.message}")
     render_errors([ "Erro inesperado ao exportar (#{e.class.name.demodulize}). Confira no ERP se o produto foi criado antes de tentar de novo." ], status: :unprocessable_content)
+  end
+
+  # Lançar estoque no Lunna (14/12/2026; empresa com custo e estoque no Lunna). GET: histórico e saldo/custo PEPS por
+  # variação; POST {kind: E|S|B, quantity, unit_cost, moved_on, deposit, note, variation_key}: grava e devolve o mesmo.
+  def stock_movements
+    render json: stock_movements_json(@product)
+  end
+
+  def create_stock_movement
+    unless Current.company.lunna_stock?
+      return render_errors([ "O estoque desta empresa vem do ERP: lance a movimentação no ERP. (Configurações › Empresa › Custo e estoque)" ], status: :unprocessable_content)
+    end
+    return render_errors([ "Produto do ERP: o estoque dele vem do ERP." ], status: :unprocessable_content) if @product.from_erp?
+
+    Stock::Record.call(@product, params.permit(:kind, :quantity, :unit_cost, :moved_on, :deposit, :note, :variation_key).to_h.symbolize_keys, user: Current.user)
+    render json: stock_movements_json(@product.reload), status: :created
+  rescue Stock::Record::Invalid => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   def reset_override
@@ -393,6 +411,20 @@ class CatalogProductsController < ApplicationController
                          check: a.check, source_asset_id: a.source_asset_id }
 
   # nome e custo dos SKUs usados como componentes (para a tela mostrar e somar o custo do kit)
+  def stock_movements_json(p)
+    slots = p.variations.any? ? p.variations.map { |v| [ v["key"], v["attrs"].to_h.values.join(" / ").presence || v["sku"] ] } : [ [ nil, nil ] ]
+    { cost_source: Current.company.cost_source, kinds: StockMovement::KINDS,
+      slots: slots.map do |key, name|
+        list = p.stock_movements.for_slot(key).chronological.to_a
+        fifo = Stock::Fifo.call(list)
+        { variation_key: key, name: name, balance: fifo.balance, unit_cost: fifo.unit_cost&.to_f, stock_value: fifo.stock_value,
+          shortfall: fifo.shortfall, layers: fifo.layers,
+          movements: list.reverse.map { |m| { id: m.id, kind: m.kind, quantity: m.quantity.to_f, unit_cost: m.unit_cost&.to_f, moved_on: m.moved_on,
+                                               deposit: m.deposit, note: m.note, balance_after: m.balance_after&.to_f, origin: m.origin,
+                                               user: m.user&.name, created_at: m.created_at } } }
+      end }
+  end
+
   def components_info(p)
     skus = (p.kit_components + p.common_components + p.variations.flat_map { |v| Array(v["components"]) }).map { |c| c["sku"] }.uniq
     return {} if skus.empty?

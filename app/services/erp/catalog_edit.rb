@@ -81,7 +81,8 @@ module Erp
 
         list << item(f, LABELS[f], old, v)
       end
-      unless product.from_erp?
+      # custo e estoque no Lunna (14/12/2026): mudam só por "Lançar estoque" (histórico e PEPS), não pelo editor
+      unless product.from_erp? || product.company.lunna_stock?
         Hash(params["fields"]).slice(*LUNNA_ONLY).each do |f, v|
           v = v.to_s.strip.empty? ? nil : v.to_s.tr(",", ".").to_f
           next if same?(product.public_send(f)&.to_f, v)

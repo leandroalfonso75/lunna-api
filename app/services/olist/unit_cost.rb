@@ -10,6 +10,43 @@ module Olist
       skus = skus.compact_blank.uniq
       return {} if skus.empty?
 
+      # custo e estoque no Lunna (14/12/2026): o custo PEPS dos lançamentos do Lunna vale primeiro; o que não tiver
+      # cadastro no Lunna ainda usa o do ERP, se houver
+      if company.respond_to?(:lunna_stock?) && company.lunna_stock?
+        lunna = lunna_costs(company, skus)
+        rest = skus - lunna.keys
+        return lunna if rest.empty?
+
+        return erp_costs(company, rest).merge(lunna)
+      end
+
+      erp_costs(company, skus)
+    end
+
+    # Produtos do Lunna: custo do produto (ou da variação, pelo SKU dela); kit = soma dos componentes × quantidade.
+    def self.lunna_costs(company, skus)
+      result = {}
+      products = company.catalog_products.where(source: "lunna").to_a
+      by_sku = {}
+      products.each do |p|
+        by_sku[p.sku] ||= p.cost_price&.to_f if p.sku.present? && p.kind != "kit"
+        p.variations.each { |v| by_sku[v["sku"]] ||= (v["cost"].presence || p.cost_price)&.to_f if v["sku"].present? && !v["kit"] }
+      end
+      skus.each do |sku|
+        p = products.find { |x| x.sku == sku }
+        value = if p&.kind == "kit" && !p.kit_with_variations
+                  comps = p.kit_components
+                  costs = comps.map { |c| by_sku[c["sku"]].to_f * c["quantity"].to_f }
+                  comps.any? && comps.all? { |c| by_sku[c["sku"]].to_f.positive? } ? costs.sum : nil
+                else
+                  by_sku[sku]
+                end
+        result[sku] = Result.new(value: value.round(4), source: "lunna") if value.to_f.positive?
+      end
+      result
+    end
+
+    def self.erp_costs(company, skus)
       products = OlistProduct.where(company_id: company.id, sku: skus).where.not(status: "E").where.not(variation_kind: "P")
         .order(Arel.sql("olist_updated_at DESC NULLS LAST")).to_a
       kits = Olist::KitResolver.for_kits(company, products)

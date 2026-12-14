@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -255,6 +255,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
     t.boolean "promo_limits_follow_product", default: true, null: false
     t.boolean "promo_renew_own_discount", default: true, null: false
     t.decimal "promo_max_discount_pct", precision: 5, scale: 2
+    t.string "cost_source", default: "erp", null: false
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
   end
 
@@ -1305,7 +1306,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
@@ -1499,6 +1500,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "stock_movements", force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.bigint "catalog_product_id", null: false
+    t.string "variation_key"
+    t.string "kind", null: false
+    t.decimal "quantity", precision: 14, scale: 3, null: false
+    t.decimal "unit_cost", precision: 14, scale: 4
+    t.date "moved_on", null: false
+    t.string "deposit"
+    t.text "note"
+    t.string "origin", default: "manual", null: false
+    t.string "origin_ref"
+    t.decimal "balance_after", precision: 14, scale: 3
+    t.uuid "user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["catalog_product_id", "variation_key", "moved_on", "id"], name: "index_stock_movements_on_product_slot"
+    t.index ["catalog_product_id"], name: "index_stock_movements_on_catalog_product_id"
+    t.index ["company_id", "origin", "origin_ref"], name: "index_stock_movements_on_origin", unique: true, where: "(origin_ref IS NOT NULL)"
+    t.index ["company_id"], name: "index_stock_movements_on_company_id"
+    t.index ["user_id"], name: "index_stock_movements_on_user_id"
+  end
+
   create_table "subscriptions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "company_id", null: false
     t.bigint "plan_id"
@@ -1626,6 +1650,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "stock_movements", "catalog_products", on_delete: :cascade
+  add_foreign_key "stock_movements", "companies"
+  add_foreign_key "stock_movements", "users"
   add_foreign_key "subscriptions", "companies", on_delete: :cascade
   add_foreign_key "subscriptions", "plans"
   add_foreign_key "users", "companies", on_delete: :cascade
