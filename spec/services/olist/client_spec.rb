@@ -34,11 +34,18 @@ RSpec.describe Olist::Client do
     expect { client.product(99) }.to raise_error(described_class::NotFound)
   end
 
+  it "429: respeita o Retry-After e tenta até 4 vezes; outros 4xx não repetem (14/12/2026)" do
+    stub_request(:get, "#{base}/produtos/6").to_return({ status: 429, headers: { "Retry-After" => "3" }, body: "" },
+                                                       { status: 429, body: "" }, { status: 429, body: "" }, { status: 200, body: { id: 6 }.to_json })
+    expect(client.product(6)).to eq("id" => 6)
+    expect(sleeps).to eq([ 3, 4, 8 ])
+  end
+
   it "repete em 429/5xx e depois consegue" do
     stub_request(:get, "#{base}/produtos/5").to_return({ status: 429, body: "" }, { status: 200, body: { id: 5 }.to_json })
 
     expect(client.product(5)).to eq("id" => 5)
-    expect(sleeps).to eq([ 0.9 ])
+    expect(sleeps).to eq([ 2 ]) # 429 espera mais (14/12/2026)
   end
 
   it "desiste depois de 3 tentativas" do

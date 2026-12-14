@@ -166,4 +166,20 @@ RSpec.describe Olist::SyncCosts do
 
     expect { Olist::SyncJob.perform_now(connection.id) }.to have_enqueued_job(Olist::SyncCostsJob).with(connection.id)
   end
+
+  it "recusa passageira: tenta de novo na mesma rodada, depois de uma pausa, e registra o código no log (14/12/2026)" do
+    product(9)
+    stub_request(:get, "#{base}/estoque/9/logs-movimentacao").with(query: hash_including({ "limit" => "100" }))
+      .to_return({ status: 400, body: { mensagem: "Erro passageiro" }.to_json },
+                 { status: 200, body: { itens: [ movement(1, "E", 3, preco: 4) ], paginacao: { total: 1 } }.to_json })
+    pauses = []
+    allow(Rails.logger).to receive(:warn).and_call_original
+    described_class.new(connection, sleeper: ->(s) { pauses << s }).call
+
+    expect(pauses).to eq([ described_class::RETRY_PAUSE ])
+    expect(Rails.logger).to have_received(:warn).with(/produto 9 \(Olist::Client::Error, status 400\): .*Erro passageiro/)
+    expect(connection.reload.costs_status).to eq("ok")
+    expect(OlistProduct.find_by(olist_id: 9).fifo_unit_cost.to_f).to eq(4.0)
+  end
 end
+

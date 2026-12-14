@@ -8,9 +8,20 @@ module Olist
     RECHECK = 1.day
     FORBIDDEN_RETRY = 30.minutes
 
-    def initialize(connection, client: Olist::Client.new(connection))
+    RETRY_LIMIT = 20 # mais que isso numa rodada não é passageiro: fica para a próxima
+    RETRY_PAUSE = 5
+
+    def initialize(connection, client: Olist::Client.new(connection), sleeper: ->(s) { sleep(s) })
       @connection = connection
       @client = client
+      @sleeper = sleeper
+    end
+
+    # código e resumo da resposta do Olist no log (o corpo vem só da API; o token vai no cabeçalho, nunca aqui)
+    def log_failure(product, error)
+      status = error.respond_to?(:status) ? error.status : nil
+      detail = error.respond_to?(:body) ? error.body.to_s.gsub(/\s+/, " ").first(160) : error.message.to_s.first(160)
+      Rails.logger.warn("Olist::SyncCosts: produto #{product.olist_id} (#{error.class}, status #{status || 'sem resposta'}): #{detail}")
     end
 
     def call
@@ -19,12 +30,29 @@ module Olist
       products = candidates.to_a
       failed = false
 
+      retry_later = []
       products.each do |product|
         sync_product(product)
       rescue Olist::Client::Forbidden
         return @connection.update!(costs_status: "forbidden", costs_checked_at: Time.current)
       rescue Olist::Client::Error, Olist::OAuth::Error => e
-        Rails.logger.warn("Olist::SyncCosts: produto #{product.olist_id} (#{e.class})")
+        log_failure(product, e)
+        retry_later << product
+      end
+      # recusa passageira (ex.: excesso de consultas logo depois de uma publicação): tenta de novo na mesma rodada, uma vez,
+      # depois de uma pausa (14/12/2026)
+      if retry_later.any? && retry_later.size <= RETRY_LIMIT
+        @sleeper.call(RETRY_PAUSE)
+        retry_later.each do |product|
+          sync_product(product)
+          Rails.logger.info("Olist::SyncCosts: produto #{product.olist_id} ok na segunda tentativa")
+        rescue Olist::Client::Forbidden
+          return @connection.update!(costs_status: "forbidden", costs_checked_at: Time.current)
+        rescue Olist::Client::Error, Olist::OAuth::Error => e
+          log_failure(product, e)
+          failed = true
+        end
+      elsif retry_later.any?
         failed = true
       end
 

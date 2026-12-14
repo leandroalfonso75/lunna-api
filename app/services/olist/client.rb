@@ -24,6 +24,8 @@ module Olist
     OPEN_TIMEOUT = 5
     READ_TIMEOUT = 30
     MAX_ATTEMPTS = 3
+    MAX_ATTEMPTS_429 = 4
+    MAX_WAIT_429 = 15
     BODY_EXCERPT_SIZE = 1000
     PAGE_SIZE = 100
     MAX_PAGES = 500
@@ -164,10 +166,20 @@ module Olist
         end
 
         return parse(response.body) if (200...300).cover?(response.status)
-        raise_for(response, path) unless retryable?(response.status) && attempt < MAX_ATTEMPTS
 
-        @sleeper.call(0.9 * attempt)
+        # excesso de consultas (429): mais paciência que nos erros 5xx, respeitando o Retry-After do Olist (14/12/2026)
+        limit = response.status == 429 ? MAX_ATTEMPTS_429 : MAX_ATTEMPTS
+        raise_for(response, path) unless retryable?(response.status) && attempt < limit
+
+        @sleeper.call(response.status == 429 ? wait_429(response, attempt) : 0.9 * attempt)
       end
+    end
+
+    # espera antes de tentar de novo depois de um 429: o Retry-After (segundos) se vier, senão 2, 4, 8 s (até 15 s)
+    def wait_429(response, attempt)
+      header = response.headers && response.headers["retry-after"].to_s
+      seconds = header.match?(/\A\d+\z/) ? header.to_i : 2**attempt
+      seconds.clamp(1, MAX_WAIT_429)
     end
 
     # Uma única tentativa: se falhar (inclusive por timeout), o chamador decide.
