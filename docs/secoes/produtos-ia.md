@@ -269,7 +269,8 @@ que o Olist não tem, para não dar conflito nem erro:
   estilo e título da arte) vai como "evite". Na arte, troca de estilo e inverte a disposição.
 - **Estilos de arte** (`bin/catalog_art3.py`, `ArtRender::STYLES`), mesma identidade (Montserrat + paleta tirada do
   produto), alternados na galeria a partir de um sorteado:
-  - `classico`: degradê com luz de estúdio, sobretítulo e cartões com ícone (o de antes);
+  - `classico`: degradê com luz de estúdio, sobretítulo e cartões com ícone (o de antes) — FORA do rodízio desde a v0.8.1
+    (o dono achou com cara de "padrão de IA"); só redesenha artes antigas;
   - `faixa`: faixa sólida na cor de destaque no alto, título branco ExtraBold, destaque sublinhado; itens com barra lateral;
   - `editorial`: fundo liso claro, título Black com barra grossa de destaque ao lado, itens numerados 01/02/03 com fios;
   - `minimal`: fundo branco, título centralizado SemiBold, destaque sublinhado, itens numerados finos sem caixas.

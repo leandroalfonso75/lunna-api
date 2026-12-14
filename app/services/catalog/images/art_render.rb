@@ -5,8 +5,10 @@ module Catalog
     module ArtRender
       module_function
 
-      # estilos visuais das artes v3 (bin/catalog_art3.py): a galeria alterna entre eles, mantendo fonte e paleta
-      STYLES = %w[classico faixa editorial minimal].freeze
+      # estilos visuais das artes v3 (bin/catalog_art3.py): a galeria alterna entre eles, mantendo fonte e paleta.
+      # O "classico" (cartões com ícone, o de antes) saiu do rodízio a pedido do dono (14/12/2026); fica só para as
+      # artes antigas, que continuam se redesenhando iguais ao editar o texto.
+      STYLES = %w[faixa editorial minimal].freeze
 
       def call(rec_png, arte, kind, accent:, background:, parts:, tools: Tools)
         items = Array(arte["itens"])
