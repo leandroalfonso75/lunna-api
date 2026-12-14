@@ -48,6 +48,8 @@ module Painel
       @listings = listings_by_sku(skus, parts)
       asks = @account.ml_full_replenishments.where(seller_sku: skus, recommendation_type: "REPLENISH").group(:seller_sku).sum(:suggested_quantity)
       thumbs = thumbnails(skus)
+      lunna_by_sku = lunna_slots
+      accounts = @company.ml_accounts.order(:nickname).to_a
       rows = products.map do |p|
         olist = p.stock_available.to_f
         info = full.key?(p.sku) ? full[p.sku] : nil
@@ -61,6 +63,19 @@ module Painel
           total: total, unit_cost: cost.positive? ? cost.round(2) : nil, value_olist: (olist * cost).round(2), value_full: (full_units * cost).round(2),
           sold_30d: sold[p.sku].round, coverage_days: coverage, full_asks: asks[p.sku],
           state: state_for(total, coverage, sold[p.sku].round), listings: @listings[p.sku] || [] }
+          .merge(per_account(lunna_by_sku[p.sku], accounts, olist))
+      end
+      # produtos do Lunna que não estão no ERP (conta sem ERP): entram com o estoque do Lunna de cada conta
+      known = rows.map { |r| r[:sku] }.to_set
+      lunna_by_sku.each do |sku, (cp, key)|
+        next if known.include?(sku) || cp.kind == "kit"
+
+        extra = per_account([ cp, key ], accounts, 0.0)
+        units = extra[:by_account].values.compact.max.to_f
+        cost = Stock::Ledger.fifo(cp, key, extra[:unified] ? nil : accounts.find(&:lunna_stock?)&.id).unit_cost || cp.cost_price&.to_f
+        rows << { sku: sku, description: cp.name, thumbnail: thumbs[sku], status: "A", olist: nil, reserved: 0, full: nil, full_unavailable: nil,
+                  total: units, unit_cost: cost&.round(2), value_olist: 0, value_full: 0, sold_30d: sold[sku].to_f.round, coverage_days: nil,
+                  full_asks: nil, state: state_for(units, nil, sold[sku].to_f.round), listings: @listings[sku] || [], lunna_only: true }.merge(extra)
       end
       filtered = filter_depot(rows)
       sorted = sort_depot(filtered)
@@ -72,8 +87,28 @@ module Painel
                    stalled: rows.count { |r| r[:state] == "parado" }, without_cost: rows.count { |r| r[:unit_cost].nil? && r[:olist].positive? } },
         rows: sorted.slice((page - 1) * per, per) || [], total: sorted.size, page: page, per_page: per,
         sort: depot_sort_key, low_coverage_days: LOW_COVERAGE_DAYS,
+        # uma coluna de estoque por conta (14/12/2026): de onde vem o estoque de cada uma
+        accounts: accounts.map { |acc| { id: acc.id, nickname: acc.nickname, cost_source: acc.cost_source } },
         synced_at: @company.olist_products.maximum(:synced_at)
       }
+    end
+
+    # SKU → [produto do Lunna, variação] (produtos criados no Lunna)
+    def lunna_slots
+      @company.catalog_products.where(source: "lunna").each_with_object({}) do |cp, h|
+        h[cp.sku] = [ cp, nil ] if cp.sku.present? && cp.variations.empty?
+        cp.variations.each { |v| h[v["sku"]] = [ cp, v["key"] ] if v["sku"].present? && !v["kit"] }
+      end
+    end
+
+    # Estoque de cada conta: do ERP (o do depósito) ou do razão do Lunna daquela conta / do controle único do produto
+    def per_account(lunna, accounts, erp_units)
+      cp, key = lunna
+      by = accounts.to_h do |acc|
+        ledger = cp && !cp.from_erp? ? Stock::Ledger.for(cp, acc) : :erp
+        [ acc.id, ledger == :erp ? erp_units : Stock::Ledger.fifo(cp, key, ledger).balance ]
+      end
+      { by_account: by, unified: cp&.stock_unified ? cp.stock_unified_source : nil }
     end
 
     # --- aba Full ---

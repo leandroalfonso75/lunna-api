@@ -3,6 +3,9 @@
 class CreateLunnaStock < ActiveRecord::Migration[8.1]
   def change
     add_column :ml_accounts, :cost_source, :string, null: false, default: "erp"
+    # "Controle de estoque único" do produto: todas as contas usam um só saldo, da origem escolhida (erp | lunna)
+    add_column :catalog_products, :stock_unified, :boolean, null: false, default: false
+    add_column :catalog_products, :stock_unified_source, :string
 
     create_table :stock_movements do |t|
       t.references :company, type: :uuid, null: false, foreign_key: true
@@ -16,12 +19,13 @@ class CreateLunnaStock < ActiveRecord::Migration[8.1]
       t.text :note
       t.string :origin, null: false, default: "manual" # manual | venda | estorno (baixa automática por venda)
       t.string :origin_ref
-      t.references :ml_account, type: :uuid, foreign_key: { on_delete: :nullify }
+      # razão do Lunna: a conta dona do estoque (cada conta cuida do seu); vazio = controle único do produto
+      t.references :ml_account, type: :uuid, foreign_key: { on_delete: :cascade }
       t.decimal :balance_after, precision: 14, scale: 3
       t.references :user, type: :uuid, foreign_key: true
       t.timestamps
     end
-    add_index :stock_movements, [ :catalog_product_id, :variation_key, :moved_on, :id ], name: "index_stock_movements_on_product_slot"
+    add_index :stock_movements, [ :catalog_product_id, :variation_key, :ml_account_id, :moved_on, :id ], name: "index_stock_movements_on_product_slot"
     add_index :stock_movements, [ :company_id, :origin, :origin_ref ], unique: true, where: "origin_ref IS NOT NULL", name: "index_stock_movements_on_origin"
 
     # contas de empresas sem ERP conectado passam a controlar custo e estoque no Lunna (as com ERP seguem no ERP)

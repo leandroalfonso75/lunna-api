@@ -191,6 +191,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.jsonb "erp_warnings", default: [], null: false
     t.jsonb "local_overrides", default: {}, null: false
     t.jsonb "images_job", default: {}, null: false
+    t.boolean "stock_unified", default: false, null: false
+    t.string "stock_unified_source"
     t.index ["company_id", "created_at"], name: "index_catalog_products_on_company_id_and_created_at"
     t.index ["company_id", "erp_key", "erp_id"], name: "index_catalog_products_on_erp", unique: true, where: "(erp_id IS NOT NULL)"
     t.index ["company_id"], name: "index_catalog_products_on_company_id"
@@ -1517,7 +1519,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
     t.uuid "user_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["catalog_product_id", "variation_key", "moved_on", "id"], name: "index_stock_movements_on_product_slot"
+    t.index ["catalog_product_id", "variation_key", "ml_account_id", "moved_on", "id"], name: "index_stock_movements_on_product_slot"
     t.index ["catalog_product_id"], name: "index_stock_movements_on_catalog_product_id"
     t.index ["company_id", "origin", "origin_ref"], name: "index_stock_movements_on_origin", unique: true, where: "(origin_ref IS NOT NULL)"
     t.index ["company_id"], name: "index_stock_movements_on_company_id"
@@ -1654,7 +1656,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_030000) do
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "stock_movements", "catalog_products", on_delete: :cascade
   add_foreign_key "stock_movements", "companies"
-  add_foreign_key "stock_movements", "ml_accounts", on_delete: :nullify
+  add_foreign_key "stock_movements", "ml_accounts", on_delete: :cascade
   add_foreign_key "stock_movements", "users"
   add_foreign_key "subscriptions", "companies", on_delete: :cascade
   add_foreign_key "subscriptions", "plans"

@@ -98,6 +98,14 @@ module Ml
         done = 0
         pending(account).order(Arel.sql("(status = 'opened' AND action_responsible IN ('seller', 'respondent')) DESC, status = 'opened' DESC, details_synced_at IS NOT NULL, date_created DESC")).limit(limit).each do |claim|
           claim.update_columns(fetch_details(client, claim, reasons).merge(details_synced_at: Time.current, updated_at: Time.current))
+          # devolução recebida (status "delivered"): volta ao estoque do Lunna o que a venda baixou (14/12/2026)
+          if claim.order_id && claim.devolution.is_a?(Hash) && claim.devolution["status"] == "delivered"
+            begin
+              Stock::SalesDeduction.new(account).returns([ claim.order_id ])
+            rescue StandardError => e
+              Rails.logger.error("[estoque Lunna] devolução #{claim.claim_id}: #{e.class}: #{e.message}")
+            end
+          end
           done += 1
         rescue Ml::Client::Error => e
           notes << "reclamação #{claim.claim_id}: #{e.message}"

@@ -129,10 +129,11 @@ class CatalogPublicationsController < ApplicationController
       qty = value.to_s.tr(",", ".").to_f
       return render_errors([ "Estoque não pode ser negativo." ], status: :unprocessable_content) if qty.negative?
 
-      if Current.company.lunna_stock?
-        # custo e estoque no Lunna: vira um lançamento de balanço (aparece no histórico e mantém o PEPS)
+      ledger = ctx.lunna_ledger
+      if ledger != :erp && (ledger.nil? ? product.stock_unified : true)
+        # estoque no Lunna (da conta do anúncio ou o único do produto): vira um balanço no razão certo (histórico e PEPS)
         Stock::Record.call(product, { kind: "B", quantity: qty, variation_key: key == CatalogPublication::SIMPLE_SLOT ? nil : key,
-                                      note: "Informado no Anunciar" }, user: Current.user)
+                                      ml_account_id: ledger, note: "Informado no Anunciar" }, user: Current.user)
         product.reload
       elsif key == CatalogPublication::SIMPLE_SLOT
         product.initial_stock = qty

@@ -6,44 +6,46 @@ module Olist
     Result = Struct.new(:value, :source, keyword_init: true)
 
     # => { "SKU" => Result } só para SKUs com custo conhecido no Olist.
-    # account (14/12/2026): conta com custo e estoque no Lunna usa o custo PEPS dos lançamentos do Lunna primeiro; o que
-    # não tiver cadastro no Lunna ainda usa o do ERP, se houver. Sem conta (ou conta no modo ERP): como sempre.
+    # account (14/12/2026): o custo PEPS do estoque do Lunna vale para o produto do Lunna cujo razão é do Lunna para essa
+    # conta (conta no modo Lunna, ou produto com "Controle de estoque único" pelo Lunna — Stock::Ledger); o resto, o ERP.
     def self.for_skus(company, skus, account: nil)
       skus = skus.compact_blank.uniq
       return {} if skus.empty?
 
-      if account&.lunna_stock?
-        lunna = lunna_costs(company, skus)
-        rest = skus - lunna.keys
-        return lunna if rest.empty?
-
-        return erp_costs(company, rest).merge(lunna)
-      end
-
-      erp_costs(company, skus)
+      lunna = lunna_costs(company, skus, account)
+      rest = skus - lunna.keys
+      rest.empty? ? lunna : erp_costs(company, rest).merge(lunna)
     end
 
-    # Produtos do Lunna: custo do produto (ou da variação, pelo SKU dela); kit = soma dos componentes × quantidade.
-    def self.lunna_costs(company, skus)
-      result = {}
+    # Produtos do Lunna: custo PEPS do razão que vale para a conta (sem lançamentos, o custo do cadastro); kit = soma dos
+    # componentes × quantidade.
+    def self.lunna_costs(company, skus, account)
       products = company.catalog_products.where(source: "lunna").to_a
+      products = products.select { |p| Stock::Ledger.for(p, account) != :erp }
+      return {} if products.empty?
+
       by_sku = {}
       products.each do |p|
-        by_sku[p.sku] ||= p.cost_price&.to_f if p.sku.present? && p.kind != "kit"
-        p.variations.each { |v| by_sku[v["sku"]] ||= (v["cost"].presence || p.cost_price)&.to_f if v["sku"].present? && !v["kit"] }
+        ledger = Stock::Ledger.for(p, account)
+        if p.sku.present? && p.kind != "kit" && p.variations.empty?
+          by_sku[p.sku] ||= Stock::Ledger.fifo(p, nil, ledger).unit_cost || p.cost_price&.to_f
+        end
+        p.variations.each do |v|
+          next if v["sku"].blank? || v["kit"]
+
+          by_sku[v["sku"]] ||= Stock::Ledger.fifo(p, v["key"], ledger).unit_cost || (v["cost"].presence || p.cost_price)&.to_f
+        end
       end
-      skus.each do |sku|
+      skus.each_with_object({}) do |sku, result|
         p = products.find { |x| x.sku == sku }
         value = if p&.kind == "kit" && !p.kit_with_variations
                   comps = p.kit_components
-                  costs = comps.map { |c| by_sku[c["sku"]].to_f * c["quantity"].to_f }
-                  comps.any? && comps.all? { |c| by_sku[c["sku"]].to_f.positive? } ? costs.sum : nil
+                  comps.any? && comps.all? { |c| by_sku[c["sku"]].to_f.positive? } ? comps.sum { |c| by_sku[c["sku"]].to_f * c["quantity"].to_f } : nil
                 else
                   by_sku[sku]
                 end
         result[sku] = Result.new(value: value.round(4), source: "lunna") if value.to_f.positive?
       end
-      result
     end
 
     def self.erp_costs(company, skus)

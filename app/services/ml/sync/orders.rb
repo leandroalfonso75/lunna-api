@@ -105,8 +105,9 @@ module Ml
 
         order_rows.each_slice(UPSERT_BATCH_SIZE) { |batch| MlOrder.upsert_all(batch, unique_by: :order_id) }
         item_rows.each_slice(UPSERT_BATCH_SIZE) { |batch| MlOrderItem.upsert_all(batch) }
-        # conta com custo e estoque no Lunna: baixa as vendas pagas e estorna as canceladas (14/12/2026)
-        if account.lunna_stock?
+        # estoque no Lunna (conta no modo Lunna ou produto com controle único pelo Lunna): baixa as vendas pagas e estorna
+        # as canceladas (14/12/2026)
+        if account.lunna_stock? || account.company.catalog_products.where(stock_unified: true, stock_unified_source: "lunna").exists?
           begin
             Stock::SalesDeduction.call(account, order_rows.map { |r| r[:order_id] })
           rescue StandardError => e

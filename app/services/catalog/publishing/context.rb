@@ -64,7 +64,23 @@ module Catalog
 
       # estoque do Lunna: o do ERP (cópia sincronizada) quando o SKU existe lá ou a variação é kit (componente que acaba
       # primeiro); senão o estoque inicial cadastrado no produto do Lunna
+      # Razão de estoque do Lunna para a conta do anúncio (14/12/2026; Stock::Ledger): id da conta, nil (controle único
+      # do produto) ou :erp. Produto do ERP: sempre :erp.
+      def lunna_ledger
+        return @lunna_ledger if defined?(@lunna_ledger)
+
+        @lunna_ledger = product.from_erp? ? :erp : Stock::Ledger.for(product, pub&.ml_account)
+      end
+
       def stock_for(slot_key)
+        if lunna_ledger != :erp
+          key = slot_key == CatalogPublication::SIMPLE_SLOT ? nil : slot_key
+          moves = Stock::Ledger.movements(product, key, lunna_ledger)
+          return Stock::Fifo.call(moves.to_a).balance if moves.exists?
+
+          v = key && (product.variations.find { |x| x["key"] == key } || {})
+          return (v ? v["stock"] : product.initial_stock)&.to_f
+        end
         if slot_key == CatalogPublication::SIMPLE_SLOT
           erp = stock_source_for(slot_key) == "erp" ? stock_info[:stock] : nil
           erp.nil? ? product.initial_stock&.to_f : erp
@@ -78,6 +94,9 @@ module Catalog
       # De onde vem o estoque do anúncio (14/12/2026): "erp" (o Olist manda; lançar lá) ou "lunna" (estoque inicial do
       # produto, que pode ser informado na própria tela do Anunciar). Kit do Lunna com componente fora do ERP: "lunna".
       def stock_source_for(slot_key)
+        return "lunna" if lunna_ledger != :erp && !product.from_erp?
+        return "erp" if product.stock_unified # controle único pelo ERP
+
         if slot_key == CatalogPublication::SIMPLE_SLOT
           return "erp" if product.from_erp? || in_erp?(product.sku)
           return "erp" if product.kind == "kit" && product.kit_components.any? && product.kit_components.all? { |c| in_erp?(c["sku"]) }

@@ -24,8 +24,8 @@
 class CatalogProductsController < ApplicationController
   # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
   # administrador (regra de ouro 3).
-  before_action :require_admin!, only: [ :create_stock_movement, :erp_edit, :erp_export_preview, :erp_export ]
-  before_action :set_product, only: [ :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
+  before_action :require_admin!, only: [ :stock_control, :create_stock_movement, :erp_edit, :erp_export_preview, :erp_export ]
+  before_action :set_product, only: [ :stock_control, :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 
   EDITABLE = %i[
@@ -106,15 +106,22 @@ class CatalogProductsController < ApplicationController
   end
 
   def create_stock_movement
-    unless Current.company.lunna_stock?
-      return render_errors([ "O estoque desta empresa vem do ERP: lance a movimentação no ERP. (Configurações › Empresa › Custo e estoque)" ], status: :unprocessable_content)
-    end
     return render_errors([ "Produto do ERP: o estoque dele vem do ERP." ], status: :unprocessable_content) if @product.from_erp?
 
-    Stock::Record.call(@product, params.permit(:kind, :quantity, :unit_cost, :moved_on, :deposit, :note, :variation_key).to_h.symbolize_keys, user: Current.user)
+    Stock::Record.call(@product, params.permit(:kind, :quantity, :unit_cost, :moved_on, :deposit, :note, :variation_key, :ml_account_id).to_h.symbolize_keys, user: Current.user)
     render json: stock_movements_json(@product.reload), status: :created
   rescue Stock::Record::Invalid => e
     render_errors([ e.message ], status: :unprocessable_content)
+  end
+
+  # "Controle de estoque único" do produto (14/12/2026): PATCH {stock_unified, stock_unified_source: erp|lunna}
+  def stock_control
+    unified = ActiveModel::Type::Boolean.new.cast(params[:stock_unified]) == true
+    source = params[:stock_unified_source].to_s
+    return render_errors([ "Escolha a origem do controle único: ERP ou Lunna." ], status: :unprocessable_content) if unified && !%w[erp lunna].include?(source)
+
+    @product.update!(stock_unified: unified, stock_unified_source: unified ? source : nil)
+    render json: stock_movements_json(@product)
   end
 
   def reset_override
@@ -424,18 +431,28 @@ class CatalogProductsController < ApplicationController
                          check: a.check, source_asset_id: a.source_asset_id }
 
   # nome e custo dos SKUs usados como componentes (para a tela mostrar e somar o custo do kit)
+  # Razões do produto (14/12/2026): um por conta no modo Lunna, ou o único (controle único pelo Lunna); cada um com as
+  # variações (saldo, custo PEPS, histórico).
   def stock_movements_json(p)
     slots = p.variations.any? ? p.variations.map { |v| [ v["key"], v["attrs"].to_h.values.join(" / ").presence || v["sku"] ] } : [ [ nil, nil ] ]
+    accounts = Current.company.ml_accounts.index_by(&:id)
     { lunna_stock: Current.company.lunna_stock?, kinds: StockMovement::KINDS,
-      slots: slots.map do |key, name|
-        list = p.stock_movements.for_slot(key).chronological.to_a
-        fifo = Stock::Fifo.call(list)
-        { variation_key: key, name: name, balance: fifo.balance, unit_cost: fifo.unit_cost&.to_f, stock_value: fifo.stock_value,
-          shortfall: fifo.shortfall, layers: fifo.layers,
-          movements: list.reverse.map { |m| { id: m.id, kind: m.kind, quantity: m.quantity.to_f, unit_cost: m.unit_cost&.to_f, moved_on: m.moved_on,
-                                               deposit: m.deposit, note: m.note, balance_after: m.balance_after&.to_f, origin: m.origin,
-                                               user: m.user&.name, created_at: m.created_at } } }
+      stock_unified: p.stock_unified, stock_unified_source: p.stock_unified_source,
+      accounts: Current.company.ml_accounts.order(:nickname).map { |a| { id: a.id, nickname: a.nickname, cost_source: a.cost_source } },
+      ledgers: Stock::Ledger.ledgers(p).map do |ledger|
+        { ml_account_id: ledger, label: ledger ? accounts[ledger]&.nickname : "Controle único (todas as contas)",
+          slots: slots.map { |key, name| ledger_slot_json(p, key, name, ledger) } }
       end }
+  end
+
+  def ledger_slot_json(p, key, name, ledger)
+    list = Stock::Ledger.movements(p, key, ledger).chronological.to_a
+    fifo = Stock::Fifo.call(list)
+    { variation_key: key, name: name, balance: fifo.balance, unit_cost: fifo.unit_cost&.to_f, stock_value: fifo.stock_value,
+      shortfall: fifo.shortfall, layers: fifo.layers,
+      movements: list.reverse.map { |m| { id: m.id, kind: m.kind, quantity: m.quantity.to_f, unit_cost: m.unit_cost&.to_f, moved_on: m.moved_on,
+                                           deposit: m.deposit, note: m.note, balance_after: m.balance_after&.to_f, origin: m.origin,
+                                           user: m.user&.name, created_at: m.created_at } } }
   end
 
   def components_info(p)
