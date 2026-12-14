@@ -101,7 +101,7 @@ RSpec.describe Catalog::Images::Generator, "artes v3" do
   before { allow(Erp::ImageOptimizer).to receive(:call) { |b, m| [ b, m ] } }
 
   it "projeta uma vez, desenha para o produto e cada variação, revisa (corrige o que a revisão pediu) e registra cada chamada" do
-    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "variation_keys" => [ nil, "a" ] })
+    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "artes_ia" => false, "variation_keys" => [ nil, "a" ] })
 
     expect(product.reload.images_job).to include("state" => "done")
     expect(product.images_job["warnings"]).to include(a_string_including("(numbers) foi descartada")) # "24 h" inventado
@@ -129,7 +129,7 @@ RSpec.describe Catalog::Images::Generator, "artes v3" do
   end
 
   it "editar o texto de uma arte v3 redesenha sem IA, com o mesmo molde" do
-    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "variation_keys" => [ nil ] })
+    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "artes_ia" => false, "variation_keys" => [ nil ] })
     hero = product.assets.find_by(scene: "arte_hero_0")
     stub_const("Catalog::Images::Tools", tools)
 
@@ -215,7 +215,7 @@ RSpec.describe Catalog::Images::Generator, "arte com pessoa" do
   before { allow(Erp::ImageOptimizer).to receive(:call) { |b, m| [ b, m ] } }
 
   it "no máximo 2 com pessoa; produto reprovado na conferência vira cena sem ele + produto real; marca de imagem ilustrativa; conta no limite" do
-    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "pessoas" => true })
+    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "artes_ia" => false, "pessoas" => true })
 
     expect(product.assets.where(kind: "foto", origin: "arte").pluck(:scene)).to eq(%w[arte_hero_0 arte_person_1 arte_person_2]) # a 3ª pessoa saiu
     expect(router.image_prompts.map(&:last)).to eq([ 1, 0, 0 ]) # com a foto real; reprovada -> sem produto; a outra já sem
@@ -229,7 +229,7 @@ RSpec.describe Catalog::Images::Generator, "arte com pessoa" do
   end
 
   it "sem a opção, o diretor não recebe o molde de pessoa e nada com pessoa é gerado" do
-    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial] })
+    described_class.new(product, user: user, router: router, tools: tools).call({ "white" => false, "scenes" => [], "arts" => %w[diferencial], "artes_ia" => false })
     expect(product.assets.where(kind: "foto", origin: "arte").pluck(:scene)).to eq(%w[arte_hero_0])
     expect(router.image_prompts).to be_empty
   end

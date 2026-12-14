@@ -38,7 +38,7 @@ module Catalog
       def call(options)
         opts = options.to_h.stringify_keys
         progress(state: "running", total: 0, done: 0, message: nil, warnings: [], started_at: Time.current.iso8601, cost_usd: 0)
-        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"], avoid: opts["avoid"] == true || opts["avoid"] == "true") : tasks_for(opts)
+        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"], avoid: opts["avoid"] == true || opts["avoid"] == "true", note: opts["note"]) : tasks_for(opts)
         raise Config::Error, "Nada para gerar: anexe a foto real do produto (ou da variação) e escolha capa, artes ou cenas." if tasks.empty?
 
         progress(total: tasks.size)
@@ -86,22 +86,32 @@ module Catalog
           end
 
           list = []
-          if opts.fetch("white", true)
+          # capa e fundo branco gerados pela IA primeiro (ordem da galeria), depois as artes e as outras cenas
+          white_ai = scenes & Gallery::WHITE_SCENES
+          list += white_ai.map { |s| { kind: :scene, key: key, scene: s, src: src } }
+          if opts.fetch("white", false)
             list << { kind: :white, key: key, scene: "capa", src: src }
             src.refs[1..Gallery::MAX_WHITE_EXTRA].to_a.each { |r| list << { kind: :white_extra, key: key, scene: "branco", src: src, ref: r } } unless src.kit
           end
+          ai_arts = opts.fetch("artes_ia", true) && ActiveModel::Type::Boolean.new.cast(opts.fetch("artes_ia", true))
           texts.each do |k, art|
-            list << (k.start_with?("v3_") ? { kind: :art3, key: key, scene: "arte_#{art['template']}_#{k.delete_prefix('v3_')}", src: src, page: art.except("review"), review: art["review"] } :
+            list << (k.start_with?("v3_") ? { kind: ai_arts && art["template"] != "person" ? :art_ai : :art3, key: key, scene: "arte_#{art['template']}_#{k.delete_prefix('v3_')}", src: src, page: art.except("review"), review: art["review"] } :
                                             { kind: :art, key: key, scene: "arte_#{k}", src: src, art: art, art_key: k })
           end
-          list + scenes.map { |s| { kind: :scene, key: key, scene: s, src: src } }
+          list += (scenes - white_ai).map { |s| { kind: :scene, key: key, scene: s, src: src } }
+          if list.size > Gallery::MAX_GALLERY
+            warn!("O Mercado Livre aceita até #{Gallery::MAX_GALLERY} fotos por anúncio: #{list.size - Gallery::MAX_GALLERY} pedida(s) ficaram de fora.")
+            list = list.first(Gallery::MAX_GALLERY)
+          end
+          list
         end
       end
 
       # avoid (14/12/2026, "Reprovar e gerar nova"): a proposta da imagem reprovada, para a nova fugir dela
-      def regenerate_tasks(asset_id, avoid: false)
+      def regenerate_tasks(asset_id, avoid: false, note: nil)
         a = @product.assets.find(asset_id)
         avoid_text = avoid ? avoid_for(a) : nil
+        note = note.to_s.squish.first(500).presence
         src = source_for(a.variation_key) or raise Config::Error, "Sem foto real para gerar de novo."
 
         case a.scene
@@ -109,12 +119,17 @@ module Catalog
         when "branco" then [ { kind: :white_extra, key: a.variation_key, scene: "branco", src: src, replace: a,
                                ref: src.refs.find { |r| r.id == a.source_asset_id } || src.refs.first } ]
         when /\Aarte_/
-          if a.check.dig("arte", "versao") == 3
+          if a.check.dig("arte", "versao") == "ia"
+            arte = a.check["arte"]
+            others = ArtAi::APPROACHES.keys - [ arte["abordagem"] ]
+            [ { kind: :art_ai, key: a.variation_key, scene: a.scene, src: src, page: arte.except("versao", "abordagem", "itens", "titulo", "apoio"),
+                replace: a, avoid: avoid_text, note: note, approach: avoid ? (others - [ "medidas" ]).sample : arte["abordagem"] } ]
+          elsif a.check.dig("arte", "versao") == 3
             [ { kind: :art3, key: a.variation_key, scene: a.scene, src: src, page: a.check["arte"].except("versao", "itens", "titulo", "apoio"), review: true, replace: a } ]
           else
             [ { kind: :art, key: a.variation_key, scene: a.scene, src: src, art: a.check["arte"], art_key: a.scene.delete_prefix("arte_"), replace: a } ]
           end
-        else [ { kind: :scene, key: a.variation_key, scene: a.scene, src: src, replace: a, avoid: avoid_text } ]
+        else [ { kind: :scene, key: a.variation_key, scene: a.scene, src: src, replace: a, avoid: [ avoid_text, note && "pedido do vendedor: #{note}" ].compact.join(". ").presence } ]
         end.map { |t| avoid && t[:page] ? t.merge(page: other_style(t[:page])) : t }
       end
 
@@ -408,6 +423,46 @@ module Catalog
         else
           "#{base} O produto NÃO aparece na imagem (ele será colocado depois); deixe a pessoa em pose natural de uso."
         end
+      end
+
+      # Arte composta pela IA de imagem com o texto exato (ArtAi). Conferência do texto e do produto; reprovada duas vezes,
+      # cai no molde desenhado pelo Lunna (art3), para a galeria não ficar sem a página.
+      def art_ai(t)
+        page = t[:page]
+        idx = t[:scene].to_s.split("_").last.to_i
+        approach = t[:approach] || ArtAi.approach_for(page, idx)
+        refs = t[:src].refs.first(MAX_REFS)
+        expected = ArtAi.texts(page)
+        router
+        2.times do |i|
+          attempt = i + 1
+          note = [ t[:avoid] && "evite: #{t[:avoid]}", t[:note] ].compact_blank.join(". ").presence
+          prompt = ArtAi.prompt(@product, page, approach, kit: t[:src].kit, note: note)
+          gen = record("cena", t, attempt, model: @config.image_model)
+          bytes, mime, cost = begin
+            router.image(@config.image_model, prompt, refs.map(&:data_url))
+          rescue OpenRouter::Error => e
+            gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
+            next
+          end
+          gen.update!(cost_usd: cost)
+          add_cost(cost)
+          text_ok, text_check, c1 = ArtAi.check_texts(router, @config.check_model, bytes, mime, expected)
+          add_cost(c1)
+          result = checker.call(refs.first, bytes, mime, color: Gallery.color_product?(@product))
+          record("conferencia", t, attempt, model: @config.check_model, status: "conferida", cost: result.cost.to_f + c1.to_f)
+          add_cost(result.cost)
+          if text_ok && result.approved
+            arte = page.merge("versao" => "ia", "abordagem" => approach).merge(ArtRender.v3_editable(page))
+            asset = save(t, bytes, mime, origin: "arte", source_id: refs.first.id,
+                                         check: result.check.merge("textos" => text_check, "arte" => arte, "tentativa" => attempt))
+            gen.update!(status: "gerada", asset_id: asset.id)
+            return
+          end
+          gen.update!(status: "descartada", error: [ (text_ok ? nil : "texto: #{text_check['motivo']}"), (result.approved ? nil : result.check["motivo"]) ].compact.join("; ").first(250))
+        end
+        warn!("Uma arte não saiu como pedido pela IA (texto ou produto); foi feita no molde do Lunna.")
+        art3(t.merge(page: page, review: false))
       end
 
       def art3(t)

@@ -107,7 +107,10 @@ class PhotoJobsController < ApplicationController
     return render_errors([ Ai::PhotoGenerator::CONFIG_ERROR ], status: :unprocessable_content) unless Ai::Platform.configured?
 
     photo.update!(approved: false, rejected_at: photo.rejected_at || Time.current)
-    job.update!(count: [ job.count, job.generated.size ].max + 1, status: "gerando", error: nil)
+    # orientação do usuário para a nova imagem (14/12/2026): entra no pedido do vendedor das próximas imagens deste pedido
+    note = params[:note].to_s.squish.first(500).presence
+    instructions = [ job.instructions, note && "Na troca de uma imagem: #{note}" ].compact_blank.join("\n").first(2000).presence
+    job.update!(count: [ job.count, job.generated.size ].max + 1, status: "gerando", error: nil, instructions: instructions)
     Ai::PhotoGenerationJob.perform_later(job.id)
     render json: job_json(job.reload)
   rescue ActiveRecord::RecordNotFound

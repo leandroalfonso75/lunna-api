@@ -57,7 +57,7 @@ module Catalog
 
       def photos_for(slot_key) = kept_for(slot_key).first(max_pictures)
       def approved?(asset) = asset.review_status.nil? || asset.review_status == "aprovada"
-      def clean_cover?(asset) = CLEAN_COVER.include?(asset.origin.to_s) || asset.scene.to_s == "capa"
+      def clean_cover?(asset) = CLEAN_COVER.include?(asset.origin.to_s) || asset.scene.to_s == "capa" || Catalog::Images::Gallery::WHITE_SCENES.include?(asset.scene.to_s)
 
       def stock_info
         @stock_info ||= begin

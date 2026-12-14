@@ -8,11 +8,19 @@ module Catalog
       module_function
 
       def suggest(client, query)
-        Array(client.domain_discovery(query.to_s.squish.first(120))).filter_map do |r|
+        list = Array(client.domain_discovery(query.to_s.squish.first(120))).filter_map do |r|
           next if r["category_id"].blank?
 
           { id: r["category_id"], name: r["category_name"], domain_id: r["domain_id"], domain_name: r["domain_name"] }
         end.uniq { |r| r[:id] }
+        # caminho completo, da categoria principal até a última subcategoria (14/12/2026, pedido do dono)
+        list.map { |c| c.merge(path: path_of(client, c[:id])) }
+      end
+
+      def path_of(client, category_id)
+        Array(client.category(category_id)["path_from_root"]).map { |p| p["name"] }.join(" › ").presence
+      rescue StandardError
+        nil
       end
 
       def load(client, category_id)

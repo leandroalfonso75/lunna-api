@@ -54,7 +54,7 @@ RSpec.describe Catalog::Images::Generator do
   end
 
   it "capa pelo recorte da foto real (sem custo) e cenas pela IA com a foto real anexada, todas pendentes de aprovação" do
-    r = run({ "scenes" => %w[uso ambiente] })
+    r = run({ "white" => true, "scenes" => %w[uso ambiente] })
 
     fotos = product.assets.where(kind: "foto").order(:position)
     expect(fotos.map(&:scene)).to eq(%w[capa uso ambiente])
@@ -114,7 +114,7 @@ RSpec.describe Catalog::Images::Generator do
   end
 
   it "gerar de novo troca só aquela foto, na mesma posição" do
-    run({ "scenes" => %w[uso] })
+    run({ "white" => true, "scenes" => %w[uso] })
     old = product.assets.find_by(scene: "uso")
 
     run({ "asset_id" => old.id })
@@ -181,7 +181,7 @@ RSpec.describe Catalog::Images::Generator do
       product.update!(kind: "kit", kit_components: [ { "sku" => "SEC", "quantity" => 1 }, { "sku" => "DIF", "quantity" => 2 } ], use_component_photos: true)
       allow(CatalogProduct).to receive(:valid_gtin?).and_return(true)
 
-      r = run({ "scenes" => %w[ambiente] }, kit_source: kit_source)
+      r = run({ "white" => true, "scenes" => %w[ambiente] }, kit_source: kit_source)
 
       capa = product.assets.find_by(scene: "capa")
       expect(capa.data).to eq("WHITE:KIT[1xCUT:FOTO-SEC@30+2xCUT:FOTO-DIF@10]")
@@ -195,7 +195,7 @@ RSpec.describe Catalog::Images::Generator do
                       common_components: [ { "sku" => "DIF", "quantity" => 1 } ],
                       variations: [ { "key" => "v110", "sku" => "KIT-110", "kit" => true, "attrs" => { "Voltagem" => "110V" }, "components" => [ { "sku" => "SEC-110", "quantity" => 1 } ] },
                                     { "key" => "v220", "sku" => "KIT-220", "kit" => true, "attrs" => { "Voltagem" => "220V" }, "components" => [ { "sku" => "SEC-220", "quantity" => 1 } ] } ])
-      run({ "scenes" => [] }, kit_source: kit_source)
+      run({ "white" => true, "scenes" => [] }, kit_source: kit_source)
 
       capas = product.assets.where(scene: "capa").index_by(&:variation_key)
       expect(capas.keys).to contain_exactly(nil, "v110", "v220")

@@ -116,8 +116,11 @@ RSpec.describe "/api/catalog_publications", type: :request do
   it "sugerir categorias usa o preditor do ML (só leitura)" do
     pub = open_draft["publication"]
     stub_request(:get, %r{/sites/MLB/domain_discovery/search}).to_return(body: [ { domain_id: "MLB-HAIR_DRYERS", domain_name: "Secadores", category_id: "MLB5412", category_name: "Secadores de Cabelo" } ].to_json)
+    stub_request(:get, "https://api.mercadolibre.com/categories/MLB5412")
+      .to_return(body: { id: "MLB5412", path_from_root: [ { name: "Beleza e Cuidado Pessoal" }, { name: "Secadores de Cabelo" } ] }.to_json)
     get "/api/catalog_publications/#{pub['id']}/categories", params: { q: "secador" }, headers: auth_headers(admin)
-    expect(json["categories"]).to eq([ { "id" => "MLB5412", "name" => "Secadores de Cabelo", "domain_id" => "MLB-HAIR_DRYERS", "domain_name" => "Secadores" } ])
+    expect(json["categories"]).to eq([ { "id" => "MLB5412", "name" => "Secadores de Cabelo", "domain_id" => "MLB-HAIR_DRYERS", "domain_name" => "Secadores",
+                                         "path" => "Beleza e Cuidado Pessoal › Secadores de Cabelo" } ])
   end
 
   it "planilha: baixa o modelo preenchido (uma linha por anúncio × variação) e a prévia do upload aponta os erros por linha" do

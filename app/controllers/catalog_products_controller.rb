@@ -285,7 +285,8 @@ class CatalogProductsController < ApplicationController
     # "Reprovar e gerar nova" (14/12/2026): reprova esta e gera outra que fuja da proposta dela
     avoid = ActiveModel::Type::Boolean.new.cast(params[:avoid]) == true
     a.update!(review_status: "reprovada") if avoid
-    start_images_job(a.catalog_product, { "asset_id" => a.id, "avoid" => avoid })
+    # orientação do usuário para a nova (o que ficou ruim, o que quer) — vai junto com o "evitar"
+    start_images_job(a.catalog_product, { "asset_id" => a.id, "avoid" => avoid, "note" => params[:note].to_s.squish.first(500).presence })
     render json: detail(a.catalog_product.reload), status: :accepted
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Imagem não encontrada." ], status: :not_found)

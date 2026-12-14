@@ -10,9 +10,9 @@ RSpec.describe Catalog::Images::Gallery do
     expect(described_class.prompt(product, "uso", seed: 1)).not_to include("EVITE")
   end
 
-  it "capa gerada pela IA é opcional (o padrão segue sendo o recorte)" do
-    expect(described_class::SCENES).to have_key("capa_ia")
-    expect(described_class::DEFAULT_SCENES).not_to include("capa_ia")
+  it "capa e fundo branco gerados pela IA são o padrão (o recorte virou opção) e a galeria para em 10" do
+    expect(described_class::DEFAULT_SCENES.first(3)).to eq(%w[capa_ia branco_ia branco_ia_2])
+    expect(described_class::MAX_GALLERY).to eq(10)
   end
 end
 
@@ -23,5 +23,31 @@ RSpec.describe Catalog::Images::Checker do
     r = described_class.new(router, "m").call(ref, "y", "image/png")
     expect(r.approved).to be(false)
     expect(r.check["motivo"]).to include("quase igual à foto de referência")
+  end
+end
+
+RSpec.describe Catalog::Images::ArtAi do
+  let(:page) { { "template" => "cards", "title" => "Fecho tic tac firme", "subtitle" => "20 presilhas de 3 cm", "items" => [ { "title" => "Metal", "text" => "não enferruja" } ] } }
+
+  it "pede o texto exato e proíbe o molde genérico" do
+    product = create(:company).catalog_products.create!(kind: "simple", source: "lunna", name: "Presilha")
+    txt = described_class.prompt(product, page, "tipografia", note: "fundo rosa")
+    expect(txt).to include("- Fecho tic tac firme", "- 20 presilhas de 3 cm", "- Metal", "- não enferruja", "PROIBIDO: cartões", "fundo rosa")
+    expect(described_class.approach_for({ "template" => "measures" }, 0)).to eq("medidas")
+  end
+
+  it "confere os textos da arte" do
+    router = double(json: [ { "faltando" => [], "com_erro" => [ "Fecho tic tak" ], "ok" => false, "motivo" => "letra trocada" }, 0.01 ])
+    ok, check, = described_class.check_texts(router, "m", "x", "image/png", described_class.texts(page))
+    expect(ok).to be(false)
+    expect(check["com_erro"]).to eq([ "Fecho tic tak" ])
+  end
+end
+
+RSpec.describe Catalog::Publishing::Category do
+  it "sugere categorias com o caminho completo" do
+    client = double(domain_discovery: [ { "category_id" => "MLB1", "category_name" => "Presilhas", "domain_name" => "Presilhas" } ],
+                    category: { "path_from_root" => [ { "name" => "Beleza e Cuidado Pessoal" }, { "name" => "Cabelos" }, { "name" => "Presilhas" } ] })
+    expect(described_class.suggest(client, "presilha").first[:path]).to eq("Beleza e Cuidado Pessoal › Cabelos › Presilhas")
   end
 end

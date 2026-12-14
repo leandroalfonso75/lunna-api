@@ -12,10 +12,15 @@ module Catalog
         "detalhe" => { label: "Detalhe", text: "close aproximado do produto mostrando acabamento, textura e qualidade, fundo neutro desfocado" },
         "ambiente" => { label: "Ambiente", text: "o produto em destaque num ambiente bonito do dia a dia, luz natural suave, sem pessoas" },
         "conteudo" => { label: "O que vem na caixa", text: "todos os itens que aparecem nas fotos do produto organizados lado a lado sobre uma superfície clara, vistos de cima" },
-        # capa inédita (14/12/2026): opcional; o padrão continua a capa recortada da foto real (sem custo)
-        "capa_ia" => { label: "Capa gerada pela IA (fundo branco)", text: "o produto SOZINHO sobre fundo branco puro (#FFFFFF), em estúdio, sem pessoas, sem cenário, sem objetos extras, sem sombras fortes, ocupando cerca de 85% da imagem; ângulo diferente das fotos anexadas" }
+        # capa e fundo branco gerados pela IA (14/12/2026, padrão desde a 2ª rodada do dono): produto sozinho, inédito; o
+        # recorte da foto real virou opção desmarcada
+        "capa_ia" => { label: "Capa gerada pela IA (fundo branco)", text: "o produto SOZINHO sobre fundo branco puro (#FFFFFF), em estúdio, sem pessoas, sem cabelo, sem cenário, sem objetos extras, sem sombras fortes, ocupando cerca de 85% da imagem; arrumação e ângulo diferentes das fotos anexadas" },
+        "branco_ia" => { label: "Fundo branco pela IA (arranjo)", text: "o produto SOZINHO sobre fundo branco puro (#FFFFFF), sem pessoas e sem cabelo, numa arrumação nova: se for kit ou tiver várias peças, espalhadas em leque ou em grade organizada mostrando a variedade; se for peça única, em três quartos com leve sombra de contato" },
+        "branco_ia_2" => { label: "Fundo branco pela IA (detalhe)", text: "close de estúdio sobre fundo branco puro (#FFFFFF), sem pessoas e sem cabelo, de 2 ou 3 peças do produto (ou de uma parte da peça única) mostrando acabamento, textura, fecho e material, com profundidade de campo rasa" }
       }.freeze
-      DEFAULT_SCENES = %w[uso detalhe ambiente].freeze
+      WHITE_SCENES = %w[capa_ia branco_ia branco_ia_2].freeze
+      DEFAULT_SCENES = %w[capa_ia branco_ia branco_ia_2 uso detalhe ambiente].freeze
+      MAX_GALLERY = 10 # limite de fotos por anúncio no Mercado Livre
       KIT_NOTE = " É um KIT: a primeira foto é a montagem com todos os itens do kit, nas quantidades certas; as outras " \
                  "são cada item. Mostre TODOS os itens juntos, nas quantidades da montagem, com tamanhos proporcionais entre " \
                  "si; não junte nem invente itens."
@@ -57,7 +62,8 @@ module Catalog
           NÃO copie das fotos anexadas o cenário, o fundo, a pessoa, o cabelo/penteado, a pose, o enquadramento nem a
           composição: crie uma cena nova, diferente de todas as fotos anexadas.
           Cena: #{SCENES.fetch(scene)[:text]}.
-          #{scene == 'capa_ia' ? "Direção desta imagem: #{v[:angle]}." : "Direção desta imagem: #{v[:angle]}; #{v[:light]}; #{v[:composition]}."}
+          #{WHITE_SCENES.include?(scene) ? "Direção desta imagem: #{v[:angle]}." : "Direção desta imagem: #{v[:angle]}; #{v[:light]}; #{v[:composition]}."}
+          #{scene == 'uso' ? 'Se aparecer pessoa, use OUTRA pessoa (outro rosto, outra cor e outro corte de cabelo, outra roupa) e outro ambiente que os das fotos anexadas.' : ''}
           #{avoid.present? ? "EVITE a proposta desta imagem reprovada (faça algo claramente diferente em cenário, ângulo e composição): #{avoid}" : ''}
           Sem nenhum texto adicional, sem marcas d'água, sem bordas, sem preço. Produto nítido, ocupando boa parte da imagem.
         TXT
