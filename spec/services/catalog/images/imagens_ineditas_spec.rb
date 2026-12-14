@@ -69,3 +69,57 @@ RSpec.describe Catalog::Images::Generator do
     expect(described_class.new(product, user: nil).send(:next_person)).to eq(people.last)
   end
 end
+
+RSpec.describe Catalog::Images::ArtDirector do
+  let(:product) { create(:company).catalog_products.create!(kind: "simple", source: "lunna", name: "Presilha") }
+  let(:page) { { "template" => "cards", "overline" => "Kit", "title" => "20 presilhas", "accent" => "presilhas", "items" => [ { "title" => "Metal", "text" => "fecho tic tac", "icon" => "star" } ] } }
+
+  it "resposta cortada no limite de tamanho: pede de novo, mais curta, e aproveita a 2ª" do
+    router = instance_double(Catalog::Images::OpenRouter)
+    asks = []
+    allow(router).to receive(:json) do |_m, ask, _imgs, **_|
+      asks << ask
+      asks.size == 1 ? [ { "_cortada" => true }, 0.05 ] : [ { "pages" => [ page ] }, 0.03 ]
+    end
+    director = described_class.new(product, router: router, model: "m", corpus: "Kit 20 presilhas de metal, fecho tic tac", kit: false, people: false, variations: [])
+    allow(director).to receive(:sanitize) { |pg| pg }
+    result = director.plan("png", topics: [], count: 6)
+    expect(asks.size).to eq(2)
+    expect(asks.last).to include("no máximo 5 páginas")
+    expect(result.pages.size).to eq(1)
+    expect(result.cost).to be_within(0.001).of(0.08)
+  end
+
+  it "cortada nas duas vezes: o motivo vem no resultado (para a mensagem dizer o porquê)" do
+    router = instance_double(Catalog::Images::OpenRouter, json: [ { "_cortada" => true }, 0.05 ])
+    director = described_class.new(product, router: router, model: "m", corpus: "x", kit: false, people: false, variations: [])
+    result = director.plan("png", topics: [], count: 6)
+    expect(result.pages).to be_empty
+    expect(result.failure).to eq(:cortada)
+    expect(Catalog::Images::Generator::DIRECTOR_FAILURES[:cortada]).to include("Marque menos artes")
+  end
+end
+
+RSpec.describe Catalog::Images::Generator, "limite de 10 fotos" do
+  let(:product) { create(:company).catalog_products.create!(kind: "simple", source: "lunna", name: "Presilha") }
+  before { product.assets.create!(kind: "referencia", origin: "real", mime: "image/png", data: "REAL", position: 1) }
+
+  it "capa, fundo branco e cenas têm prioridade; o diretor de arte só projeta as artes que cabem" do
+    gen = described_class.new(product, user: nil)
+    asked = nil
+    allow(gen).to receive(:v3_plan) { |_src, _key, _topics, qty| asked = qty; Array.new(qty) { |i| { "template" => "cards", "title" => "A#{i}" } } }
+    list = gen.send(:tasks_for, { "scenes" => Catalog::Images::Gallery::DEFAULT_SCENES, "arts" => Catalog::Images::ArtText::ARTS.keys })
+    expect(asked).to eq(4) # 10 - 6 (capa IA, 2 fundo branco, uso, detalhe, ambiente)
+    expect(list.size).to eq(10)
+    expect(list.map { |t| t[:scene] }).to include("uso", "detalhe", "ambiente", "capa_ia")
+  end
+
+  it "sem espaço para artes: nem chama o diretor e avisa" do
+    stub_const("Catalog::Images::Gallery::MAX_GALLERY", 3)
+    gen = described_class.new(product, user: nil)
+    expect(gen).not_to receive(:v3_plan)
+    list = gen.send(:tasks_for, { "scenes" => %w[capa_ia branco_ia branco_ia_2], "arts" => Catalog::Images::ArtText::ARTS.keys })
+    expect(list.map { |t| t[:kind] }.uniq).to eq([ :scene ])
+    expect(product.reload.images_job["warnings"].join).to include("artes com texto ficaram de fora")
+  end
+end

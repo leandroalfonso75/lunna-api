@@ -55,7 +55,11 @@ module Catalog
         por outro da lista), sem inventar nada: {"ok":false,"motivos":["..."],"page":{...}}. Responda só JSON.
       TXT
 
-      Result = Struct.new(:pages, :warnings, :cost, keyword_init: true)
+      Result = Struct.new(:pages, :warnings, :cost, :failure, keyword_init: true)
+
+      MAX_TOKENS = 12_000
+      SHORTER = "IMPORTANTE: responda com no máximo {n} páginas e, em cada página, SÓ os campos que o molde dela usa " \
+                "(omita os campos vazios). Textos curtos. Só o JSON, sem comentários.".freeze
 
       PEOPLE_OFF = "NUNCA proponha pessoas nas imagens."
       PEOPLE_ON = "OBRIGATÓRIO: inclua 1 ou 2 páginas com pessoa (molde \"person\"), as que mais despertam desejo: alguém " \
@@ -85,7 +89,17 @@ module Catalog
         extra << "Variações com foto: #{@variations.map { |v| "#{v[:key]} = #{v[:label]}" }.join('; ')}" if @variations.size >= 2
         extra << "É um KIT: o recorte mostra todos os itens juntos." if @kit
         extra << "Assuntos que o vendedor quer cobrir: #{topics.join(', ')}" if topics.any?
-        data, cost = @router.json(@model, "#{prompt}\n#{extra.join("\n")}\n\nDADOS DO PRODUTO:\n#{@corpus}", [ png_url(cutout_png) ], max_tokens: 5000)
+        ask = "#{prompt}\n#{extra.join("\n")}\n\nDADOS DO PRODUTO:\n#{@corpus}"
+        data, cost = @router.json(@model, ask, [ png_url(cutout_png) ], max_tokens: MAX_TOKENS)
+        # 14/12/2026 (erro em produção): a resposta veio cortada no limite de tamanho e nenhuma arte saiu. Pede de novo,
+        # mais curta: só os campos usados por cada molde, menos páginas.
+        if Array(data["pages"]).empty?
+          short = [ count - 1, 1 ].max
+          retry_ask = "#{ask}\n\n#{SHORTER.sub('{n}', short.to_s)}"
+          data, cost2 = @router.json(@model, retry_ask, [ png_url(cutout_png) ], max_tokens: MAX_TOKENS)
+          cost = cost.to_f + cost2.to_f
+        end
+        @failure = data["_cortada"] ? :cortada : (Array(data["pages"]).empty? ? :vazia : nil)
         warnings = []
         pages = Array(data["pages"]).filter_map do |pg|
           clean = sanitize(pg)
@@ -93,7 +107,8 @@ module Catalog
         end
         people = 0
         pages = pages.select { |pg| pg["template"] != "person" || (people += 1) <= MAX_PEOPLE }
-        Result.new(pages: pages.first(count), warnings: warnings, cost: cost)
+        failure = @failure || (pages.empty? ? :descartadas : nil)
+        Result.new(pages: pages.first(count), warnings: warnings, cost: cost, failure: failure)
       end
 
       # => [page revisada ou nil, motivos, custo]

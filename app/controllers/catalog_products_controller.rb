@@ -424,7 +424,7 @@ class CatalogProductsController < ApplicationController
   # fotos com IA: andamento, cenas da galeria e quanto ainda dá para gerar hoje (limite da conta)
   def images_info(p)
     cfg = Catalog::Images::Config.new(Current.company)
-    { job: self.class.images_job_view(p.images_job), daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
+    { job: self.class.images_job_view(p.images_job), max_gallery: Catalog::Images::Gallery::MAX_GALLERY, daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
       arts: Catalog::Images::ArtText::ARTS.map { |k, v| { key: k, label: v[:label] } },
       kit: p.kind == "kit" && p.component_skus.any? && !p.no_reference_skus,
       scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k) } } }

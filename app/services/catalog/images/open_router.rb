@@ -35,8 +35,10 @@ module Catalog
         text = data.dig("choices", 0, "message", "content").to_s.gsub(/```(?:json)?/i, "")
         [ JSON.parse(text[/\{.*\}/m] || "{}"), cost_of(data) ]
       rescue JSON::ParserError
-        Rails.logger.warn("[catalog images] resposta sem JSON válido (#{data&.dig('choices', 0, 'finish_reason')}): #{text.to_s.first(300)}")
-        [ {}, cost_of(data) ]
+        reason = data&.dig("choices", 0, "finish_reason")
+        Rails.logger.warn("[catalog images] resposta sem JSON válido (#{reason}): #{text.to_s.first(300)}")
+        # "_cortada": a resposta passou do limite de tamanho (quem chamou pode pedir de novo, mais curta)
+        [ { "_cortada" => reason.to_s == "length" }, cost_of(data) ]
       end
 
       private

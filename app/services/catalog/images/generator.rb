@@ -74,9 +74,15 @@ module Catalog
 
           # textos por alvo: cada variação (ou kit da variação) com os dados e a voltagem/cor dela (artes v2)
           texts = art_keys.any? && !director ? art_texts(art_keys, key) : {}
-          if director
+          white_ai = scenes & Gallery::WHITE_SCENES
+          recorte = opts.fetch("white", false) ? 1 + (src.kit ? 0 : src.refs[1..Gallery::MAX_WHITE_EXTRA].to_a.size) : 0
+          art_room = Gallery::MAX_GALLERY - scenes.size - recorte
+          if director && art_room < 1
+            warn!("As artes com texto ficaram de fora: capa, fundo branco e cenas já somam #{Gallery::MAX_GALLERY} fotos (o limite do Mercado Livre).")
+          elsif director
             @v3_first ||= key.nil? ? :produto : key
-            pages = v3_plan(src, key, art_keys, opts["artes_qtd"])
+            qty = [ (opts["artes_qtd"] || 6).to_i, art_room ].min
+            pages = v3_plan(src, key, art_keys, qty)
             first = (@v3_first == :produto ? nil : @v3_first) == key
             pages.each_with_index do |pg, i|
               next if %w[compare person].include?(pg["template"]) && !first # comparação e pessoa: só na galeria do produto
@@ -87,7 +93,6 @@ module Catalog
 
           list = []
           # capa e fundo branco gerados pela IA primeiro (ordem da galeria), depois as artes e as outras cenas
-          white_ai = scenes & Gallery::WHITE_SCENES
           list += white_ai.map { |s| { kind: :scene, key: key, scene: s, src: src } }
           if opts.fetch("white", false)
             list << { kind: :white, key: key, scene: "capa", src: src }
@@ -100,8 +105,13 @@ module Catalog
           end
           list += (scenes - white_ai).map { |s| { kind: :scene, key: key, scene: s, src: src } }
           if list.size > Gallery::MAX_GALLERY
-            warn!("O Mercado Livre aceita até #{Gallery::MAX_GALLERY} fotos por anúncio: #{list.size - Gallery::MAX_GALLERY} pedida(s) ficaram de fora.")
-            list = list.first(Gallery::MAX_GALLERY)
+            # acima do limite saem primeiro as artes (do fim para o começo); capa, fundo branco e cenas ficam
+            extra = list.size - Gallery::MAX_GALLERY
+            out = list.each_index.select { |i| %i[art art3 art_ai].include?(list[i][:kind]) }.last(extra)
+            out += list.each_index.reject { |i| out.include?(i) }.last(extra - out.size) if out.size < extra
+            names = out.map { |i| list[i][:kind].to_s.start_with?("art") ? "arte" : list[i][:scene] }.tally.map { |n, c| "#{c} #{n}" }.join(", ")
+            warn!("O Mercado Livre aceita até #{Gallery::MAX_GALLERY} fotos por anúncio: ficaram de fora #{names}.")
+            list = list.reject.with_index { |_, i| out.include?(i) }
           end
           list
         end
@@ -280,6 +290,12 @@ module Catalog
 
       # ---------- artes v3: diretor de arte (Sonnet) + moldes do bin/catalog_art3.py + revisão visual (até 2 voltas)
       V3_REVIEW_ROUNDS = 2
+      # o motivo real quando o diretor de arte não devolve nenhuma arte (14/12/2026)
+      DIRECTOR_FAILURES = {
+        cortada: "O diretor de arte respondeu longo demais e a resposta veio cortada, mesmo na 2ª tentativa. Marque menos artes com texto e tente de novo.",
+        vazia: "O diretor de arte não respondeu com um projeto de artes (resposta vazia ou fora do formato). Tente de novo; se repetir, desmarque as artes com texto para gerar as outras imagens.",
+        descartadas: "O diretor de arte propôs artes, mas todas foram descartadas por usar dados que não estão confirmados no cadastro. Complete a ficha técnica (medidas, material, quantidade) ou desmarque as artes com texto."
+      }.freeze
 
       def v3_plan(src, key, topics, qty)
         return @v3_pages if @v3_pages
@@ -292,11 +308,11 @@ module Catalog
                                     variations: with_photo.map { |v| { key: v["key"], label: v["attrs"].to_h.values.join(" / ") } })
         @v3_cutout = art_cutout_asset({ key: key, src: src }).data
         @v3_thumb = @tools.thumb(@v3_cutout)
-        result = @director.plan(@v3_thumb, topics: topics.map { |t| ArtText::ARTS.dig(t, :label) }.compact, count: (qty || 6).to_i.clamp(3, 8))
+        result = @director.plan(@v3_thumb, topics: topics.map { |t| ArtText::ARTS.dig(t, :label) }.compact, count: (qty || 6).to_i.clamp(1, 8))
         record("texto", { key: key, scene: "diretor" }, 1, model: @config.check_model, status: "conferida", cost: result.cost)
         add_cost(result.cost)
         result.warnings.each { |w| warn!(w) }
-        raise Config::Error, "O diretor de arte não devolveu um projeto válido; tente de novo." if result.pages.empty?
+        raise Config::Error, DIRECTOR_FAILURES.fetch(result.failure, DIRECTOR_FAILURES[:vazia]) if result.pages.empty?
 
         @v3_palette = @tools.palette(@v3_cutout)
         progress(palette3: @v3_palette)
