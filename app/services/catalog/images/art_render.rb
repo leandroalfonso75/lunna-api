@@ -5,6 +5,9 @@ module Catalog
     module ArtRender
       module_function
 
+      # estilos visuais das artes v3 (bin/catalog_art3.py): a galeria alterna entre eles, mantendo fonte e paleta
+      STYLES = %w[classico faixa editorial minimal].freeze
+
       def call(rec_png, arte, kind, accent:, background:, parts:, tools: Tools)
         items = Array(arte["itens"])
         spec = { kind: kind, title: arte["titulo"].to_s, support: arte["apoio"].to_s, accent: accent,

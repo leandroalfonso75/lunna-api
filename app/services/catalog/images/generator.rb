@@ -38,7 +38,7 @@ module Catalog
       def call(options)
         opts = options.to_h.stringify_keys
         progress(state: "running", total: 0, done: 0, message: nil, warnings: [], started_at: Time.current.iso8601, cost_usd: 0)
-        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"]) : tasks_for(opts)
+        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"], avoid: opts["avoid"] == true || opts["avoid"] == "true") : tasks_for(opts)
         raise Config::Error, "Nada para gerar: anexe a foto real do produto (ou da variação) e escolha capa, artes ou cenas." if tasks.empty?
 
         progress(total: tasks.size)
@@ -98,8 +98,10 @@ module Catalog
         end
       end
 
-      def regenerate_tasks(asset_id)
+      # avoid (14/12/2026, "Reprovar e gerar nova"): a proposta da imagem reprovada, para a nova fugir dela
+      def regenerate_tasks(asset_id, avoid: false)
         a = @product.assets.find(asset_id)
+        avoid_text = avoid ? avoid_for(a) : nil
         src = source_for(a.variation_key) or raise Config::Error, "Sem foto real para gerar de novo."
 
         case a.scene
@@ -112,8 +114,25 @@ module Catalog
           else
             [ { kind: :art, key: a.variation_key, scene: a.scene, src: src, art: a.check["arte"], art_key: a.scene.delete_prefix("arte_"), replace: a } ]
           end
-        else [ { kind: :scene, key: a.variation_key, scene: a.scene, src: src, replace: a } ]
+        else [ { kind: :scene, key: a.variation_key, scene: a.scene, src: src, replace: a, avoid: avoid_text } ]
+        end.map { |t| avoid && t[:page] ? t.merge(page: other_style(t[:page])) : t }
+      end
+
+      # o que a imagem reprovada propunha (cena: a direção sorteada; arte: molde e estilo), em poucas palavras
+      def avoid_for(asset)
+        if asset.check.is_a?(Hash) && asset.check["arte"].is_a?(Hash)
+          arte = asset.check["arte"]
+          "arte no molde #{arte['template']}, estilo #{arte['style'] || 'padrão'}, título \"#{arte['title']}\""
+        else
+          [ Gallery.label(asset.scene), asset.check.to_h["direcao"], asset.check.to_h["evitar"] ].compact_blank.join("; ").presence
         end
+      end
+
+      # arte gerada de novo depois de reprovada: outro estilo visual (e, se der, outra disposição)
+      def other_style(page)
+        styles = ArtRender::STYLES
+        current = page["style"].presence || styles.first
+        page.merge("style" => (styles - [ current ]).sample, "flip" => !page["flip"])
       end
 
       # De onde vêm as fotos reais de cada alvo: as anexadas no produto/variação; no kit (com "usar as fotos dos produtos
@@ -266,7 +285,12 @@ module Catalog
 
         @v3_palette = @tools.palette(@v3_cutout)
         progress(palette3: @v3_palette)
-        @v3_pages = result.pages.map { |pg| locate_parts(pg, key) }
+        # cada arte da galeria num estilo diferente (mesma identidade: fonte e paleta do produto), começando num sorteado
+        start = rand(ArtRender::STYLES.size)
+        @v3_pages = result.pages.each_with_index.map do |pg, i|
+          locate_parts(pg.merge("style" => pg["style"].presence || ArtRender::STYLES[(start + i) % ArtRender::STYLES.size],
+                                "flip" => pg.key?("flip") ? pg["flip"] : i.odd?), key)
+        end
       end
 
       # caixas das partes citadas em chamadas/lupas (uma chamada de visão para a galeria)
@@ -438,7 +462,8 @@ module Catalog
       def scene(t)
         refs = t[:src].refs.first(MAX_REFS)
         variation = @product.variations.find { |v| v["key"] == t[:key] }
-        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit)
+        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid])
+        direction = prompt[/Direção desta imagem: ([^\n]+)/, 1]
         router # sem chave: para aqui, antes de registrar qualquer geração
         2.times do |i|
           attempt = i + 1
@@ -457,7 +482,8 @@ module Catalog
           record("conferencia", t, attempt, model: @config.check_model, status: "conferida", cost: result.cost)
           add_cost(result.cost)
           if result.approved || attempt == 2
-            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt), source_id: refs.first.id)
+            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt, "direcao" => direction, "evitar" => t[:avoid]).compact,
+                                                  source_id: refs.first.id)
             gen.update!(status: result.approved ? "gerada" : "reprovada", asset_id: asset.id)
             return
           end

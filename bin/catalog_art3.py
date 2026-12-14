@@ -122,7 +122,8 @@ class C:
     def __init__(self, spec):
         self.spec = spec
         self.p = spec["palette"]
-        self.img = background(self.p)
+        self.style = spec.get("style") or "classico"
+        self.img = background(self.p, self.style)
         self.d = ImageDraw.Draw(self.img)
         self.texts = []
         self.mask = Image.new("L", (S, S), 0)
@@ -145,9 +146,28 @@ class C:
         return bb
 
 
-def background(p):
+# Estilos de arte (14/12/2026, pedido do dono: fugir do molde genérico): mesma identidade (fonte e paleta do produto),
+# composição diferente entre as imagens da galeria.
+#   classico  — fundo em degradê com luz de estúdio, sobretítulo e cartões (o de antes)
+#   faixa     — faixa sólida na cor de destaque no alto, título branco e grande; itens em lista com barra lateral
+#   editorial — fundo liso claro, barra grossa de destaque ao lado do título, itens numerados (01, 02…) com fios
+#   minimal   — fundo branco, título centralizado, palavra de destaque sublinhada, itens numerados sem caixas
+STYLES = ["classico", "faixa", "editorial", "minimal"]
+BAND_H = 0.36
+
+
+def background(p, style="classico"):
     img = Image.new("RGB", (S, S))
     d = ImageDraw.Draw(img)
+    if style == "minimal":
+        return Image.new("RGBA", (S, S), WHITE + (255,))
+    if style == "editorial":
+        img = Image.new("RGB", (S, S), mix(p["bg1"], WHITE, 0.55))
+        return img.convert("RGBA")
+    if style == "faixa":
+        img = Image.new("RGB", (S, S), mix(p["bg2"], WHITE, 0.4))
+        ImageDraw.Draw(img).rectangle([0, 0, S, int(S * BAND_H)], fill=tup(p["accent"]))
+        return img.convert("RGBA")
     for y in range(S):
         t = y / S
         d.line([(0, y), (S, y)], fill=mix(p["bg1"], p["bg2"], t ** 1.4))
@@ -199,8 +219,10 @@ def icon(c, name, cx, cy, r, bg, fg=WHITE):
 
 
 def heading(c, x, y, width, align="left", title_size=70, max_lines=3):
-    """Sobretítulo espaçado + título (destaque na 2ª linha ou nas palavras marcadas) + subtítulo."""
+    """Sobretítulo espaçado + título (destaque na 2ª linha ou nas palavras marcadas) + subtítulo; muda com o estilo."""
     sp, p = c.spec, c.p
+    if c.style != "classico":
+        return heading_styled(c, x, y, width, title_size, max_lines)
     if sp.get("overline"):
         f = font("SemiBold", 24)
         txt = sp["overline"].upper()
@@ -229,6 +251,76 @@ def heading(c, x, y, width, align="left", title_size=70, max_lines=3):
             c.text((xx, y), ln, f2, p["ink2"])
             y += int(s2 * 1.35)
     return y
+
+
+def heading_styled(c, x, y, width, title_size, max_lines):
+    sp, p, st = c.spec, c.p, c.style
+    title = sp.get("title", "")
+    accent_words = set(str(sp.get("accent") or "").lower().split())
+    align = "center" if st == "minimal" else "left"
+    ink = WHITE if st == "faixa" else p["ink"]
+    sub_ink = mix(WHITE, p["accent"], 0.15) if st == "faixa" else p["ink2"]
+    weight = "Black" if st == "editorial" else ("ExtraBold" if st == "faixa" else "SemiBold")
+    tx, tw = x, width
+    if st == "editorial":  # barra grossa de destaque ao lado do título, sem sobretítulo
+        tx, tw = x + 34, width - 34
+    f, lines, s = fit(title, weight, int(title_size * (1.12 if st == "faixa" else 1.0)), 44, tw, max_lines)
+    y0 = y
+    for i, ln in enumerate(lines):
+        words = ln.split()
+        line_w = f.getlength(ln)
+        xx = tx if align == "left" else tx + (tw - line_w) / 2
+        for w in words:
+            hit = w.lower().strip(",.!?:") in accent_words or (sp.get("accent") == "line2" and i == len(lines) - 1 and len(lines) > 1)
+            color = ink if st in ("faixa", "minimal") or not hit else p["accent"]
+            bb = c.text((xx, y), w, f, color)
+            if hit and st == "minimal":  # destaque sublinhado, não colorido
+                c.d.rectangle([bb[0], bb[3] + 6, bb[2], bb[3] + 12], fill=tup(p["accent"]))
+            if hit and st == "faixa":
+                c.d.rectangle([bb[0], bb[3] + 4, bb[2], bb[3] + 9], fill=WHITE)
+            xx += f.getlength(w + " ")
+        y += int(s * 1.1)
+    if st == "editorial":
+        c.d.rectangle([x, y0 + 6, x + 14, y - 10], fill=tup(p["accent"]))
+    if sp.get("subtitle"):
+        f2, l2, s2 = fit(sp["subtitle"], "Medium", 30, 24, tw, 2)
+        y += 12
+        for ln in l2:
+            xx = tx if align == "left" else tx + (tw - f2.getlength(ln)) / 2
+            c.text((xx, y), ln, f2, sub_ink)
+            y += int(s2 * 1.35)
+    if st == "faixa":  # o conteúdo começa abaixo da faixa
+        y = max(y, int(S * BAND_H) + 10)
+    return y
+
+
+def list_items(c, items, x, y, col, area):
+    """Itens sem cartões (faixa, editorial, minimal): número grande ou barra lateral, título e texto, com fios."""
+    st, p = c.style, c.p
+    meas = []
+    for it in items:
+        f1, l1, s1 = fit(it.get("title", ""), "Bold", 34, 24, col - 100, 2)
+        f2, l2, s2 = fit(it.get("text", ""), "Regular", 25, 19, col - 100, 3) if it.get("text") else (None, [], 0)
+        meas.append((f1, l1, s1, f2, l2, s2, 24 + len(l1) * int(s1 * 1.2) + len(l2) * int(s2 * 1.35)))
+    gap = 26
+    total = sum(m[-1] for m in meas) + gap * (len(meas) - 1)
+    yy = y + max(0, (area - total) / 2)
+    for n, (it, (f1, l1, s1, f2, l2, s2, h)) in enumerate(zip(items, meas), start=1):
+        if st == "faixa":
+            c.d.rectangle([x, yy, x + 10, yy + h - 14], fill=tup(p["accent"]))
+        else:
+            fn = font("Black" if st == "editorial" else "Light", 54)
+            c.text((x, yy - 8), f"{n:02d}", fn, p["accent"], check=False)
+        ty = yy
+        for ln in l1:
+            c.text((x + 96, ty), ln, f1, p["ink"])
+            ty += int(s1 * 1.2)
+        for ln in l2:
+            c.text((x + 96, ty), ln, f2, p["ink2"])
+            ty += int(s2 * 1.35)
+        if n < len(items) and st != "faixa":
+            c.d.line([(x + 96, yy + h + gap / 2 - 6), (x + col, yy + h + gap / 2 - 6)], fill=mix(p["ink2"], WHITE, 0.7), width=2)
+        yy += h + gap
 
 
 # ---------------- produto
@@ -300,7 +392,11 @@ def t_cards(c, prod):
     col = 560
     area = S - M - y - 30
     p = fit_img(prod, S - 2 * M - col - 20, area)
-    place(c, p, S - M - p.width + 20, y + 30 + (area - p.height) / 2)
+    flip = bool(c.spec.get("flip"))
+    place(c, p, (M - 20) if flip else (S - M - p.width + 20), y + 30 + (area - p.height) / 2)
+    if c.style != "classico":
+        list_items(c, items, (S - M - col) if flip else M, y + 30, col, area)
+        return
     gap = 20
     meas = []
     for it in items:

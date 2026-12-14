@@ -11,9 +11,12 @@ module Catalog
         mostrar o MESMO produto. Ignore o cenário. Passo 1: transcreva letra por letra todos os textos visíveis no produto em
         cada imagem. Passo 2: liste as peças/itens do produto em cada imagem. Passo 3: compare formato, cor/tonalidade e
         acabamento (diferença leve causada só pela luz da cena é aceitável). Seja rigoroso: letra trocada, logotipo diferente,
-        peça faltando ou a mais, ou tom diferente reprova. Responda só JSON:
+        peça faltando ou a mais, ou tom diferente reprova. Passo 4 (14/12/2026): a foto gerada tem de ser uma CENA NOVA —
+        marque "copia_da_referencia" só quando ela parecer a MESMA foto real com pequenas mudanças (mesmo cenário/fundo E
+        mesma pessoa, penteado ou arrumação dos itens); outro ambiente, outra pessoa ou outra arrumação, mesmo com pose ou
+        ângulo parecidos, NÃO é cópia. Cópia reprova mesmo com o produto certo. Responda só JSON:
         {"textos_real":[],"textos_gerada":[],"pecas_real":[],"pecas_gerada":[],"textos_iguais":true,"pecas_iguais":true,
-         "formato_igual":true,"cor_igual":true,"aprovada":true,"motivo":"frase curta em português"}
+         "formato_igual":true,"cor_igual":true,"copia_da_referencia":false,"aprovada":true,"motivo":"frase curta em português"}
       TXT
 
       Result = Struct.new(:approved, :check, :cost, keyword_init: true)
@@ -32,8 +35,12 @@ module Catalog
           cost = cost.to_f + cost2.to_f
         end
         check = data.slice("textos_real", "textos_gerada", "pecas_real", "pecas_gerada", "textos_iguais", "pecas_iguais",
-                           "formato_igual", "cor_igual", "motivo").merge("modelo" => @model)
+                           "formato_igual", "cor_igual", "copia_da_referencia", "motivo").merge("modelo" => @model)
         approved = data["aprovada"] == true
+        if data["copia_da_referencia"] == true && approved
+          approved = false
+          check["motivo"] = [ check["motivo"], "a cena ficou quase igual à foto de referência" ].compact_blank.join("; ")
+        end
         if color
           delta = begin
             @tools.color(ref_asset.data, gen_bytes)["delta_e"]

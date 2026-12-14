@@ -282,7 +282,10 @@ class CatalogProductsController < ApplicationController
     return render_errors([ "Só fotos geradas podem ser geradas de novo." ], status: :unprocessable_content) if a.scene.blank?
     return render_errors([ "Já há uma geração de fotos em andamento." ], status: :unprocessable_content) if images_running?(a.catalog_product)
 
-    start_images_job(a.catalog_product, { "asset_id" => a.id })
+    # "Reprovar e gerar nova" (14/12/2026): reprova esta e gera outra que fuja da proposta dela
+    avoid = ActiveModel::Type::Boolean.new.cast(params[:avoid]) == true
+    a.update!(review_status: "reprovada") if avoid
+    start_images_job(a.catalog_product, { "asset_id" => a.id, "avoid" => avoid })
     render json: detail(a.catalog_product.reload), status: :accepted
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Imagem não encontrada." ], status: :not_found)

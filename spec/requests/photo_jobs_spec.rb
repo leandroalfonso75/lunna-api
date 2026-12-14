@@ -236,5 +236,15 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
       expect(response.body.b.scan("MLB1-ia-").size).to eq(2) # 1 arquivo: nome no cabeçalho local e no diretório central
     end
   end
+
+  it "Excluir e gerar nova: tira a imagem e pede mais uma no mesmo pedido (14/12/2026)" do
+    allow(Ai::Platform).to receive(:configured?).and_return(true)
+    job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 1, status: "pronto")
+    photo = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png)
+    post "/api/photo_images/#{photo.id}/replace", params: { account_id: account.id }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:ok)
+    expect(photo.reload.rejected_at).to be_present
+    expect(job.reload).to have_attributes(count: 2, status: "gerando")
+  end
 end
 

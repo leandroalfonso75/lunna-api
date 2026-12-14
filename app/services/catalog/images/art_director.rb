@@ -33,6 +33,11 @@ module Catalog
           só se houver medida nos dados;
         - "whats_in": o que vem na caixa / no kit (só se os itens estiverem nos dados).
         {molde_pessoa}
+        Texto (14/12/2026): curto, concreto e legível no celular; fale do produto com os dados dele (material, medida,
+        quantidade, uso), nada de frase pronta de propaganda. PROIBIDO: "feito para", "pensado para", "cada detalhe",
+        "eleve", "transforme", "descubra", "perfeito para", "o melhor", "sem igual", "seu dia a dia", exclamações e
+        palavras em inglês que não estejam nos dados. Cada página com um título de assunto diferente (não repita a mesma
+        ideia). Prefira números e fatos ("20 presilhas de 3 cm", "fecho de metal tic tac").
         Em todas: "overline" (2 a 4 palavras, assunto da página), "title" (até 46 caracteres, benefício), "accent" (UMA
         palavra do título para ficar na cor de destaque, ou "line2" para a 2ª linha), "subtitle" opcional (um fato).
         Ícones possíveis: #{"{icons}"}.

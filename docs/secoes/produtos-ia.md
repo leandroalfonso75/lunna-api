@@ -256,3 +256,24 @@ que o Olist não tem, para não dar conflito nem erro:
   (`source: "erp"`, `erp_id`), registrando em `erp_exports["olist"]`. Avisos (ex.: componente do kit sem cadastro no
   Olist) aparecem na tela. Sem retentativa automática. Só administradores.
 - `LUNNA_ERP_WRITES=off` (Lunna local) barra toda escrita no Olist no `Olist::Client`; produção grava normalmente.
+
+## Imagens inéditas e guia de estilo das artes (14/12/2026)
+- **Cenas (Criar Produto, Anúncios › Editar › Imagens e Curva ABC)**: as fotos anexadas são só a referência do PRODUTO
+  (forma, cor, textos, peças, quantidade). O pedido à IA proíbe copiar cenário, fundo, pessoa, penteado, pose,
+  enquadramento e composição, e sorteia uma direção (ângulo, luz, composição) por imagem (`Gallery.variety`).
+- **Conferência**: além da fidelidade do produto, marca `copia_da_referencia` quando a imagem é a mesma foto com pequenas
+  mudanças (mesmo cenário E mesma pessoa/arrumação) — reprova. Outro ambiente com pose parecida não é cópia.
+- **Capa**: o padrão continua o recorte da foto real (sem custo, produto inalterado). Opção nova "Capa gerada pela IA
+  (fundo branco)" (`capa_ia`), desmarcada por padrão.
+- **Excluir e gerar nova**: tira a imagem da galeria e gera outra; a proposta da excluída (cena + direção; ou molde,
+  estilo e título da arte) vai como "evite". Na arte, troca de estilo e inverte a disposição.
+- **Estilos de arte** (`bin/catalog_art3.py`, `ArtRender::STYLES`), mesma identidade (Montserrat + paleta tirada do
+  produto), alternados na galeria a partir de um sorteado:
+  - `classico`: degradê com luz de estúdio, sobretítulo e cartões com ícone (o de antes);
+  - `faixa`: faixa sólida na cor de destaque no alto, título branco ExtraBold, destaque sublinhado; itens com barra lateral;
+  - `editorial`: fundo liso claro, título Black com barra grossa de destaque ao lado, itens numerados 01/02/03 com fios;
+  - `minimal`: fundo branco, título centralizado SemiBold, destaque sublinhado, itens numerados finos sem caixas.
+  Páginas ímpares invertem a disposição (produto de um lado, texto do outro).
+- **Texto das artes**: curto, concreto, com dados do produto (números, material, uso). Proibido clichê ("feito para",
+  "pensado para", "cada detalhe", "eleve", "transforme", "descubra", "perfeito para", "o melhor"), exclamações e inglês
+  que não esteja nos dados; um assunto por página.

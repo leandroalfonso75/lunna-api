@@ -49,14 +49,21 @@ module Ai
       (Array(@job.reference_urls) + @job.uploaded_references.map(&:data_url)).first(MAX_REFERENCES)
     end
 
+    # 14/12/2026 (pedido do dono): imagens inéditas — as anexadas são só a referência do produto; cada imagem sorteia
+    # ângulo, luz e composição; imagens excluídas viram "evite" para as novas (cena e direção delas).
     def prompt(index)
-      scene = VARIATIONS[index % VARIATIONS.size]
+      rejected = @job.generated.select(&:rejected_at).map { |p| VARIATIONS[p.position % VARIATIONS.size] }
+      scene = (VARIATIONS.rotate(index % VARIATIONS.size) - rejected).first || VARIATIONS[index % VARIATIONS.size]
+      v = Catalog::Images::Gallery.variety
       extra = @job.instructions.present? ? "\nPedido do vendedor: #{@job.instructions}" : ""
+      avoid = rejected.any? ? "\nEVITE estas propostas, que o vendedor excluiu (faça algo claramente diferente): #{rejected.uniq.join(' | ')}" : ""
       <<~TXT
-        Crie UMA foto de produto para um anúncio do Mercado Livre (imagem #{index + 1} de #{@job.count}).
-        As imagens anexadas são o produto real: mantenha o produto IDÊNTICO (formato, cores, marca, rótulos, peças e
-        proporções); não invente acessórios nem mude o modelo.
+        Crie UMA foto de produto INÉDITA para um anúncio do Mercado Livre (imagem #{index + 1} de #{@job.count}).
+        As imagens anexadas são só a referência do produto real: mantenha o produto IDÊNTICO (formato, cores, marca,
+        rótulos, peças, quantidades e proporções); não invente acessórios nem mude o modelo. NÃO copie das imagens
+        anexadas o cenário, o fundo, a pessoa, o penteado, a pose, o enquadramento nem a composição: crie uma cena nova.
         Cena desta imagem: #{scene}.
+        Direção: #{v[:angle]}; #{v[:light]}; #{v[:composition]}.#{avoid}
         Regras do Mercado Livre: sem textos, sem logotipos extras, sem marcas d'água, sem bordas, sem preço; formato
         quadrado (1:1), alta resolução, produto nítido ocupando boa parte da imagem.#{extra}
       TXT

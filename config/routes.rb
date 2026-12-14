@@ -124,6 +124,7 @@ Rails.application.routes.draw do
     get "photo_images/:id", to: "photo_jobs#image"
     patch "photo_images/:id", to: "photo_jobs#approve"
     delete "photo_images/:id", to: "photo_jobs#reject"
+    post "photo_images/:id/replace", to: "photo_jobs#replace"
     post "photo_jobs/:id/publish", to: "photo_jobs#publish"
     post "photo_jobs/:id/add_photo", to: "photo_jobs#add_photo"
     post "photo_jobs/:id/check_cover", to: "photo_jobs#check_cover"

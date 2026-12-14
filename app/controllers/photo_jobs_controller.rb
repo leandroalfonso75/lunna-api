@@ -98,6 +98,22 @@ class PhotoJobsController < ApplicationController
     render_errors([ "Pedido não encontrado." ], status: :not_found)
   end
 
+  # "Excluir e gerar nova" (14/12/2026): tira esta imagem e pede outra no mesmo pedido, que foge da proposta dela
+  def replace
+    photo = photo_scope.where(kind: "gerada").find(params[:id])
+    job = photo.ml_photo_job
+    return render_errors([ "Esta imagem já foi publicada no Mercado Livre." ], status: :unprocessable_content) if photo.ml_picture_id.present? && job.status == "publicado"
+    return render_errors([ "As fotos ainda estão sendo geradas." ], status: :unprocessable_content) if job.status == "gerando"
+    return render_errors([ Ai::PhotoGenerator::CONFIG_ERROR ], status: :unprocessable_content) unless Ai::Platform.configured?
+
+    photo.update!(approved: false, rejected_at: photo.rejected_at || Time.current)
+    job.update!(count: [ job.count, job.generated.size ].max + 1, status: "gerando", error: nil)
+    Ai::PhotoGenerationJob.perform_later(job.id)
+    render json: job_json(job.reload)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Imagem não encontrada." ], status: :not_found)
+  end
+
   # Reprovar (pedido do usuário em 25/11/2026): a imagem some da tela e não é publicada; a geração já foi paga, então ela
   # continua no pedido e o custo segue no total. Imagem já publicada no ML não pode ser reprovada.
   def reject
