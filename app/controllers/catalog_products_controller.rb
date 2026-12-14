@@ -41,8 +41,11 @@ class CatalogProductsController < ApplicationController
     scope = Current.company.catalog_products.order(updated_at: :desc).where(source: params[:source] == "erp" ? "erp" : "lunna")
     scope = scope.where(status: params[:status]) if CatalogProduct::STATUSES.include?(params[:status])
     if params[:q].present?
-      q = "%#{CatalogProduct.sanitize_sql_like(params[:q].to_s.strip)}%"
-      scope = scope.where("name ILIKE :q OR sku ILIKE :q OR gtin ILIKE :q", q: q)
+      # mesma busca da seção Produtos: cada palavra em qualquer ordem, sem acento/maiúscula, parte do SKU
+      fold = ->(col) { "translate(lower(coalesce(#{col}, '')), '#{OlistProduct::ACCENTS_FROM}', '#{OlistProduct::ACCENTS_TO}')" }
+      I18n.transliterate(params[:q].to_s.downcase).split(/\s+/).compact_blank.first(8).each do |w|
+        scope = scope.where("#{fold.('name')} LIKE :q OR #{fold.('sku')} LIKE :q OR #{fold.('gtin')} LIKE :q", q: "%#{CatalogProduct.sanitize_sql_like(w)}%")
+      end
     end
     render json: { products: scope.includes(:assets).limit(200).map { |p| summary(p) }, total: scope.count }
   end
@@ -149,6 +152,12 @@ class CatalogProductsController < ApplicationController
   end
 
   def destroy
+    # 14/12/2026: excluir só o que é só do Lunna; produto no ERP ou com anúncio publicado fica (os anúncios dependem dele)
+    return render_errors([ "Este produto está no ERP: exclua por lá ou na lista do ERP." ], status: :unprocessable_content) if @product.from_erp?
+    if @product.publications.where(status: %w[publicado parcial]).exists?
+      return render_errors([ "Este produto tem anúncio publicado no Mercado Livre e não pode ser excluído." ], status: :unprocessable_content)
+    end
+
     @product.destroy!
     head :no_content
   end
