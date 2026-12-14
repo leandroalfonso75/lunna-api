@@ -51,7 +51,7 @@ module Catalog
     def component_photos? = @product.kind == "kit" && @product.use_component_photos && !@product.no_reference_skus && @product.component_skus.any?
 
     PHOTOS_PER_SKU = 3
-    MAX_PHOTOS = 10
+    MAX_PHOTOS = CatalogProduct::MAX_REFERENCE_IMAGES # fotos dos SKUs de referência: o mesmo limite de 12 (14/12/2026)
 
     # Fotos do anúncio mais vendido de cada componente (lidas na hora pela API do ML), até 3 por SKU e 10 no total,
     # repartidas entre os componentes para todos aparecerem.
