@@ -1,0 +1,174 @@
+# "Replicar para outra conta" (14/12/2026, pedido do dono): a partir de um anúncio da conta A, monta no Lunna o rascunho
+# do Anunciar para a conta B, sem publicar nada:
+# - o produto: o do Lunna com o mesmo SKU (ERP ou criado no Lunna); sem cadastro, cria um produto do Lunna com os dados
+#   do anúncio;
+# - as fotos do anúncio são baixadas (na ordem) e guardadas no cadastro do produto (se ele ainda não tem fotos daquele
+#   anúncio), e o rascunho usa exatamente elas — ao publicar, o Lunna as envia de novo para a conta B;
+# - título, preço, tipo de anúncio, categoria (com a ficha do ML), atributos, descrição, garantia e medidas vêm do anúncio;
+# - catálogo: se o anúncio de origem é de um produto de catálogo, o id fica no rascunho para a conta B tentar o vínculo;
+# - registro: data["replicated_from"] = { item_id, account_id, nickname, at }.
+# O que é da conta B (SKU, EAN, estoque, preço, tipo, frete) o usuário confere no Anunciar ("Dados desta conta").
+module Catalog
+  module Publishing
+    class Replicate
+      class Error < StandardError; end
+
+      Result = Struct.new(:product, :publication, :photos_imported, :warnings, keyword_init: true)
+
+      MAX_PHOTOS = 12
+      LISTING_TYPES = { "gold_pro" => "premium", "gold_special" => "classico" }.freeze
+      SKIP_ATTRS = %w[SELLER_SKU GTIN ITEM_CONDITION].freeze # o que é de cada conta (ou já vem de outro campo)
+
+      def self.call(company, item_id:, source:, target:, user:, client: nil, http: nil)
+        new(company, item_id, source, target, user, client, http).call
+      end
+
+      def initialize(company, item_id, source, target, user, client, http)
+        @company = company
+        @item_id = item_id.to_s.strip.upcase
+        @source = source
+        @target = target
+        @user = user
+        @client = client
+        @http = http
+        @warnings = []
+      end
+
+      def call
+        raise Error, "Escolha outra conta: a de destino é a mesma do anúncio." if @source.id == @target.id
+        raise Error, "A conta de destino não é desta empresa." unless @target.company_id == @company.id
+
+        item = client.item_full(@item_id)
+        raise Error, "Anúncio #{@item_id} não encontrado na conta #{@source.nickname}." if item.blank? || item["id"].blank?
+
+        product = product_for(item)
+        ids = import_photos(product, item)
+        pub = draft(product, item, ids)
+        Result.new(product: product, publication: pub, photos_imported: ids.size, warnings: @warnings)
+      end
+
+      private
+
+      def client
+        @client ||= begin
+          Ml::OAuth.refresh!(@source)
+          Ml::Client.new(access_token: @source.reload.access_token)
+        end
+      end
+
+      def sku_of(item)
+        attr = Array(item["attributes"]).find { |a| a["id"] == "SELLER_SKU" }
+        (attr && attr["value_name"]).presence || item["seller_custom_field"].presence ||
+          MlItem.where(ml_account_id: @source.id, item_id: @item_id).pick(:sku)
+      end
+
+      # o produto do Lunna com o SKU do anúncio (do ERP ou criado no Lunna); sem cadastro, um produto do Lunna novo
+      def product_for(item)
+        sku = sku_of(item)
+        found = sku.present? && (@company.catalog_products.where(sku: sku).order(Arel.sql("source = 'erp' DESC"), :id).first ||
+                                 @company.catalog_products.find { |p| p.variations.any? { |v| v["sku"] == sku } })
+        return found if found
+
+        @warnings << "O anúncio não tem SKU: o produto foi criado no Lunna sem SKU; informe-o no Anunciar." if sku.blank?
+        product = @company.catalog_products.new(
+          kind: "simple", source: "lunna", status: "pronto", name: item["title"].to_s.first(200), sku: sku.presence,
+          price: item["price"], gtin: attr_value(item, "GTIN"), brand: attr_value(item, "BRAND"), model: attr_value(item, "MODEL"),
+          description: description_of(item), titles: [ item["title"].to_s.first(60) ],
+          technical_sheet: Array(item["attributes"]).filter_map { |a| { "name" => a["name"], "value" => a["value_name"] } if a["value_name"].present? && !SKIP_ATTRS.include?(a["id"]) }
+        )
+        if !product.valid? && product.errors.key?(:gtin)
+          @warnings << "O EAN do anúncio de origem não é válido; o produto ficou sem EAN (informe no Anunciar)."
+          product.gtin = nil
+        end
+        product.save!
+        product
+      end
+
+      def attr_value(item, id) = Array(item["attributes"]).find { |a| a["id"] == id }&.dig("value_name").presence
+
+      def description_of(item)
+        @description ||= client.item_description(item["id"]).to_h["plain_text"].to_s.strip
+      rescue Ml::Client::Error
+        ""
+      end
+
+      # baixa as fotos do anúncio, na ordem, e guarda no cadastro do produto (as que já vieram deste anúncio não repetem)
+      def import_photos(product, item)
+        pics = Array(item["pictures"]).first(MAX_PHOTOS)
+        existing = product.assets.where(kind: "foto", origin: "anuncio").index_by(&:name)
+        pics.each_with_index.filter_map do |pic, i|
+          name = "anuncio #{@item_id} foto #{pic['id']}"
+          next existing[name].id if existing[name]
+
+          bytes, mime = download(pic["secure_url"].presence || pic["url"])
+          next unless bytes
+
+          product.assets.create!(kind: "foto", origin: "anuncio", review_status: "aprovada", mime: mime, data: bytes, name: name,
+                                 position: product.assets.where(kind: "foto").count + i + 1).id
+        end
+      end
+
+      def download(url)
+        return [ nil, nil ] if url.blank?
+
+        uri = URI(url)
+        res = (@http || Net::HTTP).start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 5, read_timeout: 15) { |h| h.get(uri.request_uri) }
+        unless res.is_a?(Net::HTTPSuccess)
+          @warnings << "Uma foto do anúncio não pôde ser baixada (#{res.code})."
+          return [ nil, nil ]
+        end
+        mime = res["content-type"].to_s.split(";").first
+        mime = "image/jpeg" unless %w[image/png image/jpeg image/webp].include?(mime)
+        [ res.body, mime ]
+      rescue StandardError => e
+        @warnings << "Uma foto do anúncio não pôde ser baixada (#{e.class.name.demodulize})."
+        [ nil, nil ]
+      end
+
+      def draft(product, item, photo_ids)
+        ctx = Context.new(product)
+        data = Prefill.call(product, ctx)
+        data["account_id"] = @target.id
+        listing = data["listings"].first
+        listing["title"] = item["title"].to_s.squish.first(120)
+        listing["price"] = item["price"]&.to_f&.round(2)
+        listing["type"] = LISTING_TYPES.fetch(item["listing_type_id"].to_s, "classico")
+        data["description"] = description_of(item).presence || data["description"]
+        data["ml_attributes"] = Array(item["attributes"]).each_with_object({}) do |a, h|
+          next if SKIP_ATTRS.include?(a["id"]) || (a["value_id"].blank? && a["value_name"].blank?)
+
+          h[a["id"]] = { "value_id" => a["value_id"], "value_name" => a["value_name"], "source" => "usuario", "origin" => "anúncio #{@item_id}" }
+        end
+        data["warranty"] = warranty_of(item) || data["warranty"]
+        data["shipping"] = data["shipping"].merge("free" => item.dig("shipping", "free_shipping") == true) if item["shipping"].is_a?(Hash)
+        data["photos"] = { CatalogPublication::SIMPLE_SLOT => { "order" => photo_ids, "off" => [] } } if photo_ids.any? && product.variations.empty?
+        data["catalog_product_id"] = item["catalog_product_id"] if item["catalog_product_id"].present?
+        data["replicated_from"] = { "item_id" => @item_id, "account_id" => @source.id, "nickname" => @source.nickname, "at" => Time.current.iso8601 }
+        data["quantity_set"] = true # um anúncio, como o de origem
+        pub = product.publications.create!(company: @company, channel: "mercado_livre", data: data, ml_account_id: @target.id, created_by: @user)
+        apply_category(pub, item["category_id"])
+        pub
+      end
+
+      # a categoria do anúncio de origem, com a ficha do ML (lida pela conta B, que é quem vai publicar)
+      def apply_category(pub, category_id)
+        return if category_id.blank?
+
+        target_client = MlClientFor.call(pub) or return
+        cat = Category.load(target_client, category_id)
+        pub.update!(data: pub.data.merge("category" => cat)) if cat["listing_allowed"]
+      rescue StandardError => e
+        @warnings << "A categoria do anúncio não pôde ser carregada (#{e.class.name.demodulize}); escolha no Anunciar."
+      end
+
+      def warranty_of(item)
+        terms = Array(item["sale_terms"])
+        type = terms.find { |t| t["id"] == "WARRANTY_TYPE" }&.dig("value_name").to_s
+        time = terms.find { |t| t["id"] == "WARRANTY_TIME" }&.dig("value_name").to_s
+        return nil if type.blank? && time.blank?
+
+        Prefill.parse_warranty([ type, time ].join(" "))
+      end
+    end
+  end
+end

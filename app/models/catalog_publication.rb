@@ -64,6 +64,8 @@ class CatalogPublication < ApplicationRecord
       end
     end
     out["description"] = raw["description"].to_s.gsub("\r\n", "\n").strip.first(50_000) if raw.key?("description")
+    # SKU próprio desta publicação (outra conta pode usar outro SKU); vazio = o do produto
+    out["skus"] = raw["skus"].to_h.slice(*keys).transform_values { |v| v.to_s.strip.first(60).presence }.compact if raw.key?("skus")
     if raw.key?("technical_sheet")
       out["technical_sheet"] = Array(raw["technical_sheet"]).filter_map do |r|
         n = r.to_h["name"].to_s.squish

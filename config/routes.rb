@@ -120,6 +120,7 @@ Rails.application.routes.draw do
     get "items/:item_id/variations", to: "item_edits#variations"
     get "items/:item_id/photos", to: "photo_jobs#index"
     post "items/:item_id/photos", to: "photo_jobs#create"
+    post "items/:item_id/replicate", to: "item_replications#create"
     get "photo_jobs/:id/download", to: "photo_jobs#download"
     get "photo_images/:id", to: "photo_jobs#image"
     patch "photo_images/:id", to: "photo_jobs#approve"

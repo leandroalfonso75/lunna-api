@@ -40,6 +40,7 @@ module Permissions
     "item_edits" => %w[anuncios curva_abc],
     "items" => %w[anuncios curva_abc],
     "photo_jobs" => %w[anuncios curva_abc],
+    "item_replications" => %w[anuncios],
     "promotions" => %w[promocoes],
     "messages" => %w[mensagens],
     "olist" => %w[produtos],

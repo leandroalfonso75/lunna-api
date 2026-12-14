@@ -153,3 +153,15 @@ preço do vencedor e motivo, SKUs completos, preço e vendas 30d. Cartões do to
 - Sem esses dois filtros, a tabela continua com cada variação numa linha, como antes.
 - Conferido em 25/11/2026 na LUNNA_SHOP: 686 anúncios em 223 pais (41 com variações). "Sem vendas" caiu de 399 anúncios
   para 51 pais (344 variações sem venda saíram porque o pai vende). Ex.: Base Stick Boca Rosa, 50 variações, 118 vendas.
+
+## Replicar para outra conta (14/12/2026)
+- Em Anúncios, com 2+ contas conectadas: selecione um ou mais anúncios › "Replicar para outra conta" › conta de destino.
+- O Lunna (`Catalog::Publishing::Replicate`, `POST /api/items/:item_id/replicate`) lê o anúncio de origem (só leitura) e:
+  usa o produto do Lunna com o mesmo SKU (ou cria um produto do Lunna com os dados do anúncio); baixa as fotos na ordem e
+  guarda no cadastro do produto; monta o rascunho do Anunciar na conta de destino com título, preço, tipo, categoria (com a
+  ficha do ML lida pela conta de destino), atributos (menos SKU, EAN e condição, que são de cada conta), descrição, garantia
+  e frete grátis; guarda `replicated_from` e o `catalog_product_id` de origem.
+- No Anunciar, o quadro "Dados desta conta" mostra a origem, o SKU próprio da conta (`data.skus`, por variação; vazio = o do
+  produto) e onde conferir EAN, preço, tipo, estoque (conforme o controle da conta), frete e título, e o aviso sobre anúncios
+  iguais entre contas do mesmo vendedor. Nada vai ao ML sem "Publicar"; as fotos são enviadas de novo para a conta de destino.
+- Vínculo ao catálogo: o id do produto de catálogo de origem fica guardado no rascunho, mas ainda não é enviado na publicação.

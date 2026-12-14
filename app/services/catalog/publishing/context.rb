@@ -16,7 +16,13 @@ module Catalog
         @pub = pub
       end
 
-      def slots = @slots ||= CatalogPublication.slots(product)
+      # SKU próprio desta publicação (14/12/2026, "Dados desta conta" ao replicar para outra conta): data["skus"][slot]
+      def slots
+        @slots ||= begin
+          over = pub&.data.to_h["skus"].to_h
+          CatalogPublication.slots(product).map { |s| over[s[:key]].present? ? s.merge(sku: over[s[:key]].to_s) : s }
+        end
+      end
       def variations? = slots.first[:key] != CatalogPublication::SIMPLE_SLOT
 
       def max_pictures
