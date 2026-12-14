@@ -66,17 +66,34 @@ module Catalog
       # primeiro); senão o estoque inicial cadastrado no produto do Lunna
       def stock_for(slot_key)
         if slot_key == CatalogPublication::SIMPLE_SLOT
-          erp = product.kind == "kit" || in_erp?(product.sku) ? stock_info[:stock] : nil
+          erp = stock_source_for(slot_key) == "erp" ? stock_info[:stock] : nil
           erp.nil? ? product.initial_stock&.to_f : erp
         else
           v = product.variations.find { |x| x["key"] == slot_key } || {}
-          erp = v["kit"] || in_erp?(v["sku"]) ? stock_info.dig(:variations, slot_key, :stock) : nil
+          erp = stock_source_for(slot_key) == "erp" ? stock_info.dig(:variations, slot_key, :stock) : nil
           erp.nil? ? v["stock"]&.to_f : erp
         end
       end
 
+      # De onde vem o estoque do anúncio (14/12/2026): "erp" (o Olist manda; lançar lá) ou "lunna" (estoque inicial do
+      # produto, que pode ser informado na própria tela do Anunciar). Kit do Lunna com componente fora do ERP: "lunna".
+      def stock_source_for(slot_key)
+        if slot_key == CatalogPublication::SIMPLE_SLOT
+          return "erp" if product.from_erp? || in_erp?(product.sku)
+          return "erp" if product.kind == "kit" && product.kit_components.any? && product.kit_components.all? { |c| in_erp?(c["sku"]) }
+
+          "lunna"
+        else
+          v = product.variations.find { |x| x["key"] == slot_key } || {}
+          return "erp" if in_erp?(v["sku"])
+          return "erp" if v["kit"] && Array(v["components"]).any? && Array(v["components"]).all? { |c| in_erp?(c["sku"]) }
+
+          "lunna"
+        end
+      end
+
       def in_erp?(sku)
-        @erp_skus ||= company.olist_products.where(sku: slots.map { |s| s[:sku] }.push(product.sku).compact, status: "A").pluck(:sku).to_set
+        @erp_skus ||= company.olist_products.where(sku: (slots.map { |s| s[:sku] } + [ product.sku ] + product.component_skus).compact, status: "A").pluck(:sku).to_set
         product.from_erp? || (sku.present? && @erp_skus.include?(sku))
       end
 

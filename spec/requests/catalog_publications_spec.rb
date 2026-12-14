@@ -223,4 +223,27 @@ RSpec.describe "/api/catalog_publications", type: :request do
     expect(gens.count).to eq(2)
     expect(gens.sum(:cost_usd).to_f).to be_within(0.0001).of(0.008)
   end
+
+  describe "estoque informado na tela do Anunciar (14/12/2026)" do
+    it "grava o estoque da variação do Lunna, tira a pendência e não muda o que vem do ERP" do
+      product.update!(variations: product.variations.map { |v| v.merge("stock" => 0) })
+      post "/api/catalog_products/#{product.id}/publication", params: { channel: "mercado_livre" }, headers: auth_headers(admin), as: :json
+      pub_id = response.parsed_body.dig("publication", "id")
+      expect(response.parsed_body.dig("context", "slots").map { |s| s["stock_source"] }).to all(eq("lunna"))
+      expect(response.parsed_body.dig("publication", "checks", "pending").map { |c| c["message"] }.join).to include("sem estoque")
+
+      post "/api/catalog_publications/#{pub_id}/stock", params: { stocks: { "v127" => "7", "v220" => "2" } }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:ok)
+      expect(product.reload.variations.map { |v| v["stock"].to_f }).to eq([ 7.0, 2.0 ])
+      expect(response.parsed_body.dig("context", "slots").map { |s| s["stock"] }).to eq([ 7.0, 2.0 ])
+      expect(response.parsed_body.dig("publication", "checks", "pending").map { |c| c["message"] }.join).not_to include("sem estoque")
+    end
+
+    it "recusa estoque negativo" do
+      post "/api/catalog_products/#{product.id}/publication", params: { channel: "mercado_livre" }, headers: auth_headers(admin), as: :json
+      pub_id = response.parsed_body.dig("publication", "id")
+      post "/api/catalog_publications/#{pub_id}/stock", params: { stocks: { "v127" => "-1" } }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+  end
 end

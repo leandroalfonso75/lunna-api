@@ -78,6 +78,7 @@ Rails.application.routes.draw do
     get "catalog_publications/:id/sheet", to: "catalog_publications#sheet"
     post "catalog_publications/:id/sheet", to: "catalog_publications#upload_sheet"
     post "catalog_publications/:id/validate", to: "catalog_publications#validate"
+    post "catalog_publications/:id/stock", to: "catalog_publications#stock"
     post "catalog_publications/:id/photo_order", to: "catalog_publications#photo_order"
     post "catalog_publications/:id/spec_fill", to: "catalog_publications#spec_fill"
     post "catalog_publications/:id/publish", to: "catalog_publications#publish"

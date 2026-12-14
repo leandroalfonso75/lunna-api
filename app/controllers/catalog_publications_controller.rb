@@ -116,6 +116,31 @@ class CatalogPublicationsController < ApplicationController
     render json: Catalog::Publishing::Sheet.parse(bytes, @pub, Catalog::Publishing::Context.new(@pub.catalog_product, @pub))
   end
 
+  # Estoque informado na própria tela do Anunciar (14/12/2026): grava o estoque inicial do produto (ou da variação) do Lunna,
+  # sem sair da tela; anúncio com estoque do ERP não muda por aqui (o Olist manda).
+  def stock
+    return locked unless @pub.editable?
+
+    product = @pub.catalog_product
+    ctx = Catalog::Publishing::Context.new(product, @pub)
+    params.to_unsafe_h["stocks"].to_h.each do |key, value|
+      next if ctx.stock_source_for(key) == "erp"
+
+      qty = value.to_s.tr(",", ".").to_f
+      return render_errors([ "Estoque não pode ser negativo." ], status: :unprocessable_content) if qty.negative?
+
+      if key == CatalogPublication::SIMPLE_SLOT
+        product.initial_stock = qty
+      else
+        product.variations = product.variations.map { |v| v["key"] == key ? v.merge("stock" => qty) : v }
+      end
+    end
+    product.save!
+    render json: payload(@pub.reload)
+  rescue ActiveRecord::RecordInvalid => e
+    render_errors(e.record.errors.full_messages, status: :unprocessable_content)
+  end
+
   def validate
     return no_account unless @pub.ml_account
 
@@ -210,7 +235,7 @@ class CatalogPublicationsController < ApplicationController
                  variation_axes: p.variation_axes, condition: p.condition, cost: ctx.cost_for(ctx.slots.first[:key]) },
       slots: ctx.slots.map do |s|
         pics = ctx.photos_for(s[:key])
-        { key: s[:key], name: s[:name], sku: s[:sku], gtin: s[:gtin], stock: ctx.stock_for(s[:key]), cost: ctx.cost_for(s[:key]),
+        { key: s[:key], name: s[:name], sku: s[:sku], gtin: s[:gtin], stock: ctx.stock_for(s[:key]), stock_source: ctx.stock_source_for(s[:key]), cost: ctx.cost_for(s[:key]),
           photos: pics.size, cover_id: pics.first&.id }
       end,
       channels: ctx.channels, flex_available: pub ? flex_available(pub) : nil,
