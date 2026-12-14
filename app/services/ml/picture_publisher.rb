@@ -13,7 +13,8 @@ module Ml
 
     # order (opcional): a galeria final na ordem escolhida, a 1ª é a capa: "ml:<id da foto atual>" ou "new:<id da imagem
     # gerada>" (pedido do usuário em 04/11/2026). Foto atual que não vier na lista entra no fim; gerada fora dela não sobe.
-    def self.call(job, client:, target_item_id: nil, seller_id: nil, order: nil) = new(job, client, target_item_id, seller_id, order).call
+    # remove (14/12/2026): fotos atuais do anúncio ("ml:<id>") que o usuário excluiu antes de publicar
+    def self.call(job, client:, target_item_id: nil, seller_id: nil, order: nil, remove: nil) = new(job, client, target_item_id, seller_id, order, remove).call
 
     # Anúncios tradicionais (não catálogo) do mesmo produto do vendedor (mesmo user_product_id).
     def self.alternatives(client, seller_id, item_id)
@@ -26,8 +27,9 @@ module Ml
       end
     end
 
-    def initialize(job, client, target_item_id, seller_id, order = nil)
+    def initialize(job, client, target_item_id, seller_id, order = nil, remove = nil)
       @order = Array(order).map(&:to_s).presence
+      @remove = Array(remove).map(&:to_s).select { |t| t.start_with?("ml:") }.map { |t| t.delete_prefix("ml:") }
       @job = job
       @client = client
       @seller_id = seller_id || job.ml_account.seller_id
@@ -45,10 +47,10 @@ module Ml
                                    (alts.any? ? " Dá para publicar no anúncio tradicional do mesmo produto (#{alts.map { |a| a[:item_id] }.join(', ')})." : ""))
       end
 
-      current = Array(info["pictures"]).map { |p| p["id"] }
+      current = Array(info["pictures"]).map { |p| p["id"] } - @remove
       approved = @job.generated.select(&:approved).reject { |p| p.ml_picture_id && current.include?(p.ml_picture_id) }
       approved = approved.select { |p| @order.include?("new:#{p.id}") } if @order
-      return Result.new(ok: false, message: "Aprove ao menos uma imagem antes de publicar.", published: 0) if approved.empty?
+      return Result.new(ok: false, message: "Selecione ao menos uma imagem antes de publicar.", published: 0) if approved.empty?
 
       room = MAX_PICTURES - current.size
       if room <= 0

@@ -60,6 +60,18 @@ class PhotoJobsController < ApplicationController
     head :not_found
   end
 
+  # Baixar todas as imagens geradas do pedido num .zip (14/12/2026); as excluídas ficam de fora.
+  def download
+    job = Current.account.ml_photo_jobs.find(params[:id])
+    photos = job.photos.where(kind: "gerada", rejected_at: nil).order(:position).to_a
+    return render_errors([ "Nenhuma imagem gerada para baixar." ], status: :not_found) if photos.empty?
+
+    entries = photos.each_with_index.map { |p, i| [ "#{job.item_id}-ia-#{i + 1}.#{p.mime.to_s.split('/').last.sub('jpeg', 'jpg')}", p.data ] }
+    send_data Files::SimpleZip.build(entries), type: "application/zip", disposition: "attachment", filename: "#{job.item_id}-imagens-ia.zip"
+  rescue ActiveRecord::RecordNotFound
+    head :not_found
+  end
+
   def approve
     photo = photo_scope.find(params[:id])
     photo.update!(approved: ActiveModel::Type::Boolean.new.cast(params[:approved]))
@@ -128,7 +140,7 @@ class PhotoJobsController < ApplicationController
 
     job = Current.account.ml_photo_jobs.find(params[:id])
     result = Ml::PicturePublisher.call(job, client: client, target_item_id: params[:target_item_id], seller_id: Current.account.seller_id,
-                                       order: params[:order])
+                                       order: params[:order], remove: params[:remove])
     render json: { ok: result.ok, message: result.message, errors: (result.ok ? nil : [ result.message ]), published: result.published,
                    alternatives: result.alternatives || [], job: job_json(job.reload) },
            status: result.ok ? :ok : :unprocessable_content
@@ -150,7 +162,10 @@ class PhotoJobsController < ApplicationController
   def photo_scope = MlGeneratedPhoto.joins(:ml_photo_job).where(ml_photo_jobs: { ml_account_id: Current.account.id })
 
   def job_json(job)
-    @usd_brl = Fx::UsdBrl.rate unless defined?(@usd_brl)
+    unless defined?(@usd_brl)
+      @fx = Fx::UsdBrl.info
+      @usd_brl = @fx&.dig(:rate)
+    end
     brl = ->(usd) { usd && @usd_brl ? (usd.to_f * @usd_brl).round(2) : nil }
     cost = job.photos.sum { |p| p.cost_usd.to_f }.round(4)
     {
@@ -159,7 +174,7 @@ class PhotoJobsController < ApplicationController
       created_at: job.created_at,
       model: job.model, reference_urls: job.reference_urls,
       # custo em US$ (OpenRouter) e em R$ pela cotação do dia (usd_brl; nil se a cotação não veio). Reprovadas contam.
-      cost_usd: cost, cost_brl: brl.(cost), usd_brl: @usd_brl,
+      cost_usd: cost, cost_brl: brl.(cost), usd_brl: @usd_brl, usd_brl_date: @fx&.dig(:date), usd_brl_source: @fx&.dig(:source),
       photos: job.photos.map do |p|
         { id: p.id, kind: p.kind, position: p.position, approved: p.approved, rejected: p.rejected_at.present?, ml_picture_id: p.ml_picture_id,
           cost_usd: p.cost_usd&.to_f, cost_brl: brl.(p.cost_usd), model: p.model }

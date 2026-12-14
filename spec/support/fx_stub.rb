@@ -3,6 +3,6 @@
 RSpec.configure do |config|
   config.before do
     Fx::UsdBrl.reset!
-    stub_request(:get, Fx::UsdBrl::URL.to_s).to_return(status: 503)
+    stub_request(:get, /olinda\.bcb\.gov\.br|economia\.awesomeapi\.com\.br/).to_return(status: 503)
   end
 end

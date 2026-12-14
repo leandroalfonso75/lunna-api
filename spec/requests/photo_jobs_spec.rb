@@ -55,7 +55,7 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
   end
 
   it "reprovar tira a imagem da tela e da publicação, mas o custo segue no pedido; custos também em R$" do
-    allow(Fx::UsdBrl).to receive(:rate).and_return(5.5)
+    allow(Fx::UsdBrl).to receive(:info).and_return(rate: 5.5, date: "2026-12-11", source: "PTAX (Banco Central)")
     job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 2, status: "pronto")
     bad = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png, cost_usd: 0.142, approved: true)
     job.photos.create!(kind: "gerada", position: 1, mime: "image/png", data: png, cost_usd: 0.143)
@@ -136,7 +136,7 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 1, status: "pronto")
     photo = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png, approved: true)
     WebMock.reset!
-    stub_request(:get, Fx::UsdBrl::URL.to_s).to_return(status: 503)
+    stub_request(:get, /olinda\.bcb\.gov\.br|economia\.awesomeapi\.com\.br/).to_return(status: 503)
     stub_request(:get, %r{\Ahttps://api\.mercadolibre\.com/items/MLB1\?})
       .to_return(status: 200, body: { id: "MLB1", catalog_listing: true, user_product_id: "MLBU1", pictures: pictures }.to_json)
     stub_request(:get, %r{\Ahttps://api\.mercadolibre\.com/items/MLB2\?})
@@ -195,6 +195,19 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     expect(json["published"]).to eq(1)
   end
 
+  it "exclui do anúncio a foto atual que o usuário tirou antes de publicar (14/12/2026)" do
+    job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 1, status: "pronto")
+    first = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png, approved: true, ml_picture_id: "777-MLB")
+    put = stub_request(:put, "https://api.mercadolibre.com/items/MLB1")
+      .with(body: { pictures: [ { id: "777-MLB" } ] }.to_json).to_return(status: 200, body: "{}")
+
+    post "/api/photo_jobs/#{job.id}/publish", params: { account_id: account.id, confirm: true, order: [ "new:#{first.id}" ], remove: [ "ml:111-MLB" ] },
+                                              headers: auth_headers(admin), as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(put).to have_been_requested # a 111 saiu
+  end
+
   it "confere a capa pela IA de visão e devolve os motivos quando foge do padrão do ML" do
     job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 1, status: "pronto")
     photo = job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png)
@@ -211,4 +224,17 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     post "/api/photo_jobs/#{job.id}/check_cover", params: { account_id: account.id, ref: "new:#{photo.id}" }, headers: auth_headers(member), as: :json
     expect(response).to have_http_status(:forbidden)
   end
+
+  describe "baixar todas e excluir fotos atuais antes de publicar (14/12/2026)" do
+    it "baixa as geradas (menos as excluídas) num .zip" do
+      job = account.ml_photo_jobs.create!(item_id: "MLB1", count: 2, status: "pronto")
+      job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png)
+      job.photos.create!(kind: "gerada", position: 1, mime: "image/png", data: png, rejected_at: Time.current)
+      get "/api/photo_jobs/#{job.id}/download", params: { account_id: account.id }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+      expect(response.media_type).to eq("application/zip")
+      expect(response.body.b.scan("MLB1-ia-").size).to eq(2) # 1 arquivo: nome no cabeçalho local e no diretório central
+    end
+  end
 end
+
