@@ -165,3 +165,13 @@ preço do vencedor e motivo, SKUs completos, preço e vendas 30d. Cartões do to
   produto) e onde conferir EAN, preço, tipo, estoque (conforme o controle da conta), frete e título, e o aviso sobre anúncios
   iguais entre contas do mesmo vendedor. Nada vai ao ML sem "Publicar"; as fotos são enviadas de novo para a conta de destino.
 - Vínculo ao catálogo: o id do produto de catálogo de origem fica guardado no rascunho, mas ainda não é enviado na publicação.
+
+## Publicar em várias contas (14/12/2026)
+- No Anunciar, "Publicar em" mostra as contas do ML da empresa; marcar uma conta cria um rascunho dela no mesmo grupo
+  (`data.group`; `POST/DELETE catalog_publications/:id/accounts`). O que é comum (categoria, ficha, descrição, fotos,
+  medidas, garantia, regulatório) vale para todas (`propagate_common!`); título, preço, tipo, EAN, SKU (`data.skus`), frete
+  e promoção são de cada conta (`PER_ACCOUNT_KEYS`). Clicar no nome da conta abre os dados dela (`?pub=<id>`).
+- "Publicar em N contas" (`publish_all`): cada conta passa pela própria conferência; as que passam são publicadas, as
+  outras ficam com o motivo; uma falha não desfaz as outras. O Replicar aceita uma ou várias contas de destino.
+- Criar Produto com IA: até 12 fotos de referência; "Preencher com as palavras-chave encontradas" abaixo do Modelo junta as
+  palavras-chave inteiras até 110 caracteres (limite do Modelo no ML), desmarcar volta ao Modelo de antes.

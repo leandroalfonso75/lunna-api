@@ -50,6 +50,29 @@ class CatalogPublication < ApplicationRecord
   end
 
   # Limpa o que chega da tela (ou da planilha): só os campos conhecidos, nos tipos certos.
+  # Publicar em várias contas (14/12/2026): um rascunho por conta, ligados por data["group"]. O que é comum (categoria,
+  # ficha, descrição, fotos, medidas, garantia...) vale para todas; o que é de cada conta fica em cada rascunho.
+  PER_ACCOUNT_KEYS = %w[account_id listings skus shipping promotion quantity_set group replicated_from].freeze
+
+  def group_id = data.to_h["group"].presence
+
+  # rascunhos do mesmo grupo (inclui este), na ordem de criação
+  def group
+    return [ self ] unless group_id
+
+    self.class.where(company_id: company_id, catalog_product_id: catalog_product_id).where("data->>'group' = ?", group_id).order(:id).to_a
+  end
+
+  # leva o que é comum deste rascunho para os outros do grupo que ainda dá para mudar
+  def propagate_common!
+    common = data.except(*PER_ACCOUNT_KEYS, "spec_fill")
+    group.each do |other|
+      next if other.id == id || !other.editable?
+
+      other.update!(data: other.data.merge(common))
+    end
+  end
+
   def self.clean(raw, product, current = {})
     raw = raw.to_h.deep_stringify_keys
     keys = slots(product).map { |s| s[:key] }

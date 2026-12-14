@@ -246,4 +246,44 @@ RSpec.describe "/api/catalog_publications", type: :request do
       expect(response).to have_http_status(:unprocessable_content)
     end
   end
+
+  describe "publicar em várias contas (14/12/2026)" do
+    let!(:conta2) { create(:ml_account, company: company, nickname: "CONTA_2", scope: "offline_access read write") }
+
+    it "cria um rascunho por conta, leva o que é comum e mantém o que é de cada conta; publica em todas as que passam" do
+      post "/api/catalog_products/#{product.id}/publication", params: { channel: "mercado_livre" }, headers: auth_headers(admin), as: :json
+      first_id = response.parsed_body.dig("publication", "id")
+      post "/api/catalog_publications/#{first_id}/accounts", params: { account_id: conta2.id }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:created)
+      second_id = response.parsed_body.dig("publication", "id")
+      expect(response.parsed_body["group"].map { |g| g["nickname"] }).to contain_exactly(account.nickname, "CONTA_2")
+
+      # comum: descrição vale para as duas; da conta: o título fica em cada uma
+      patch "/api/catalog_publications/#{first_id}", params: { data: { description: "Nova descrição", listings: [ { title: "Título conta 1", price: 199.9, type: "classico" } ] } },
+                                                     headers: auth_headers(admin), as: :json
+      second = CatalogPublication.find(second_id)
+      expect(second.data["description"]).to eq("Nova descrição")
+      expect(second.data["listings"].first["title"]).not_to eq("Título conta 1")
+      expect(second.data["account_id"]).to eq(conta2.id)
+
+      allow(Catalog::Publishing::Checks).to receive(:call).and_return(Catalog::Publishing::Checks::Result.new(pending: [], warnings: []))
+      post "/api/catalog_publications/#{first_id}/publish_all", params: { confirm: true }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:accepted)
+      expect(response.parsed_body["report"].map { |r| r["started"] }).to eq([ true, true ])
+      expect(CatalogPublication.where(id: [ first_id, second_id ]).pluck(:status).uniq).to eq([ "publicando" ])
+    end
+
+    it "tira uma conta do grupo (apaga o rascunho dela), mas não a última" do
+      post "/api/catalog_products/#{product.id}/publication", params: { channel: "mercado_livre" }, headers: auth_headers(admin), as: :json
+      first_id = response.parsed_body.dig("publication", "id")
+      delete "/api/catalog_publications/#{first_id}/accounts", headers: auth_headers(admin), as: :json
+      expect(response.parsed_body["errors"].join).to include("ao menos uma conta")
+      post "/api/catalog_publications/#{first_id}/accounts", params: { account_id: conta2.id }, headers: auth_headers(admin), as: :json
+      second_id = response.parsed_body.dig("publication", "id")
+      delete "/api/catalog_publications/#{second_id}/accounts", headers: auth_headers(admin), as: :json
+      expect(CatalogPublication.exists?(second_id)).to be(false)
+      expect(response.parsed_body["group"].size).to eq(1)
+    end
+  end
 end
+

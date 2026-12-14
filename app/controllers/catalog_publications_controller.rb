@@ -54,6 +54,7 @@ class CatalogPublicationsController < ApplicationController
 
     data = CatalogPublication.clean(params.to_unsafe_h["data"].to_h, @pub.catalog_product, @pub.data)
     @pub.update!(data: data, ml_account_id: data["account_id"].presence || @pub.ml_account_id)
+    @pub.propagate_common! # o que é comum vale para as outras contas do grupo
     render json: payload(@pub)
   end
 
@@ -175,6 +176,64 @@ class CatalogPublicationsController < ApplicationController
     render json: { photos: result.photos, report: result.report, cost_usd: result.cost }
   end
 
+  # Publicar em várias contas (14/12/2026). POST .../accounts {account_id}: rascunho desta mesma publicação para outra conta
+  # (copia tudo; o que é da conta fica separado e editável lá). DELETE .../accounts: tira esta conta do grupo (apaga o rascunho).
+  def add_account
+    account = Current.company.ml_accounts.find_by(id: params[:account_id]) or return render_errors([ "Conta não encontrada." ], status: :unprocessable_content)
+    if @pub.group.any? { |p| p.ml_account_id == account.id && p.status != "publicado" }
+      return render_errors([ "Esta conta já está nesta publicação." ], status: :unprocessable_content)
+    end
+
+    group_id = @pub.group_id || SecureRandom.hex(6)
+    @pub.update!(data: @pub.data.merge("group" => group_id)) unless @pub.group_id
+    data = @pub.data.deep_dup.merge("account_id" => account.id, "group" => group_id).except("replicated_from")
+    data["listings"] = Array(data["listings"]).map { |l| l.merge("key" => SecureRandom.hex(4)) }
+    other = @pub.catalog_product.publications.create!(company: Current.company, channel: @pub.channel, data: data, ml_account_id: account.id,
+                                                      created_by: Current.user)
+    render json: payload(other), status: :created
+  end
+
+  def remove_account
+    return locked unless @pub.editable? && @pub.status == "rascunho"
+    return render_errors([ "Uma publicação precisa de ao menos uma conta." ], status: :unprocessable_content) if @pub.group.size < 2
+
+    rest = @pub.group - [ @pub ]
+    @pub.destroy!
+    render json: payload(rest.first.reload)
+  end
+
+  # Publica em todas as contas do grupo que passam na conferência; cada conta tem o seu resultado (uma falha não
+  # desfaz as outras).
+  def publish_all
+    unless ActiveModel::Type::Boolean.new.cast(params[:confirm]) == true
+      return render_errors([ "Confirmação obrigatória: envie confirm=true para publicar no Mercado Livre." ], status: :unprocessable_content)
+    end
+
+    report = @pub.group.map do |p|
+      nick = p.ml_account&.nickname
+      next { id: p.id, account: nick, status: p.status, started: false, reason: "já publicado" } if p.status == "publicado"
+
+      started = false
+      reason = nil
+      p.with_lock do
+        if p.status == "publicando"
+          reason = "já em andamento"
+        else
+          checks = Catalog::Publishing::Checks.call(p, Catalog::Publishing::Context.new(p.catalog_product, p))
+          if checks.ok?
+            p.update!(status: "publicando", published_by: Current.user, ml_account_id: p.data["account_id"])
+            started = true
+          else
+            reason = "pendências: #{checks.pending.first(3).map { |c| c[:message] || c['message'] }.join('; ')}"
+          end
+        end
+      end
+      Catalog::PublishJob.perform_later(p.id) if started
+      { id: p.id, account: nick, status: p.reload.status, started: started, reason: reason }
+    end
+    render json: { report: report, publication: payload(@pub.reload)[:publication] }, status: :accepted
+  end
+
   def publish
     unless ActiveModel::Type::Boolean.new.cast(params[:confirm]) == true
       return render_errors([ "Confirmação obrigatória: envie confirm=true para publicar no Mercado Livre." ], status: :unprocessable_content)
@@ -234,7 +293,9 @@ class CatalogPublicationsController < ApplicationController
     { publication: { id: pub.id, channel: pub.channel, status: pub.status, data: pub.data, results: pub.results.except(Catalog::Publishing::Publisher::PICTURES_KEY),
                      published_at: pub.published_at, updated_at: pub.updated_at,
                      checks: Catalog::Publishing::Checks.call(pub, ctx).as_json },
-      context: context_json(ctx, pub) }
+      context: context_json(ctx, pub),
+      # contas desta publicação (14/12/2026): um rascunho por conta
+      group: pub.group.map { |g| { id: g.id, account_id: g.ml_account_id || g.data["account_id"], nickname: g.ml_account&.nickname, status: g.status } } }
   end
 
   def context_json(ctx, pub)

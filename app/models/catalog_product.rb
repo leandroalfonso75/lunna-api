@@ -8,7 +8,7 @@ class CatalogProduct < ApplicationRecord
   SALE_FORMATS = %w[unidade kit pack].freeze
   TITLE_MAX = 60
   MAX_VARIATIONS = 50
-  MAX_REFERENCE_IMAGES = 6
+  MAX_REFERENCE_IMAGES = 12 # até 12 fotos de referência no Criar Produto com IA (14/12/2026)
 
   belongs_to :company
   belongs_to :created_by, class_name: "User", optional: true
