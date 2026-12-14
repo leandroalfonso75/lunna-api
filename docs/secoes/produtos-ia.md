@@ -289,3 +289,12 @@ que o Olist não tem, para não dar conflito nem erro:
 - Pessoas: cada imagem com pessoa usa uma pessoa diferente (`Gallery::PEOPLE`, variando idade, etnia e cabelo), diferente
   das fotos de referência e das outras imagens da galeria — também no "Excluir e gerar nova" (a pessoa fica no `check`).
 - "Excluir e gerar nova" abre uma caixa de orientação; o texto vai junto com o "evite" da imagem excluída.
+
+## v0.9.2 (14/12/2026)
+- Diretor de arte: resposta cortada por tamanho travava a geração ("não devolveu um projeto válido"). Limite de resposta
+  12.000 tokens; se vier cortada, 2ª tentativa mais curta; se falhar, a mensagem diz o motivo real (cortada, vazia ou
+  artes descartadas por dados não confirmados).
+- Limite de 10 fotos: capa, fundo branco e cenas têm prioridade; as artes ficam com o que sobra (sem espaço, o diretor
+  nem é chamado). A tela mostra "X de 10 fotos" antes de gerar.
+- Fotos de referência: o botão "Anexar fotos" e a caixa de colar sumiam na 6ª foto (sobra da regra antiga); agora até
+  12. Fotos dos SKUs de referência também até 12.
