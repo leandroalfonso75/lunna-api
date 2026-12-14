@@ -88,3 +88,11 @@ registram quem/quando/antes/depois em `olist_changes` e nunca repetem sozinhas. 
 - Validar com SKUs de custo conhecido a conta do PEPS (hoje bate em 55 de 99 produtos com estoque).
 - Ainda sem tela para editar preço/estoque.
 - Credenciais: `OLIST_CLIENT_ID` e `OLIST_CLIENT_SECRET` no `.env`; URL de retorno `<API_URL>/auth/olist/callback`.
+
+## v0.8.0 (14/12/2026)
+- "Criados no Lunna": continuam na lista depois de exportados/vinculados ao ERP (selo "No ERP", custo e estoque do ERP);
+  seleção com Editar e Excluir (só produto sem ERP e sem anúncio publicado).
+- Busca (ERP e Lunna): cada palavra em qualquer ordem, sem acento/maiúscula, e parte do SKU.
+- Kit: três tipos na Composição (produtos diferentes; 1 com variações + 1 simples; 1 produto com várias unidades); a busca
+  de SKU do kit acha também produtos do Lunna; a IA recebe as quantidades.
+- Anunciar: estoque informado na própria tela quando o produto não tem estoque.

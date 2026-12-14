@@ -60,3 +60,18 @@ Seção criada em 14/11/2026 a pedido do usuário, logo abaixo de Produtos no me
   (`Olist::SyncCosts#current_stock`), e o Full de um SKU também é achado pela lista de reposição (`Olist::FullStock`, SKU
   do Olist diferente do SKU do anúncio). Ex.: LS-SC13-110 = 911 no depósito + 343 no Full dentro do kit LS-SC13-DIF-110;
   o custo passou de R$ 85,75 para R$ 78,00 (ainda há saldo da entrada de 04/08/2026).
+
+## Custo e estoque no Lunna (v0.8.0, 14/12/2026)
+- **Por conta de marketplace** (Configurações › Empresa › "Custo e estoque dos produtos"): "Vêm do ERP" (como antes) ou
+  "Controlados no Lunna" (quem não usa ERP: CPF, faturador do ML). Contas existentes ficaram no ERP.
+- **Modo Lunna**: cada conta cuida do seu estoque. Na ficha do produto, "Lançar estoque" (Entrada, Saída, Balanço; data,
+  quantidade, custo unitário, depósito, observações — os campos do Olist), uma aba por conta, histórico e saldo.
+  Custo por **PEPS** (`Stock::Fifo`): saídas consomem as entradas mais antigas; o custo é o da entrada mais antiga com
+  saldo. O primeiro lançamento de um produto que já tinha estoque cadastrado cria um "Saldo inicial".
+- **Controle de estoque único** (no produto, dentro de "Lançar estoque"): origem Lunna (um razão só para todas as contas,
+  inclusive as do modo ERP) ou ERP (todas as contas usam o ERP).
+- **Baixa automática** (`Stock::SalesDeduction`): pedido pago vira Saída (uma vez por linha); cancelado vira Estorno;
+  devolução entregue vira Entrada "devolução" — nunca as duas. Kits baixam os componentes × quantidade.
+- **Aba Depósito**: com alguma conta no Lunna (ou produto com controle único), uma coluna de estoque por conta e o selo
+  "Controle único"; produtos do Lunna fora do ERP também aparecem.
+- Anunciar: o estoque do anúncio vem do razão da conta onde vai publicar; o estoque informado ali vira um Balanço.

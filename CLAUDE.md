@@ -28,6 +28,10 @@ Back-end do Lunna, painel para vendedores do Mercado Livre. O front fica em `lun
 6. A coleta do Radar acontece só por pedido do usuário; nada agendado.
 7. O Lunna é multi-conta e poderá ser vendido a outras lojas: nada da Lunna Shop (loja piloto) fixo no código ou nos
    textos (SKU, prefixos, exemplos, regras). Sugestões vêm dos dados da própria conta ou ficam em branco.
+8. Custo e estoque (v0.8.0): cada conta de marketplace escolhe ERP ou Lunna (`ml_accounts.cost_source`); no modo Lunna
+   cada conta tem o seu razão (`stock_movements` por produto + conta, PEPS em `Stock::Fifo`); produto com "Controle de
+   estoque único" usa um razão só (`Stock::Ledger`). Custo para lucro/margens sempre por `Olist::UnitCost.for_skus(..., account:)`.
+   Local: `LUNNA_ERP_WRITES=off` barra qualquer escrita no Olist.
 
 ## Comandos
 - Subir: `docker compose up` (api na 3000, `jobs`, postgres). No Windows, a porta é publicada só em IPv4.

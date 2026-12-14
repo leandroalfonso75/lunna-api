@@ -28,14 +28,6 @@ class CreateLunnaStock < ActiveRecord::Migration[8.1]
     add_index :stock_movements, [ :catalog_product_id, :variation_key, :ml_account_id, :moved_on, :id ], name: "index_stock_movements_on_product_slot"
     add_index :stock_movements, [ :company_id, :origin, :origin_ref ], unique: true, where: "origin_ref IS NOT NULL", name: "index_stock_movements_on_origin"
 
-    # contas de empresas sem ERP conectado passam a controlar custo e estoque no Lunna (as com ERP seguem no ERP)
-    reversible do |dir|
-      dir.up do
-        execute <<~SQL
-          UPDATE ml_accounts SET cost_source = 'lunna'
-          WHERE NOT EXISTS (SELECT 1 FROM olist_connections oc WHERE oc.company_id = ml_accounts.company_id)
-        SQL
-      end
-    end
+    # contas existentes seguem no modo ERP (decisão de 14/12/2026); a troca é feita em Configurações › Empresa
   end
 end

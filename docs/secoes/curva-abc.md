@@ -186,3 +186,5 @@ Classifica os anúncios por faturamento (A, B, C) e mostra lucro, margem e suges
 - Entrada da API em produção (`cd/prod/ingress.yml`): `proxy-body-size` de 1 MB para 25 MB. Antes, pedidos com
   anexos grandes eram barrados com 413 sem chegar ao Lunna ("Não foi possível pedir a geração").
 - 413 na tela vira "Os arquivos enviados passaram do tamanho aceito…".
+- v0.8.0: "Selecionar"/"Excluir" nas imagens geradas, "Baixar todas (.zip)", excluir fotos atuais do anúncio antes de
+  publicar, e custo em R$ pela PTAX de venda do Banco Central (uma vez por dia; último dia útil no fim de semana).
