@@ -437,7 +437,8 @@ module Catalog
         2.times do |i|
           attempt = i + 1
           note = [ t[:avoid] && "evite: #{t[:avoid]}", t[:note] ].compact_blank.join(". ").presence
-          prompt = ArtAi.prompt(@product, page, approach, kit: t[:src].kit, note: note)
+          person = next_person
+          prompt = ArtAi.prompt(@product, page, approach, kit: t[:src].kit, note: note, person: person)
           gen = record("cena", t, attempt, model: @config.image_model)
           bytes, mime, cost = begin
             router.image(@config.image_model, prompt, refs.map(&:data_url))
@@ -453,7 +454,7 @@ module Catalog
           record("conferencia", t, attempt, model: @config.check_model, status: "conferida", cost: result.cost.to_f + c1.to_f)
           add_cost(result.cost)
           if text_ok && result.approved
-            arte = page.merge("versao" => "ia", "abordagem" => approach).merge(ArtRender.v3_editable(page))
+            arte = page.merge("versao" => "ia", "abordagem" => approach, "pessoa" => person).merge(ArtRender.v3_editable(page))
             asset = save(t, bytes, mime, origin: "arte", source_id: refs.first.id,
                                          check: result.check.merge("textos" => text_check, "arte" => arte, "tentativa" => attempt))
             gen.update!(status: "gerada", asset_id: asset.id)
@@ -463,6 +464,13 @@ module Catalog
         end
         warn!("Uma arte não saiu como pedido pela IA (texto ou produto); foi feita no molde do Lunna.")
         art3(t.merge(page: page, review: false))
+      end
+
+      # uma pessoa diferente a cada imagem desta galeria
+      # (inclui as pessoas das fotos que já estão na galeria, para o "Excluir e gerar nova" também trocar de pessoa)
+      def next_person
+        @people_used ||= @product.assets.where(kind: "foto").filter_map { |a| a.check.to_h["pessoa"] || a.check.to_h.dig("arte", "pessoa") }
+        Gallery.person(@people_used).tap { |p| @people_used << p }
       end
 
       def art3(t)
@@ -517,7 +525,8 @@ module Catalog
       def scene(t)
         refs = t[:src].refs.first(MAX_REFS)
         variation = @product.variations.find { |v| v["key"] == t[:key] }
-        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid])
+        person = next_person
+        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid], person: person)
         direction = prompt[/Direção desta imagem: ([^\n]+)/, 1]
         router # sem chave: para aqui, antes de registrar qualquer geração
         2.times do |i|
@@ -537,7 +546,7 @@ module Catalog
           record("conferencia", t, attempt, model: @config.check_model, status: "conferida", cost: result.cost)
           add_cost(result.cost)
           if result.approved || attempt == 2
-            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt, "direcao" => direction, "evitar" => t[:avoid]).compact,
+            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt, "direcao" => direction, "evitar" => t[:avoid], "pessoa" => (person if t[:scene] == "uso")).compact,
                                                   source_id: refs.first.id)
             gen.update!(status: result.approved ? "gerada" : "reprovada", asset_id: asset.id)
             return

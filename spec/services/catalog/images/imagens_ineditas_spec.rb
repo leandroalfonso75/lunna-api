@@ -10,6 +10,13 @@ RSpec.describe Catalog::Images::Gallery do
     expect(described_class.prompt(product, "uso", seed: 1)).not_to include("EVITE")
   end
 
+  it "pessoas diferentes em cada imagem da galeria" do
+    used = []
+    5.times { used << described_class.person(used) }
+    expect(used.uniq.size).to eq(5)
+    expect(described_class.prompt(product, "uso", person: "ruiva de cabelo cacheado")).to include("nesta imagem, a pessoa é: ruiva de cabelo cacheado")
+  end
+
   it "capa e fundo branco gerados pela IA são o padrão (o recorte virou opção) e a galeria para em 10" do
     expect(described_class::DEFAULT_SCENES.first(3)).to eq(%w[capa_ia branco_ia branco_ia_2])
     expect(described_class::MAX_GALLERY).to eq(10)
@@ -49,5 +56,16 @@ RSpec.describe Catalog::Publishing::Category do
     client = double(domain_discovery: [ { "category_id" => "MLB1", "category_name" => "Presilhas", "domain_name" => "Presilhas" } ],
                     category: { "path_from_root" => [ { "name" => "Beleza e Cuidado Pessoal" }, { "name" => "Cabelos" }, { "name" => "Presilhas" } ] })
     expect(described_class.suggest(client, "presilha").first[:path]).to eq("Beleza e Cuidado Pessoal › Cabelos › Presilhas")
+  end
+end
+
+RSpec.describe Catalog::Images::Generator do
+  it "Excluir e gerar nova também troca de pessoa: evita as pessoas que já estão na galeria" do
+    product = create(:company).catalog_products.create!(kind: "simple", source: "lunna", name: "Presilha")
+    people = Catalog::Images::Gallery::PEOPLE
+    people.first(people.size - 1).each_with_index do |p, i|
+      product.assets.create!(kind: "foto", origin: "ia", scene: "uso", mime: "image/png", data: "x", position: i + 1, check: { "pessoa" => p })
+    end
+    expect(described_class.new(product, user: nil).send(:next_person)).to eq(people.last)
   end
 end

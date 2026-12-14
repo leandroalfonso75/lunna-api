@@ -45,12 +45,23 @@ module Catalog
       COMPOSITIONS = [ "produto descentralizado pela regra dos terços", "produto centralizado com elementos ao redor", "diagonal dinâmica",
                        "primeiro plano nítido e fundo desfocado", "composição minimalista com poucos elementos" ].freeze
 
+      # Pessoas diferentes em cada imagem da galeria (14/12/2026, pedido do dono: "sempre mudar o modelo/avatar")
+      PEOPLE = [ "mulher de uns 20 anos, pele negra, cabelo crespo volumoso", "mulher de uns 30 anos, pele clara, cabelo liso castanho curto",
+                 "adolescente de uns 15 anos, pele morena, cabelo ondulado longo", "mulher de uns 40 anos, descendente de asiáticos, cabelo liso preto na altura dos ombros",
+                 "mulher de uns 25 anos, ruiva, cabelo cacheado", "menina de uns 8 anos, pele parda, cabelo trançado",
+                 "mulher de uns 35 anos, pele morena clara, cabelo loiro ondulado", "mulher de uns 50 anos, pele negra, cabelo grisalho curto" ].freeze
+
+      # pessoa ainda não usada nesta galeria (used: as descrições já usadas)
+      def person(used = [])
+        ((PEOPLE - Array(used)).presence || PEOPLE).sample
+      end
+
       def variety(seed = nil)
         rng = seed ? Random.new(seed) : Random.new
         { angle: ANGLES.sample(random: rng), light: LIGHTS.sample(random: rng), composition: COMPOSITIONS.sample(random: rng) }
       end
 
-      def prompt(product, scene, variation: nil, kit: false, avoid: nil, seed: nil)
+      def prompt(product, scene, variation: nil, kit: false, avoid: nil, seed: nil, person: nil)
         facts = { "produto" => product.name, "marca" => product.brand, "categoria" => product.category }.compact_blank
         facts["variação"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(", ") if variation
         v = variety(seed)
@@ -63,7 +74,7 @@ module Catalog
           composição: crie uma cena nova, diferente de todas as fotos anexadas.
           Cena: #{SCENES.fetch(scene)[:text]}.
           #{WHITE_SCENES.include?(scene) ? "Direção desta imagem: #{v[:angle]}." : "Direção desta imagem: #{v[:angle]}; #{v[:light]}; #{v[:composition]}."}
-          #{scene == 'uso' ? 'Se aparecer pessoa, use OUTRA pessoa (outro rosto, outra cor e outro corte de cabelo, outra roupa) e outro ambiente que os das fotos anexadas.' : ''}
+          #{scene == 'uso' ? "Se aparecer pessoa, use OUTRA pessoa (outro rosto, outra cor e outro corte de cabelo, outra roupa) e outro ambiente que os das fotos anexadas#{person ? "; nesta imagem, a pessoa é: #{person}" : ''}." : ''}
           #{avoid.present? ? "EVITE a proposta desta imagem reprovada (faça algo claramente diferente em cenário, ângulo e composição): #{avoid}" : ''}
           Sem nenhum texto adicional, sem marcas d'água, sem bordas, sem preço. Produto nítido, ocupando boa parte da imagem.
         TXT

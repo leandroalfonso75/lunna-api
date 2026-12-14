@@ -41,7 +41,7 @@ module Catalog
         end
       end
 
-      def prompt(product, page, approach, kit: false, note: nil)
+      def prompt(product, page, approach, kit: false, note: nil, person: nil)
         lines = texts(page)
         <<~TXT
           Crie UMA arte quadrada (1:1) para anúncio de marketplace, com aparência de peça de agência de design editorial —
@@ -49,6 +49,7 @@ module Catalog
           As fotos anexadas são só a referência do produto: ele tem de ficar IDÊNTICO (formato, cores, peças, quantidades),
           mas a cena, o fundo, a pessoa e a composição são NOVOS — nunca copie as fotos anexadas.
           Abordagem desta arte: #{APPROACHES.fetch(approach)}.
+          #{person ? "Se a arte tiver pessoa, é esta (diferente das fotos anexadas e das outras imagens): #{person}." : ''}
           Escreva EXATAMENTE estes textos, em português, sem mudar nenhuma letra, sem acrescentar nada (um por linha, o
           primeiro é o título):
           #{lines.map { |l| "- #{l}" }.join("\n")}

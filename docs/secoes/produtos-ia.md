@@ -278,3 +278,14 @@ que o Olist não tem, para não dar conflito nem erro:
 - **Texto das artes**: curto, concreto, com dados do produto (números, material, uso). Proibido clichê ("feito para",
   "pensado para", "cada detalhe", "eleve", "transforme", "descubra", "perfeito para", "o melhor"), exclamações e inglês
   que não esteja nos dados; um assunto por página.
+
+## Imagens v2 (v0.9.1, 14/12/2026)
+- Capa e fundo branco gerados pela IA (`capa_ia`, `branco_ia` arranjo, `branco_ia_2` detalhe) são o padrão; o recorte da
+  foto real virou opção desmarcada. Galeria limitada a 10 imagens por anúncio (`Gallery::MAX_GALLERY`); 12 é só para as
+  fotos de referência.
+- Artes compostas pela própria IA de imagem (`ArtAi`), com o texto exato conferido letra por letra e o produto conferido;
+  abordagens editoriais (foto inteira, tipografia, revista, chamadas com linhas finas, medidas). Proibido cartão com ícone
+  em círculo, selo em caixa-alta e palavra colorida. Duas reprovações: a página sai no molde do Lunna (art3).
+- Pessoas: cada imagem com pessoa usa uma pessoa diferente (`Gallery::PEOPLE`, variando idade, etnia e cabelo), diferente
+  das fotos de referência e das outras imagens da galeria — também no "Excluir e gerar nova" (a pessoa fica no `check`).
+- "Excluir e gerar nova" abre uma caixa de orientação; o texto vai junto com o "evite" da imagem excluída.
