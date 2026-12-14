@@ -94,3 +94,18 @@ RSpec.describe Stock::SalesDeduction do
     expect(balance(nil)).to eq(7.0)
   end
 end
+
+RSpec.describe Painel::StockQuery do
+  it "Estoque › Depósito: estoque por conta, produto do Lunna fora do ERP e selo de controle único (14/12/2026)" do
+    company = create(:company)
+    erp = create(:ml_account, company: company, nickname: "A_ERP", cost_source: "erp")
+    lun = create(:ml_account, company: company, nickname: "B_LUNNA", cost_source: "lunna")
+    p = company.catalog_products.create!(kind: "simple", source: "lunna", name: "Presilha", sku: "PRES")
+    Stock::Record.call(p, { kind: "E", quantity: 7, unit_cost: 2, ml_account_id: lun.id })
+    r = described_class.depot(erp, ActionController::Parameters.new({}))
+    expect(r[:accounts].map { |a| a[:nickname] }).to eq(%w[A_ERP B_LUNNA])
+    row = r[:rows].find { |x| x[:sku] == "PRES" }
+    expect(row[:by_account]).to eq(erp.id => 0.0, lun.id => 7.0)
+    expect(row[:unified]).to be_nil
+  end
+end

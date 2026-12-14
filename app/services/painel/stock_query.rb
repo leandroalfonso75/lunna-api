@@ -81,10 +81,10 @@ module Painel
       sorted = sort_depot(filtered)
       page, per = paging
       {
-        summary: { skus: rows.size, units_olist: rows.sum { |r| r[:olist] }.round, value_olist: rows.sum { |r| r[:value_olist] }.round(2),
+        summary: { skus: rows.size, units_olist: rows.sum { |r| r[:olist].to_f }.round, value_olist: rows.sum { |r| r[:value_olist] }.round(2),
                    units_full: rows.sum { |r| r[:full].to_i }, value_full: rows.sum { |r| r[:value_full] }.round(2),
                    out_of_stock: rows.count { |r| r[:state] == "sem_estoque" }, low: rows.count { |r| r[:state] == "baixo" },
-                   stalled: rows.count { |r| r[:state] == "parado" }, without_cost: rows.count { |r| r[:unit_cost].nil? && r[:olist].positive? } },
+                   stalled: rows.count { |r| r[:state] == "parado" }, without_cost: rows.count { |r| r[:unit_cost].nil? && r[:olist].to_f.positive? } },
         rows: sorted.slice((page - 1) * per, per) || [], total: sorted.size, page: page, per_page: per,
         sort: depot_sort_key, low_coverage_days: LOW_COVERAGE_DAYS,
         # uma coluna de estoque por conta (14/12/2026): de onde vem o estoque de cada uma
@@ -238,7 +238,7 @@ module Painel
       end
       case @params[:view].to_s
       when "sem_estoque", "baixo", "parado", "ok" then rows.select { |r| r[:state] == @params[:view].to_s }
-      when "com_estoque" then rows.select { |r| r[:olist].positive? }
+      when "com_estoque" then rows.select { |r| r[:olist].to_f.positive? || r[:total].to_f.positive? }
       when "pedido_full" then rows.select { |r| r[:full_asks].to_i.positive? }
       else rows
       end
@@ -251,7 +251,7 @@ module Painel
       case depot_sort_key
       when "coverage" then rows.sort_by { |r| [ r[:coverage_days].nil? ? 1 : 0, r[:coverage_days] || 0 ] }
       when "sold" then rows.sort_by { |r| -r[:sold_30d] }
-      when "olist" then rows.sort_by { |r| -r[:olist] }
+      when "olist" then rows.sort_by { |r| -r[:olist].to_f }
       when "sku" then rows.sort_by { |r| r[:sku].to_s }
       else rows.sort_by { |r| -(r[:value_olist] + r[:value_full]) }
       end
