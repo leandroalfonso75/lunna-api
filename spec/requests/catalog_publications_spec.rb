@@ -129,19 +129,20 @@ RSpec.describe "/api/catalog_publications", type: :request do
     expect(response.media_type).to eq("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     rows = Catalog::Xlsx.read(response.body)
     expect(rows[0]).to eq(Catalog::Publishing::Sheet::HEADERS)
-    expect(rows[1..].map { |r| r.values_at(0, 4, 5, 6) }).to eq([ [ "1", "127V", "SEC-127", ean_a ], [ "1", "220V", "SEC-220", ean_b ],
+    expect(rows[1..].map { |r| r.values_at(0, 4, 5, 7) }).to eq([ [ "1", "127V", "SEC-127", ean_a ], [ "1", "220V", "SEC-220", ean_b ],
                                                                 [ "2", "127V", "SEC-127", "" ], [ "2", "220V", "SEC-220", "" ] ])
 
     upload = Catalog::Xlsx.write([ { name: "Anúncios", header: true, rows: [
       Catalog::Publishing::Sheet::HEADERS,
-      [ 1, "Secador Turbo Marca X 2000W", "189,90", "Premium", "127V", "SEC-127", ean_a ],
-      [ 1, "", "", "", "220V", "SEC-220", ean_b ],
-      [ 2, "Secador de Cabelo Marca X Turbo com Difusor Profissional Para Salão", 150, "Clássico", "127V", "SEC-127", "7891234567890" ],
-      [ 2, "", "", "Ouro", "220V", "SEC-999", ean_b ]
+      [ 1, "Secador Turbo Marca X 2000W", "189,90", "Premium", "127V", "SEC-127", "B-127", ean_a ],
+      [ 1, "", "", "", "220V", "SEC-220", "", ean_b ],
+      [ 2, "Secador de Cabelo Marca X Turbo com Difusor Profissional Para Salão", 150, "Clássico", "127V", "SEC-127", "B-127", "7891234567890" ],
+      [ 2, "", "", "Ouro", "220V", "SEC-999", "", ean_b ]
     ] } ])
     post "/api/catalog_publications/#{pub['id']}/sheet", params: { data: "data:application/octet-stream;base64,#{Base64.strict_encode64(upload)}" }, headers: auth_headers(admin), as: :json
     expect(json["listings"][0]).to include("title" => "Secador Turbo Marca X 2000W", "price" => 189.9, "type" => "premium", "eans" => { "v127" => ean_a, "v220" => ean_b })
     errs = json["rows"].to_h { |r| [ r["line"], r["errors"] ] }
+    expect(json["skus"]).to eq("v127" => "B-127") # SKU nesta conta (15/12/2026)
     expect(errs[2]).to eq([])
     expect(errs[3]).to eq([])
     expect(errs[4]).to include("EAN inválido (dígito verificador)", a_string_matching(/Título com \d+ caracteres/))

@@ -133,7 +133,7 @@ class CatalogPublication < ApplicationRecord
     if raw.key?("photos")
       out["photos"] = raw["photos"].to_h.slice(*keys).to_h do |k, v|
         v = v.to_h
-        [ k, { "order" => Array(v["order"]).map(&:to_i).uniq.first(60), "off" => Array(v["off"]).map(&:to_i).uniq.first(60) } ]
+        [ k, { "order" => Array(v["order"]).map(&:to_i).uniq.first(2000), "off" => Array(v["off"]).map(&:to_i).uniq.first(2000) } ] # 15/12/2026: produto com centenas de fotos gerais
       end
     end
     out.delete("notes")

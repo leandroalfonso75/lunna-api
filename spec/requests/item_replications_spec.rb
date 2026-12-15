@@ -18,7 +18,7 @@ RSpec.describe "POST /api/items/:item_id/replicate", type: :request do
 
   before do
     allow(Ml::OAuth).to receive(:refresh!)
-    stub_request(:get, %r{api\.mercadolibre\.com/items/MLB111\z}).to_return(status: 200, body: item.to_json)
+    stub_request(:get, %r{api\.mercadolibre\.com/items/MLB111(\?include_attributes=all)?\z}).to_return(status: 200, body: item.to_json)
     stub_request(:get, %r{api\.mercadolibre\.com/items/MLB111/description}).to_return(status: 200, body: { plain_text: "Kit com 20 presilhas." }.to_json)
     stub_request(:get, %r{mlstatic\.com/p\d\.jpg}).to_return(status: 200, body: "jpgbytes", headers: { "Content-Type" => "image/jpeg" })
     stub_request(:get, %r{api\.mercadolibre\.com/categories/MLB1234\z}).to_return(status: 200, body: { id: "MLB1234", name: "Presilhas", path_from_root: [ { name: "Beleza" } ], settings: { max_title_length: 60 } }.to_json)
@@ -70,5 +70,35 @@ RSpec.describe "POST /api/items/:item_id/replicate", type: :request do
     expect(pub.reload.data["skus"]).to eq("_" => "PRES-20-B")
     expect(Catalog::Publishing::Context.new(pub.catalog_product, pub).slots.first[:sku]).to eq("PRES-20-B")
   end
-end
 
+  it "fotos por variação (15/12/2026): cada foto vai para a variação do mesmo SKU, só ela, na ordem do anúncio" do
+    product = company.catalog_products.create!(kind: "variations", source: "lunna", name: "Stick", sku: "STICK", variation_axes: [ "Cor" ],
+      variations: [ { "key" => "v1", "sku" => "STICK-01", "attrs" => { "Cor" => "Rosa" } }, { "key" => "v2", "sku" => "STICK-02", "attrs" => { "Cor" => "Oliva" } } ])
+    product.assets.create!(kind: "foto", origin: "real", mime: "image/jpeg", data: "outra", variation_key: "v1", position: 1)
+    com_variacoes = item.merge(attributes: [], pictures: [ { id: "P1", secure_url: "https://http2.mlstatic.com/p1.jpg" },
+                                                           { id: "P2", secure_url: "https://http2.mlstatic.com/p2.jpg" },
+                                                           { id: "P3", secure_url: "https://http2.mlstatic.com/p3.jpg" } ],
+      variations: [ { id: 1, picture_ids: %w[P2 P1], attributes: [ { id: "SELLER_SKU", value_name: "STICK-01" } ], attribute_combinations: [ { value_name: "Rosa" } ] },
+                    { id: 2, picture_ids: %w[P3], seller_custom_field: "STICK-02", attribute_combinations: [ { value_name: "Oliva" } ] } ])
+    stub_request(:get, %r{api\.mercadolibre\.com/items/MLB111(\?include_attributes=all)?\z}).to_return(status: 200, body: com_variacoes.merge(attributes: [ { id: "SELLER_SKU", value_name: "STICK" } ]).to_json)
+
+    post "/api/items/MLB111/replicate", params: { account_id: conta_a.id, target_account_id: conta_b.id }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:created), response.body
+    pub = CatalogPublication.find(response.parsed_body["publication_id"])
+    fotos = product.reload.assets.where(kind: "foto", origin: "anuncio")
+    expect(fotos.where(variation_key: nil)).to be_empty # nenhuma vira foto geral
+    expect(fotos.where(variation_key: "v1").order(:position).pluck(:name)).to eq([ "anuncio MLB111 foto P2", "anuncio MLB111 foto P1" ])
+    expect(fotos.where(variation_key: "v2").pluck(:name)).to eq([ "anuncio MLB111 foto P3" ])
+    ctx = Catalog::Publishing::Context.new(product, pub)
+    expect(ctx.photos_for("v1").map(&:name)).to eq([ "anuncio MLB111 foto P2", "anuncio MLB111 foto P1" ]) # a foto antiga da variação ficou de fora
+    expect(ctx.photos_for("v2").map(&:name)).to eq([ "anuncio MLB111 foto P3" ])
+  end
+
+  it "anúncio de uma variação só: as fotos vão para aquela variação do produto" do
+    product = company.catalog_products.create!(kind: "variations", source: "lunna", name: "Stick", sku: "STICK", variation_axes: [ "Cor" ],
+      variations: [ { "key" => "v1", "sku" => "PRES-20", "attrs" => { "Cor" => "Rosa" } }, { "key" => "v2", "sku" => "STICK-02", "attrs" => { "Cor" => "Oliva" } } ])
+    post "/api/items/MLB111/replicate", params: { account_id: conta_a.id, target_account_id: conta_b.id }, headers: auth_headers(admin), as: :json
+    expect(response.parsed_body["product_id"]).to eq(product.id)
+    expect(product.reload.assets.where(kind: "foto", origin: "anuncio").pluck(:variation_key).uniq).to eq([ "v1" ])
+  end
+end

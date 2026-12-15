@@ -175,6 +175,11 @@ module Ml
       get("/items/#{item_id}")
     end
 
+    # com os atributos de cada variação (SELLER_SKU da variação), para replicar fotos por variação (15/12/2026)
+    def item_with_variation_attrs(item_id)
+      get("/items/#{item_id}", { include_attributes: "all" })
+    end
+
     # Dados da categoria (settings.max_title_length).
     def category(category_id)
       get("/categories/#{category_id}")

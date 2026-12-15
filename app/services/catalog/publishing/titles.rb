@@ -50,7 +50,8 @@ module Catalog
       # => { titles: { listing_key => "título" }, rejected: [...], cost_usd: }
       def call
         listings = @pub.listings
-        targets = @only_empty ? listings.select { |l| l["title"].to_s.strip.blank? } : listings
+        # "Só os vazios" inclui os que passam do limite de caracteres da categoria (ex.: título replicado de outra conta)
+        targets = @only_empty ? listings.select { |l| l["title"].to_s.strip.blank? || l["title"].to_s.squish.length > max_length } : listings
         return { titles: {}, rejected: [], cost_usd: 0 } if targets.empty?
 
         cfg = Catalog::Images::Config.new(@pub.company)

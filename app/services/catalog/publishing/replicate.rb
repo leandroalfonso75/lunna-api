@@ -4,6 +4,9 @@
 #   do anúncio;
 # - as fotos do anúncio são baixadas (na ordem) e guardadas no cadastro do produto (se ele ainda não tem fotos daquele
 #   anúncio), e o rascunho usa exatamente elas — ao publicar, o Lunna as envia de novo para a conta B;
+# - fotos por variação (15/12/2026, pedido do dono): produto com variações, cada foto vai para a variação dela (pelo SKU da
+#   variação no ML, ou o SKU do anúncio quando ele é de uma variação só), na mesma ordem; o rascunho usa só elas nessa
+#   variação — nunca viram fotos gerais que apareceriam em todas as variações;
 # - título, preço, tipo de anúncio, categoria (com a ficha do ML), atributos, descrição, garantia e medidas vêm do anúncio;
 # - catálogo: se o anúncio de origem é de um produto de catálogo, o id fica no rascunho para a conta B tentar o vínculo;
 # - registro: data["replicated_from"] = { item_id, account_id, nickname, at }.
@@ -38,13 +41,13 @@ module Catalog
         raise Error, "Escolha outra conta: a de destino é a mesma do anúncio." if @source.id == @target.id
         raise Error, "A conta de destino não é desta empresa." unless @target.company_id == @company.id
 
-        item = client.item_full(@item_id)
+        item = client.item_with_variation_attrs(@item_id)
         raise Error, "Anúncio #{@item_id} não encontrado na conta #{@source.nickname}." if item.blank? || item["id"].blank?
 
         product = product_for(item)
-        ids = import_photos(product, item)
-        pub = draft(product, item, ids)
-        Result.new(product: product, publication: pub, photos_imported: ids.size, warnings: @warnings)
+        photos = product.variations.any? ? import_variation_photos(product, item) : { CatalogPublication::SIMPLE_SLOT => import_photos(product, item) }
+        pub = draft(product, item, photos)
+        Result.new(product: product, publication: pub, photos_imported: photos.values.flatten.uniq.size, warnings: @warnings)
       end
 
       private
@@ -108,6 +111,50 @@ module Catalog
         end
       end
 
+      # produto com variações: { chave da variação => [ids das fotos, na ordem do anúncio] }
+      def import_variation_photos(product, item)
+        by_sku = product.variations.each_with_object({}) { |v, h| h[v["sku"].to_s.strip.downcase] = v["key"] if v["sku"].present? }
+        urls = Array(item["pictures"]).to_h { |p| [ p["id"], p["secure_url"].presence || p["url"] ] }
+        plan = {}
+        vars = Array(item["variations"])
+        if vars.any?
+          vars.each do |v|
+            key = by_sku[variation_sku(v).to_s.strip.downcase]
+            next @warnings << "Uma variação do anúncio (#{variation_label(v)}) não tem SKU igual a uma variação do produto; as fotos dela ficaram de fora." unless key
+
+            plan[key] = Array(v["picture_ids"]).presence || urls.keys
+          end
+        else
+          key = by_sku[sku_of(item).to_s.strip.downcase]
+          if key then plan[key] = urls.keys
+          else @warnings << "O SKU do anúncio não é de nenhuma variação do produto; as fotos não foram copiadas (escolha no Anunciar)."
+          end
+        end
+
+        existing = product.assets.where(kind: "foto", origin: "anuncio").index_by { |a| [ a.name, a.variation_key ] }
+        bytes_of = {}
+        plan.to_h do |key, pic_ids|
+          ids = pic_ids.first(MAX_PHOTOS).each_with_index.filter_map do |pic_id, i|
+            name = "anuncio #{@item_id} foto #{pic_id}"
+            next existing[[ name, key ]].id if existing[[ name, key ]]
+
+            bytes, mime = (bytes_of[pic_id] ||= download(urls[pic_id]))
+            next unless bytes
+
+            product.assets.create!(kind: "foto", origin: "anuncio", review_status: "aprovada", mime: mime, data: bytes, name: name,
+                                   variation_key: key, position: i + 1).id
+          end
+          [ key, ids ]
+        end
+      end
+
+      def variation_sku(v)
+        attr = Array(v["attributes"]).find { |a| a["id"] == "SELLER_SKU" }
+        (attr && attr["value_name"]).presence || v["seller_custom_field"].presence
+      end
+
+      def variation_label(v) = Array(v["attribute_combinations"]).map { |a| a["value_name"] }.compact.join(" / ").presence || v["id"].to_s
+
       def download(url)
         return [ nil, nil ] if url.blank?
 
@@ -125,7 +172,7 @@ module Catalog
         [ nil, nil ]
       end
 
-      def draft(product, item, photo_ids)
+      def draft(product, item, photos)
         ctx = Context.new(product)
         data = Prefill.call(product, ctx)
         data["account_id"] = @target.id
@@ -141,7 +188,11 @@ module Catalog
         end
         data["warranty"] = warranty_of(item) || data["warranty"]
         data["shipping"] = data["shipping"].merge("free" => item.dig("shipping", "free_shipping") == true) if item["shipping"].is_a?(Hash)
-        data["photos"] = { CatalogPublication::SIMPLE_SLOT => { "order" => photo_ids, "off" => [] } } if photo_ids.any? && product.variations.empty?
+        # cada variação com as fotos do anúncio de origem, só elas (as outras fotos do produto ficam de fora nela)
+        ctx = Context.new(product.reload)
+        data["photos"] = photos.select { |_, ids| ids.any? }.to_h do |key, ids|
+          [ key, { "order" => ids, "off" => ctx.candidates_for(key).map(&:id) - ids } ]
+        end
         data["catalog_product_id"] = item["catalog_product_id"] if item["catalog_product_id"].present?
         data["replicated_from"] = { "item_id" => @item_id, "account_id" => @source.id, "nickname" => @source.nickname, "at" => Time.current.iso8601 }
         data["quantity_set"] = true # um anúncio, como o de origem

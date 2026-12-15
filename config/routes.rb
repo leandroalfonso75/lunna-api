@@ -72,6 +72,7 @@ Rails.application.routes.draw do
     post "catalog_products/:id/photos", to: "catalog_products#add_photo"
     post "catalog_products/:id/assets", to: "catalog_products#add_asset"
     get "catalog_product_assets/:id", to: "catalog_products#asset"
+    get "asset_img/:token", to: "asset_images#show", constraints: { token: /[^\/]+/ } # link assinado da foto (sem login)
     delete "catalog_product_assets/:id", to: "catalog_products#remove_asset"
     # Anunciar / Publicar (30/11/2026)
     get "catalog_products/:id/publication", to: "catalog_publications#for_product"

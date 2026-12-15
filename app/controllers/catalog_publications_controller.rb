@@ -311,7 +311,7 @@ class CatalogPublicationsController < ApplicationController
       listing_types: CatalogPublication::LISTING_TYPE_LABELS, max_listings: CatalogPublication::MAX_LISTINGS,
       # títulos sugeridos na criação ainda não publicados neste canal: o passo "Quantos anúncios?" preenche um por anúncio
       title_pool: p.unused_titles(pub&.channel || "mercado_livre", except: pub),
-      photos: photos_json(ctx),
+      photos: photos_json(ctx), photo_info: photo_info_json(ctx),
       # vazio na promoção = estas margens (Configurações › Promoções), como na seção Promoções
       company: margins_for(pub),
       max_pictures: ctx.max_pictures }
@@ -324,12 +324,20 @@ class CatalogPublicationsController < ApplicationController
   end
 
   # Fotos do produto por variação: as escolhidas (na ordem; a primeira é a capa) e as tiradas desta publicação
+  # Fotos por variação (15/12/2026): os dados de cada foto vão uma vez só (photo_info); cada variação leva só os ids.
+  # Antes iam repetidos em todas as variações — com 50 variações e ~500 fotos gerais a resposta passava de vários MB.
   def photos_json(ctx)
-    info = ->(a) { { id: a.id, name: a.name, position: a.position, origin: a.origin, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
-                     variation_key: a.variation_key, review_status: a.review_status, approved: ctx.approved?(a), clean: ctx.clean_cover?(a) } }
     ctx.slots.map do |s|
       kept = ctx.kept_for(s[:key])
-      { key: s[:key], name: s[:name], kept: kept.map(&info), off: (ctx.candidates_for(s[:key]) - kept).map(&info) }
+      { key: s[:key], name: s[:name], kept_ids: kept.map(&:id), off_ids: (ctx.candidates_for(s[:key]) - kept).map(&:id) }
+    end
+  end
+
+  def photo_info_json(ctx)
+    ctx.photos.to_h do |a|
+      [ a.id, { id: a.id, name: a.name, position: a.position, origin: a.origin, scene: a.scene, scene_label: a.scene && Catalog::Images::Gallery.label(a.scene),
+                variation_key: a.variation_key, review_status: a.review_status, approved: ctx.approved?(a), clean: ctx.clean_cover?(a),
+                url: AssetImagesController.path_for(a.id) } ]
     end
   end
 
