@@ -136,6 +136,13 @@ class MlAccountsController < ApplicationController
       return oauth_error("outra_empresa", "Essa conta do Mercado Livre já está conectada a outra empresa.", status: :conflict)
     end
 
+    # conta nova (15/12/2026): começa com as configurações da conta mais antiga da empresa (impostos, margens, despesas,
+    # Anúncios, Ads, Promoções); sem outra conta, com as da empresa. Dá para trocar em Configurações › "Copiar de outra conta".
+    if account.new_record?
+      base = MlAccount.where(company_id: company_id).order(:created_at).first
+      account.settings = base[:settings].to_h if base
+    end
+
     account.assign_attributes(
       company_id: company_id,
       nickname: me["nickname"],

@@ -188,6 +188,13 @@ module Painel
 
     def fixed_rate = @fixed_rate ||= FixedExpenseRate.new(@company)
 
+    # despesas operacionais por conta (15/12/2026): o padrão é o da conta da venda; o mês fechado com despesas lançadas
+    # usa o percentual real da empresa (o mesmo para todas as contas)
+    def fixed_rate_for(account_id)
+      @fixed_rates ||= accounts_of_scope.to_h { |acc| [ acc.id, FixedExpenseRate.new(acc.settings_company) ] }
+      @fixed_rates.fetch(account_id) { fixed_rate }
+    end
+
     def ads_days
       from, to = window
       from.in_time_zone(@zone).to_date..to.in_time_zone(@zone).to_date
@@ -355,7 +362,7 @@ module Painel
       shipping_cost = shipping_cost_share.to_f
       tax = revenue * tax_pct_for(order.ml_account_id) / 100.0 # imposto da conta da venda (15/12/2026)
       # despesas operacionais: o percentual do mês da venda (lançado em Financeiro › Despesas, mês fechado) ou o padrão da empresa
-      fixed_pct = fixed_rate.pct_for(sale_day(order))
+      fixed_pct = fixed_rate_for(order.ml_account_id).pct_for(sale_day(order))
       fixed = revenue * fixed_pct / 100.0
       cost = total_cost(lines, olist, manual)
       coupon = (@coupons || {})[order.order_id] || {}

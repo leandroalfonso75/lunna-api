@@ -47,6 +47,8 @@ module Ml
         end
 
         client = Ml::Client.new(access_token: @account.access_token, sleeper: @sleeper)
+        # apelido do perfil no ML (o nome da conta no Lunna acompanha a mudança feita no ML)
+        step(:perfil) { Ml::Sync::Profile.call(client, @account) }
 
         scan_result = Ml::Sync::Scan.call(client, @account.seller_id)
         @notes.concat(scan_result.notes)

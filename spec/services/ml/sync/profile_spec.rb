@@ -1,0 +1,21 @@
+require "rails_helper"
+
+# Nome da conta acompanha o apelido do perfil no Mercado Livre (15/12/2026).
+RSpec.describe Ml::Sync::Profile do
+  let(:account) { create(:ml_account, nickname: "MV20260527163033") }
+  let(:client) { instance_double(Ml::Client) }
+
+  it "atualiza o nome da conta quando o apelido mudou no ML" do
+    allow(client).to receive(:me).and_return({ "id" => account.seller_id, "nickname" => "MANUORTIZ" })
+    expect(described_class.call(client, account)).to eq("MANUORTIZ")
+    expect(account.reload.nickname).to eq("MANUORTIZ")
+  end
+
+  it "não muda nada quando é o mesmo apelido, vem vazio ou é de outro usuário" do
+    allow(client).to receive(:me).and_return({ "id" => account.seller_id, "nickname" => "MV20260527163033" },
+                                             { "id" => account.seller_id, "nickname" => "" },
+                                             { "id" => 1, "nickname" => "OUTRO" })
+    3.times { expect(described_class.call(client, account)).to be_nil }
+    expect(account.reload.nickname).to eq("MV20260527163033")
+  end
+end

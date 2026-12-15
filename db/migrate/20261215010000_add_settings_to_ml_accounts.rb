@@ -2,7 +2,7 @@
 # Anúncios, Ads e Promoções passam a valer por conta. Os valores atuais da empresa são copiados para cada conta, sem
 # perder nada; as colunas da empresa continuam e servem de padrão para conta nova (e para o que faltar na conta).
 class AddSettingsToMlAccounts < ActiveRecord::Migration[8.1]
-  FIELDS = %w[tax_pct min_margin_pct max_margin_pct ads_cost_days ads_daily_budget_max promo_routine_enabled promo_routine_mode
+  FIELDS = %w[tax_pct fixed_expenses_pct min_margin_pct max_margin_pct ads_cost_days ads_daily_budget_max promo_routine_enabled promo_routine_mode
               promo_allow_margin_drop promo_margin_drop_tolerance promo_include_catalog promo_schedule_hour promo_schedule_days
               promo_margin_basis promo_price_target promo_allow_price_increase promo_allow_lightning promo_engine
               promo_limits_follow_product promo_renew_own_discount promo_max_discount_pct].freeze

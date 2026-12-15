@@ -202,6 +202,18 @@ RSpec.describe "/api/ml_accounts", type: :request do
       expect(MlOauthState.exists?(target_state.state)).to be false
     end
 
+    it "conta nova começa com as configurações da conta mais antiga da empresa (15/12/2026)" do
+      create(:ml_account, company: company, nickname: "ANTIGA", settings: { "tax_pct" => 4.5, "fixed_expenses_pct" => 2.0 })
+      target_state = state
+      stub_token_exchange
+      stub_users_me
+      post "/api/ml_accounts/connect", params: { code: "abc", state: target_state.state }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+      nova = MlAccount.find_by(seller_id: 430_014_725)
+      expect(nova.setting(:tax_pct).to_f).to eq(4.5)
+      expect(nova.setting(:fixed_expenses_pct).to_f).to eq(2.0)
+    end
+
     it "reconexão na mesma empresa atualiza os tokens sem duplicar a conta" do
       target_state = state
       existing = create(:ml_account, company: company, seller_id: 430_014_725, access_token: "tok-antigo")
