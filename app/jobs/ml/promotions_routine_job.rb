@@ -17,7 +17,7 @@ module Ml
       end
 
       MlAccount.active.includes(:company).find_each do |account|
-        company = account.company
+        company = account.settings_company
         if company.promo_due_for?(account)
           Painel::PromotionRoutine.call(account, mode: company.promo_routine_mode, trigger: "agendada")
         elsif company.promo_lost_check?

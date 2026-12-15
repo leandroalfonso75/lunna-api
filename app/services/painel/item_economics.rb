@@ -19,7 +19,7 @@ module Painel
     def initialize(account, metrics)
       @account = account
       @metrics = metrics
-      @company = account.company
+      @company = account.settings_company
     end
 
     def call

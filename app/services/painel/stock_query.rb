@@ -17,7 +17,7 @@ module Painel
 
     def initialize(account, params)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @params = params
     end
 

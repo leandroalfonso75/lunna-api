@@ -61,7 +61,7 @@ module Painel
     # Implantação (27/11/2026): cada anúncio em promoção dentro dos limites começa com a margem de hoje como referência.
     # Nada muda no Mercado Livre. => quantos anúncios ganharam referência.
     def initialize_all!(account)
-      return 0 unless account.company.promo_allow_margin_drop
+      return 0 unless account.settings_company.promo_allow_margin_drop
 
       PromotionsQuery.evaluate_all(account).count do |ev|
         next false if ev[:error] || ev[:evaluator].nil?

@@ -3,6 +3,7 @@
 # GET /api/attention?account_id= → { claims:, questions:, messages: }
 class AttentionController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[show] # "Todas as contas" nas seções gerais (15/12/2026)
 
   def show
     account = Current.account

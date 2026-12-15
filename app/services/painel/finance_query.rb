@@ -28,7 +28,7 @@ module Painel
 
     def initialize(account, params)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @params = params
       @zone = ActiveSupport::TimeZone["America/Sao_Paulo"]
       @basis = params[:basis].to_s == "extrato" ? "extrato" : "lunna"
@@ -244,7 +244,7 @@ module Painel
         row.(:shipping, "(−) Fretes pagos pelo vendedor", "expense", c[:shipping], p[:shipping], note: basis_note(:shipping, c)),
         row.(:coupon, "(−) Cupons (parte do vendedor)", "expense", c[:coupon], p[:coupon],
              note: "#{c[:coupon_orders]} venda(s) com cupom · desconto total #{money(c[:coupon_discount])}, descontado no pagamento do Mercado Pago"),
-        row.(:tax, "(−) Impostos (#{@company.tax_pct.to_f}% da receita)", "expense", c[:tax], p[:tax]),
+        row.(:tax, "(−) Impostos (#{tax_label} da receita)", "expense", c[:tax], p[:tax]),
         row.(:fixed, "(−) Despesas Operacionais (#{pct(c[:fixed], c[:revenue])}% da receita)", "expense", c[:fixed], p[:fixed],
              note: "mês fechado com despesas operacionais lançadas (Despesas › Incluir Despesas): total do mês ÷ faturamento do mês; nos demais, o padrão de #{@company.fixed_expenses_pct.to_f}% (Configurações › Empresa)"),
         row.(:returns, "(−) Despesas com devoluções", "expense", c[:returns][:total], p[:returns][:total],
@@ -467,7 +467,7 @@ module Painel
         [ :fee, "Tarifas de venda do ML", c[:fee], p[:fee], basis_note(:fee, c) ],
         [ :shipping, "Fretes pagos pelo vendedor", c[:shipping], p[:shipping], basis_note(:shipping, c) ],
         [ :coupon, "Cupons (parte do vendedor)", c[:coupon], p[:coupon], "descontado no pagamento do Mercado Pago" ],
-        [ :tax, "Impostos", c[:tax], p[:tax], "#{@company.tax_pct.to_f}% da receita" ],
+        [ :tax, "Impostos", c[:tax], p[:tax], "#{tax_label} da receita" ],
         [ :fixed, "Despesas Operacionais", c[:fixed], p[:fixed], "#{pct(c[:fixed], c[:revenue])}% da receita (lançadas por mês em Incluir Despesas; sem lançamento, padrão de #{@company.fixed_expenses_pct.to_f}%)" ],
         [ :returns, "Devoluções", c[:returns][:total], p[:returns][:total], "card Devoluções em Reclamações" ],
         [ :refunds, "Reembolsos a compradores", c[:refunds], p[:refunds], "reduzem a receita" ],
@@ -487,6 +487,12 @@ module Painel
       first = @account.ml_billing_charges.minimum(:charged_at)
       { billing_from: first, billing_synced_at: @account.billing_synced_at, orders_from: oldest_order,
         billing_covers: first.present? && first <= from, orders_cover: oldest_order <= from }
+    end
+
+    # "11.3%" ou, somando contas com impostos diferentes, "imposto de cada conta"
+    def tax_label
+      rates = @account.tax_pct_by_account.values.uniq
+      rates.one? ? "#{rates.first}%" : "imposto de cada conta"
     end
   end
 end

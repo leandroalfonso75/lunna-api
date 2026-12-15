@@ -9,7 +9,7 @@ module Painel
 
     # => { item_id => { spend:, units:, unit:, days: } } só para os anúncios com gasto no período.
     def for_items(account, item_ids, days: nil)
-      days = (days || account.company.ads_cost_days || 15).to_i
+      days = (days || account.settings_company.ads_cost_days || 15).to_i
       zone = ActiveSupport::TimeZone["America/Sao_Paulo"]
       last = zone.today - 1
       first = last - (days - 1)

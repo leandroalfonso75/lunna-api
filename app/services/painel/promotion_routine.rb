@@ -134,7 +134,7 @@ module Painel
         # "não automatizar": não mexe, mas registra a melhor oferta como sugestão
         return skip(run, ev, "automacao_desligada", "marcado para não automatizar promoções (só muda pela tela)", to: ev[:best].present? && !ev[:best][:as_is])
       end
-      if ev[:item].catalog_listing && !@account.company.promo_include_catalog
+      if ev[:item].catalog_listing && !@account.settings_company.promo_include_catalog
         return skip(run, ev, "catalogo_fora", "anúncio de catálogo fora da automação (Promoções > Incluir anúncios de catálogo)",
                     to: ev[:best].present? && !ev[:best][:as_is])
       end
@@ -288,9 +288,9 @@ module Painel
     RENEW_NOTE = "renovação do desconto próprio".freeze
 
     def renew_own_discount(run, ev)
-      return false unless ev[:evaluator]&.nova? && @account.company.promo_renew_own_discount
+      return false unless ev[:evaluator]&.nova? && @account.settings_company.promo_renew_own_discount
       return false if ev[:setting] && !ev[:setting].automation_enabled
-      return false if ev[:item].catalog_listing && !@account.company.promo_include_catalog
+      return false if ev[:item].catalog_listing && !@account.settings_company.promo_include_catalog
 
       cur = ev[:current]
       return false unless cur && cur[:offer].promotion_type == "PRICE_DISCOUNT"

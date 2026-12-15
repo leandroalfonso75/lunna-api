@@ -3,6 +3,7 @@
 # GET /api/finance?account_id=...
 class FinanceController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[show repasses] # "Todas as contas" nas seções gerais (15/12/2026)
 
   def show
     render json: Painel::FinanceQuery.call(Current.account, params)

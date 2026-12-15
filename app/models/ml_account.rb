@@ -53,6 +53,29 @@ class MlAccount < ApplicationRecord
   COST_SOURCES = %w[erp lunna].freeze
   validates :cost_source, inclusion: { in: COST_SOURCES }
   def lunna_stock? = cost_source == "lunna"
+  def group? = false
+
+  # Configurações por conta (15/12/2026): impostos, margens, custo de Ads (Anúncios), limite de Ads e as regras de
+  # Promoções. Guardadas em `settings`; o que faltar vem da empresa (padrão).
+  SETTING_FIELDS = %w[tax_pct min_margin_pct max_margin_pct ads_cost_days ads_daily_budget_max promo_routine_enabled promo_routine_mode
+                      promo_allow_margin_drop promo_margin_drop_tolerance promo_include_catalog promo_schedule_hour promo_schedule_days
+                      promo_margin_basis promo_price_target promo_allow_price_increase promo_allow_lightning promo_engine
+                      promo_limits_follow_product promo_renew_own_discount promo_max_discount_pct].freeze
+
+  # A empresa "vista por esta conta": a mesma empresa (mesmo id, mesmas associações) com os valores da conta nas
+  # configurações acima. Só leitura. `extra`: valores a experimentar (validação antes de salvar).
+  def settings_company(extra = nil)
+    view = Company.instantiate(company.attributes.merge((self[:settings] || {}).slice(*SETTING_FIELDS)))
+    view.assign_attributes((extra || {}).to_h.stringify_keys.slice(*SETTING_FIELDS)) # pelos setters da empresa (mesma conversão)
+    view.readonly!
+    view
+  end
+
+  def setting(name) = settings_company.public_send(name)
+
+  # imposto de cada conta (vendas de várias contas somadas usam o de cada uma)
+  def tax_pct_by_account = { id => setting(:tax_pct).to_f }
+
 
   scope :active, -> { where(status: "active") }
 end

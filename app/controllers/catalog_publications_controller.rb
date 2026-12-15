@@ -313,8 +313,14 @@ class CatalogPublicationsController < ApplicationController
       title_pool: p.unused_titles(pub&.channel || "mercado_livre", except: pub),
       photos: photos_json(ctx),
       # vazio na promoção = estas margens (Configurações › Promoções), como na seção Promoções
-      company: { min_margin_pct: Current.company.min_margin_pct&.to_f, max_margin_pct: Current.company.max_margin_pct&.to_f },
+      company: margins_for(pub),
       max_pictures: ctx.max_pictures }
+  end
+
+  # margens da conta da publicação (Configurações por conta, 15/12/2026); sem conta, as da empresa
+  def margins_for(pub)
+    c = pub&.ml_account&.settings_company || Current.company
+    { min_margin_pct: c.min_margin_pct&.to_f, max_margin_pct: c.max_margin_pct&.to_f }
   end
 
   # Fotos do produto por variação: as escolhidas (na ordem; a primeira é a capa) e as tiradas desta publicação

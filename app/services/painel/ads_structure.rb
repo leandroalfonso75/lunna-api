@@ -29,7 +29,7 @@ module Painel
 
     def initialize(account, analysis)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @families = analysis[:families]
       @campaigns = analysis[:campaigns]
       @decisions = analysis[:decisions] || []

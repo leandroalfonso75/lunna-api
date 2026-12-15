@@ -3,6 +3,7 @@
 # POST /api/sales/sync?account_id= (admin) → baixa de novo os últimos 3 meses (pedidos + envios).
 class SalesController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[index] # "Todas as contas" nas seções gerais (15/12/2026)
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 

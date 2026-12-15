@@ -29,6 +29,29 @@ class MlAccountsController < ApplicationController
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
   end
 
+  # PATCH /api/ml_accounts/:id/settings (admin) → configurações da conta: impostos, margens, custo de Ads (Anúncios),
+  # limite de Ads e regras de Promoções (mesmos nomes e regras de validação da empresa). 15/12/2026.
+  def update_settings
+    return render_errors([ "sem permissão" ], status: :forbidden) unless Current.user&.admin?
+
+    account = Current.company.ml_accounts.find(params[:id])
+    save_settings!(account, settings_params.to_h)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Conta não encontrada." ], status: :not_found)
+  end
+
+  # POST /api/ml_accounts/:id/settings/copy {from_account_id} (admin) → copia as configurações de outra conta
+  def copy_settings
+    return render_errors([ "sem permissão" ], status: :forbidden) unless Current.user&.admin?
+
+    account = Current.company.ml_accounts.find(params[:id])
+    source = Current.company.ml_accounts.find(params.require(:from_account_id))
+    values = MlAccount::SETTING_FIELDS.to_h { |f| [ f, source.setting(f) ] }
+    save_settings!(account, values)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Conta não encontrada." ], status: :not_found)
+  end
+
   def authorize
     unless Ml::OAuth.configured?
       return render_errors([ "Integração com o Mercado Livre não configurada." ], status: :unprocessable_content)
@@ -65,6 +88,27 @@ class MlAccountsController < ApplicationController
   end
 
   private
+
+  def settings_params
+    params.permit(*(MlAccount::SETTING_FIELDS - %w[promo_schedule_days]), promo_schedule_days: [])
+  end
+
+  # valida com as mesmas regras da empresa (a empresa "vista pela conta" com os valores novos) e grava na conta
+  def save_settings!(account, values)
+    days = values["promo_schedule_days"]
+    values = values.merge("promo_schedule_days" => days.map { |d| d.to_s.match?(/\A\d+\z/) ? d.to_i : d }) if days.is_a?(Array)
+    view = account.settings_company(values)
+    return render_errors(view.errors.full_messages, status: :unprocessable_content) unless view.valid?
+
+    stored = MlAccount::SETTING_FIELDS.to_h { |f| [ f, json_value(view.public_send(f)) ] }
+    before = account[:settings].to_h.slice("tax_pct", "min_margin_pct", "max_margin_pct")
+    account.update!(settings: account[:settings].to_h.merge(stored))
+    # impostos e margens mudam o lucro das métricas da conta
+    Painel::ItemMetrics.refresh(account) if before != stored.slice("tax_pct", "min_margin_pct", "max_margin_pct")
+    render json: { ml_account: ml_account_payload(account.reload) }
+  end
+
+  def json_value(v) = v.is_a?(BigDecimal) ? v.to_f : v
 
   def finish_connection(company_id:, user_id:)
     unless Ml::OAuth.configured?

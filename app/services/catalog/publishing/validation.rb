@@ -38,7 +38,7 @@ module Catalog
         price = listing["price"].to_f
         return nil unless price.positive?
 
-        company = pub.company
+        company = pub.ml_account&.settings_company || pub.company # impostos e margens da conta (15/12/2026)
         pr = pub.data["promotion"].to_h
         cost = ctx.cost_for(ctx.slots.first[:key])
         type = CatalogPublication::LISTING_TYPES.fetch(listing["type"].to_s, "gold_special")

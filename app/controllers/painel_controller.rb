@@ -4,6 +4,7 @@
 # Curva ABC) e dia corrente (janelas de período mudam à meia-noite).
 class PainelController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[show] # "Todas as contas" nas seções gerais (15/12/2026)
 
   def show
     account = Current.account

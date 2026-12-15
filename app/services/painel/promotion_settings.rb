@@ -109,7 +109,7 @@ module Painel
     def variation_item_ids(account, item)
       return [] if item.sku.blank?
 
-      company = account.company
+      company = account.settings_company
       parent = OlistProduct.where(company_id: company.id, sku: item.sku).where.not(parent_olist_id: nil).pick(:parent_olist_id)
       return [] if parent.nil?
 

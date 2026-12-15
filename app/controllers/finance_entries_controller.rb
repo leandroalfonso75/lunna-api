@@ -5,11 +5,12 @@
 # DELETE /api/finance/entries/:id
 class FinanceEntriesController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[index] # "Todas as contas" nas seções gerais (15/12/2026)
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
   def index
-    scope = Current.account.finance_entries.order(date: :desc, created_at: :desc)
+    scope = Current.account.finance_entries.includes(:ml_account).order(date: :desc, created_at: :desc)
     scope = scope.where(entry_type: params[:entry_type]) if params[:entry_type].present?
     scope = scope.where("date >= ?", params[:from]) if params[:from].present?
     scope = scope.where("date <= ?", params[:to]) if params[:to].present?
@@ -52,6 +53,7 @@ class FinanceEntriesController < ApplicationController
 
   def entry_json(e)
     { id: e.id, entry_type: e.entry_type, date: e.date, category: e.category, description: e.description, amount: e.amount.to_f,
-      notes: e.notes, user: e.user&.name, created_at: e.created_at }
+      notes: e.notes, user: e.user&.name, created_at: e.created_at,
+      ml_account_id: e.ml_account_id, account: e.ml_account&.nickname } # conta do lançamento (Financeiro com todas as contas, 15/12/2026)
   end
 end

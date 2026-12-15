@@ -111,7 +111,7 @@ module Painel
           SUM(CASE WHEN day BETWEEN :month_from AND :month_to THEN visits ELSE 0 END) AS visits_30d,
           SUM(CASE WHEN day BETWEEN :prev_month_from AND :prev_month_to THEN visits ELSE 0 END) AS prev_visits_30d
         FROM ml_item_visits
-        WHERE ml_account_id = :account_id
+        WHERE ml_account_id IN (:account_id)
         GROUP BY item_id
       SQL
 
@@ -143,7 +143,7 @@ module Painel
                  (ml_orders.date_created AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date AS order_day
           FROM ml_order_items
           INNER JOIN ml_orders ON ml_orders.order_id = ml_order_items.order_id
-          WHERE ml_orders.ml_account_id = :account_id AND ml_orders.status = 'paid'
+          WHERE ml_orders.ml_account_id IN (:account_id) AND ml_orders.status = 'paid'
         ) paid_order_items
         GROUP BY item_id
       SQL

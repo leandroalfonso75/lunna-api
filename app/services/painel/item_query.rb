@@ -101,7 +101,7 @@ module Painel
 
     # Curva A/B/C de cada anúncio, pela mesma regra da seção Curva ABC (faturamento de 30 dias acumulado).
     def curves
-      @curves ||= Abc::Classifier.call(@account.item_metrics.to_a, Abc::Params.from(@account.company))
+      @curves ||= Abc::Classifier.call(@account.item_metrics.to_a, Abc::Params.from(@account.settings_company))
                                  .rows.to_h { |row| [ row.metric.item_id, row.curve ] }
     end
 

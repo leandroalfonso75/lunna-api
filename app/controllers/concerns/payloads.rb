@@ -73,8 +73,15 @@ module Payloads
       last_sync: last_sync_payload(account),
       # aviso "Mercado Livre sem atualizar desde HH:MM" (28/11/2026)
       last_ok_sync_at: account.ml_sync_runs.where(ok: true).maximum(:finished_at),
-      auth_retrying: account.status == "reauth_required" && account.auth_retry_count < Ml::OAuth::AUTO_RETRIES
+      auth_retrying: account.status == "reauth_required" && account.auth_retry_count < Ml::OAuth::AUTO_RETRIES,
+      settings: account_settings_payload(account)
     }
+  end
+
+  # Configurações por conta (15/12/2026): os mesmos nomes da empresa, já com o valor da conta (ou o padrão da empresa)
+  def account_settings_payload(account)
+    c = account.settings_company
+    company_payload(c).slice(*MlAccount::SETTING_FIELDS.map(&:to_sym))
   end
 
   def last_sync_payload(account)

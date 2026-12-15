@@ -71,7 +71,7 @@ module Painel
     # reveal_doc: administrador ou quem tem a permissão "vendas_cpf" vê o CPF/CNPJ inteiro; os demais, mascarado.
     def initialize(account, params, reveal_doc: false)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @params = params
       @reveal_doc = reveal_doc
       @zone = ActiveSupport::TimeZone["America/Sao_Paulo"]
@@ -136,7 +136,8 @@ module Painel
     def build_rows(orders)
       items = MlOrderItem.where(order_id: orders.map(&:order_id)).group_by(&:order_id)
       skus = items.values.flatten.map(&:sku).compact_blank.uniq
-      olist = Olist::UnitCost.for_skus(@company, skus, account: @account)
+      # custo de cada conta (ERP ou estoque do Lunna, 14/12/2026); em "Todas as contas", o de cada venda
+      olist = accounts_of_scope.to_h { |acc| [ acc.id, Olist::UnitCost.for_skus(@company, skus, account: acc) ] }
       manual = @company.ml_costs.where(sku: skus).index_by(&:sku)
       thumbs = @account.ml_items.where(item_id: items.values.flatten.map(&:item_id).uniq).pluck(:item_id, :thumbnail).to_h
       groups = shipment_groups(orders)
@@ -348,10 +349,11 @@ module Painel
     def economics(order, lines, shipment, olist, manual, shipping_cost_share, ads)
       return nil if %w[cancelled invalid].include?(order.status) || lines.empty?
 
+      olist = olist[order.ml_account_id] || {}
       revenue = lines.sum { |l| l.unit_price.to_f * l.quantity.to_i }
       fee = lines.sum { |l| l.sale_fee.to_f * l.quantity.to_i }
       shipping_cost = shipping_cost_share.to_f
-      tax = revenue * @company.tax_pct.to_f / 100.0
+      tax = revenue * tax_pct_for(order.ml_account_id) / 100.0 # imposto da conta da venda (15/12/2026)
       # despesas operacionais: o percentual do mês da venda (lançado em Financeiro › Despesas, mês fechado) ou o padrão da empresa
       fixed_pct = fixed_rate.pct_for(sale_day(order))
       fixed = revenue * fixed_pct / 100.0
@@ -372,6 +374,12 @@ module Painel
         net_profit_after_ads: after_ads,
         net_profit_after_ads_pct: after_ads && revenue.positive? ? after_ads / revenue * 100.0 : nil
       }
+    end
+
+    def accounts_of_scope = @account.respond_to?(:accounts) ? @account.accounts : [ @account ]
+
+    def tax_pct_for(account_id)
+      (@tax_by_account ||= @account.tax_pct_by_account).fetch(account_id) { @company.tax_pct.to_f }
     end
 
     def total_cost(lines, olist, manual)

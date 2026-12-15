@@ -48,7 +48,7 @@ module Painel
                  (ml_orders.date_created AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date AS order_day
           FROM ml_order_items
           INNER JOIN ml_orders ON ml_orders.order_id = ml_order_items.order_id
-          WHERE ml_orders.ml_account_id = :account_id AND ml_orders.status = 'paid'
+          WHERE ml_orders.ml_account_id IN (:account_id) AND ml_orders.status = 'paid'
         ) paid_order_items
         WHERE order_day BETWEEN :from AND :to
         GROUP BY order_day

@@ -4,6 +4,7 @@
 # POST /api/stock/full/sync?account_id=                  → relê as recomendações do Full agora (admin)
 class StockController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[depot full] # "Todas as contas" nas seções gerais (15/12/2026)
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 

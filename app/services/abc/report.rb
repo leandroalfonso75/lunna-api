@@ -15,7 +15,7 @@ module Abc
 
     def initialize(account)
       @account = account
-      @params = Abc::Params.from(account.company)
+      @params = Abc::Params.from(account.settings_company)
     end
 
     def index(curve)

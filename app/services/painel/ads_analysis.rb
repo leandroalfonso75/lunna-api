@@ -101,7 +101,7 @@ module Painel
 
     def initialize(account, max_actions: MAX_ACTIONS)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @max_actions = max_actions.to_i.clamp(1, 20)
       @goal = account.ads_roas_goal # ROAS Objetivo do vendedor (Configurações › Ads), ou nil
       @zone = ActiveSupport::TimeZone["America/Sao_Paulo"]

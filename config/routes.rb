@@ -37,6 +37,9 @@ Rails.application.routes.draw do
     resources :ml_accounts, only: [ :index, :destroy, :update ] do
       post :authorize, on: :collection
       post :connect, on: :collection
+      # configurações por conta (15/12/2026): impostos, margens, Anúncios, Ads e Promoções
+      patch :settings, on: :member, action: :update_settings
+      post "settings/copy", on: :member, action: :copy_settings
     end
 
     resources :radar_collections, path: "radar/collections", only: [ :index, :create, :destroy ]

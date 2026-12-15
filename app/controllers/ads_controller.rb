@@ -4,6 +4,7 @@
 # POST /api/ads/sync?account_id= (admin) → lê de novo as campanhas e métricas do Mercado Livre.
 class AdsController < ApplicationController
   include CurrentAccount
+  allow_all_accounts only: %i[index] # "Todas as contas" nas seções gerais (15/12/2026)
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 

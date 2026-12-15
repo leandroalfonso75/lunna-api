@@ -14,7 +14,7 @@ module Painel
 
     def initialize(account, now)
       @account = account
-      @company = account.company
+      @company = account.settings_company
       @now = now.in_time_zone(TZ)
     end
 

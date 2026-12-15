@@ -401,7 +401,7 @@ module Painel
     # Referência da redução de margem (Painel::PromotionDropRef, 27/11/2026): decisão manual grava a margem nova;
     # a primeira redução feita pela automação grava a margem de antes dela. Falha aqui não desfaz a aplicação.
     def remember_reference(ev, current, chosen)
-      return unless @account.company.promo_allow_margin_drop && ev[:evaluator] && ev[:drop_key]
+      return unless @account.settings_company.promo_allow_margin_drop && ev[:evaluator] && ev[:drop_key]
 
       e = ev[:evaluator]
       if manual_decision?
