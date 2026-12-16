@@ -396,4 +396,60 @@ RSpec.describe "/api/promotions", type: :request do
     expect(info).to include("state" => "perdendo", "price_to_win" => 85.0, "price_today" => 90.0)
     expect(info["suggestion"]).to include("price" => 85.0)
   end
+  describe "guia Sem promoção (16/12/2026)" do
+    it "lista só os anúncios sem promoção, com o motivo; o Ciente tira da guia e leva para Ciente" do
+      company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 50)
+      get "/api/promotions", params: { account_id: account.id, status: "sem_promo" }, headers: auth_headers(member)
+
+      ids = json["items"].flat_map { |r| r["group"] ? r["children"] : [ r ] }.map { |r| r["item_id"] }
+      expect(ids).to eq([ sibling.item_id ])
+      expect(json["counts"]["sem_promo"]).to eq(1)
+      row = json["items"].first
+      expect(row["no_promo"]).to include("code" => "proxima_rodada")
+      expect(row["no_promo"]["text"]).to include("a rotina aplica na próxima rodada")
+
+      patch "/api/promotions/items/#{sibling.item_id}/review_dismissed", params: { account_id: account.id }, headers: auth_headers(admin)
+      get "/api/promotions", params: { account_id: account.id, status: "sem_promo" }, headers: auth_headers(member)
+      expect(json["items"]).to be_empty
+      expect(json["counts"]["revisar_ciente"]).to eq(1)
+    end
+
+    it "sem oferta que caiba: explica os limites e deixa aplicar mesmo assim" do
+      get "/api/promotions", params: { account_id: account.id, status: "sem_promo" }, headers: auth_headers(member)
+
+      np = json["items"].first["no_promo"]
+      expect(np["code"]).to eq("limites")
+      expect(np["text"]).to include("Nenhuma oferta cabe nos seus limites (reduziria o lucro")
+      expect(np["blocked"]).to include("type" => "PRICE_DISCOUNT")
+    end
+
+    it "aplicar melhor oferta e mesmo assim: cada anúncio pela sua regra, e quem já tem promoção é pulado (só administrador)" do
+      calls = []
+      allow(Painel::PromotionActions).to receive(:apply) do |_acc, id, **kw|
+        calls << [ id, kw[:target] ]
+        Painel::PromotionActions::Result.new(ok: true, message: "Entrou.")
+      end
+
+      post "/api/promotions/items/#{sibling.item_id}/no_promo_apply", params: { account_id: account.id, mode: "best" }, headers: auth_headers(member)
+      expect(response).to have_http_status(:forbidden)
+
+      company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 50)
+
+      post "/api/promotions/items/#{sibling.item_id}/no_promo_apply",
+        params: { account_id: account.id, mode: "best", also_item_ids: [ item.item_id ] }, headers: auth_headers(admin)
+      expect(json["results"].map { |r| [ r["item_id"], r["ok"] ] }).to eq([ [ sibling.item_id, true ], [ item.item_id, false ] ])
+      expect(json["results"].last["message"]).to include("Já está numa promoção")
+      expect(calls).to eq([ [ sibling.item_id, nil ] ])
+
+      company.update!(promo_allow_margin_drop: false)
+      calls.clear
+      post "/api/promotions/items/#{sibling.item_id}/no_promo_apply", params: { account_id: account.id, mode: "best" }, headers: auth_headers(admin)
+      expect(json["results"].first).to include("ok" => false)
+      expect(calls).to be_empty
+
+      post "/api/promotions/items/#{sibling.item_id}/no_promo_apply", params: { account_id: account.id, mode: "force" }, headers: auth_headers(admin)
+      expect(json["results"].first).to include("ok" => true)
+      expect(calls.first.last).to include(promotion_type: "PRICE_DISCOUNT", action: "aderir", force: true)
+    end
+  end
 end
