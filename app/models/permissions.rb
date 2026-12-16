@@ -61,7 +61,7 @@ module Permissions
 
   # Pedidos que só pedem ao ML/ERP a atualização de um registro (já eram liberados a membros): bastam "view".
   # Todo o resto que altera algo, inclusive pedir sugestão à IA (gasta crédito), exige "edit".
-  VIEW_WRITES = { "claims" => %w[refresh], "olist" => %w[sync], "full_plans" => %w[create sheet] }.freeze
+  VIEW_WRITES = { "claims" => %w[refresh], "olist" => %w[sync], "full_plans" => %w[create sheet search] }.freeze
 
   def self.full = SECTIONS.keys.index_with { "edit" }.merge("vendas_cpf" => true)
 

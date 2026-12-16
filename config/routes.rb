@@ -168,6 +168,7 @@ Rails.application.routes.draw do
     # "Montar envio Full" (16/12/2026): sugestão por variação e planilhas (envio / lista de compra)
     post "full_plan", to: "full_plans#create"
     post "full_plan/sheet", to: "full_plans#sheet"
+    get "full_plan/search", to: "full_plans#search"
     get "finance/fixed_expenses", to: "fixed_expenses#index"
     post "finance/fixed_expenses", to: "fixed_expenses#create"
     post "finance/fixed_expenses/copy", to: "fixed_expenses#copy"

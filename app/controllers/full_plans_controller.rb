@@ -10,6 +10,25 @@ class FullPlansController < ApplicationController
                                                         base_days: params[:base_days], zero_sales: params[:zero_sales])
   end
 
+  # GET /api/full_plan/search?account_id=&q= → anúncios para o plano, um por grupo de variações (16/12/2026): busca pelo
+  # número do anúncio (MLB), número do grupo (família), SKU ou título
+  def search
+    q = params[:q].to_s.strip
+    return render json: { results: [] } if q.length < 2
+
+    like = "%#{ActiveRecord::Base.sanitize_sql_like(q)}%"
+    scope = Current.account.ml_items.where.not(status: "closed")
+                   .where("item_id ILIKE :l OR family_id = :q OR sku ILIKE :l OR title ILIKE :l OR family_name ILIKE :l", l: like, q: q)
+                   .order(Arel.sql("sold_quantity DESC NULLS LAST")).limit(300).to_a
+    groups = scope.group_by { |i| i.family_id.presence || i.item_id }.first(20)
+    counts = MlItem.where(ml_account_id: Current.account.id, family_id: groups.map(&:first)).where.not(status: "closed").group(:family_id).count
+    render json: { results: groups.map do |key, items|
+      it = items.first
+      { item_id: it.item_id, family_id: it.family_id, title: it.family_name.presence || it.title, sku: items.size == 1 ? it.sku : nil,
+        thumbnail: it.thumbnail, variations: it.family_id.present? ? counts[it.family_id].to_i : 1, logistic_type: it.logistic_type }
+    end }
+  end
+
   def sheet
     rows = Array(params[:rows]).first(2000).map { |r| r.permit(:item_id, :sku, :title, :send, :missing, :unit_cost).to_h }
     compra = params[:kind].to_s == "compra"

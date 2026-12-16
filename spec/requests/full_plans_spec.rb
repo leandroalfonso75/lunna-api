@@ -58,3 +58,21 @@ RSpec.describe "POST /api/full_plan", type: :request do
     expect(Catalog::Xlsx.read(response.body)[1].first(3)).to eq([ "S-B", "Stick B", "4" ])
   end
 end
+
+RSpec.describe "GET /api/full_plan/search", type: :request do
+  let(:company) { create(:company) }
+  let(:admin) { create(:user, :admin, company: company) }
+  let(:account) { create(:ml_account, company: company) }
+
+  it "acha pelo SKU, título ou número; um resultado por grupo de variações" do
+    %w[A B C].each_with_index { |s, i| MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB#{i + 1}", title: "Stick #{s}", sku: "S-#{s}", family_id: "FAM", family_name: "Stick Boca", status: "active", price: 1) }
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB9", title: "Escova", sku: "ESC-1", status: "active", price: 1)
+    get "/api/full_plan/search", params: { account_id: account.id, q: "stick" }, headers: auth_headers(admin)
+    expect(json["results"].size).to eq(1)
+    expect(json["results"].first).to include("title" => "Stick Boca", "variations" => 3)
+    get "/api/full_plan/search", params: { account_id: account.id, q: "FAM" }, headers: auth_headers(admin)
+    expect(json["results"].first["family_id"]).to eq("FAM")
+    get "/api/full_plan/search", params: { account_id: account.id, q: "ESC-1" }, headers: auth_headers(admin)
+    expect(json["results"].map { |r| r["item_id"] }).to eq([ "MLB9" ])
+  end
+end
