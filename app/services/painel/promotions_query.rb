@@ -59,6 +59,7 @@ module Painel
       expire_review_dismissals!(rows)
       attach_review_rounds!(rows)
       attach_needs!(rows)
+      attach_no_promo_reasons!(rows)
       # "Para revisar" não conta os anúncios marcados para não automatizar (quem não automatiza não precisa revisar) nem
       # os marcados "Ciente, nada a ser feito"
       counts = STATUSES.keys.index_with { |k| rows.count { |r| r[:status][:key] == k && !(k == "para_revisar" && review_hidden?(r)) } }
@@ -68,6 +69,7 @@ module Painel
       counts["precisa_voce"] = rows.count { |r| r[:needs].any? }
       NEEDS.each { |k| counts["precisa_#{k}"] = rows.count { |r| r[:needs].include?(k) } }
       counts["catalogo"] = rows.count { |r| r[:catalog] }
+      counts["sem_promo"] = rows.count { |r| no_promo_view?(r) }
       counts["catalogo_perdendo"] = rows.count { |r| r.dig(:catalog_info, :state) == "perdendo" }
       top = group_rows(rows)
       filtered = filter(top)
@@ -397,6 +399,8 @@ module Painel
         scheduled: ctx[:scheduled]&.dig(item.item_id),
         unreachable: unreachable_info(cost, current, best, evaluated, evaluator),
         review: review_for(cost, current, best, evaluated, evaluator),
+        # guia "Sem promoção" (16/12/2026): por que está sem e a oferta que dá para aplicar mesmo assim
+        no_promo: current.nil? ? no_promo_offers(cost, best, evaluated, evaluator) : nil,
         notes: setting&.rules_note.presence,
         # "não automatizar promoções neste anúncio": a rotina e o lote não mexem; a melhor oferta segue sugerida
         manual: setting.present? && !setting.automation_enabled,
@@ -646,12 +650,13 @@ module Painel
       catalog_only = @params[:status].to_s == "catalogo"
       # "Ciente, nada a ser feito": a guia própria lista os dispensados de "Para revisar" (para desfazer)
       dismissed_only = @params[:status].to_s == "revisar_ciente"
+      no_promo_only = @params[:status].to_s == "sem_promo"
       status = dismissed_only ? "para_revisar" : STATUSES.key?(@params[:status].to_s) ? @params[:status].to_s : nil
       promo_ids = @params[:promotion_id].present? ? @account.ml_promotion_offers.where(promotion_id: @params[:promotion_id]).pluck(:item_id).to_set : nil
       q = @params[:q].to_s.strip.downcase.presence
       keep = lambda do |r|
         (need.nil? || (need == "voce" ? Array(r[:needs]).any? : Array(r[:needs]).include?(need))) &&
-        (!manual_only || r[:manual]) && (!catalog_only || r[:catalog]) &&
+        (!manual_only || r[:manual]) && (!catalog_only || r[:catalog]) && (!no_promo_only || no_promo_view?(r)) &&
           (dismissed_only ? dismissed_view?(r) :
             ((status.nil? || r[:status][:key] == status) && !(status == "para_revisar" && r[:manual]) &&
              (status != "para_revisar" || !r[:review_dismissed]))) &&
@@ -663,7 +668,7 @@ module Painel
         next (keep.call(r) ? r : nil) unless r[:group]
 
         kids = r[:children].select { |c| keep.call(c) }
-        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only && need.nil?
+        kids = r[:children] if kids.empty? && q && [ r[:sku], r[:title] ].compact.any? { |v| v.downcase.include?(q) } && status.nil? && promo_ids.nil? && !manual_only && !catalog_only && !no_promo_only && need.nil?
         next nil if kids.empty?
 
         r.merge(children: kids, matched: kids.size)
@@ -785,7 +790,65 @@ module Painel
 
     # Filtro "Ciente": marcados em revisão, prejuízo ou catálogo para análise (e não "não automatizados").
     def dismissed_view?(r)
-      r[:review_dismissed] && !r[:manual] && (DISMISSABLE.include?(r[:status][:key]) || r[:catalog_alert])
+      r[:review_dismissed] && !r[:manual] && (DISMISSABLE.include?(r[:status][:key]) || r[:catalog_alert] || r[:current].nil?)
+    end
+
+    # Guia "Sem promoção": anúncio sem promoção de preço hoje e sem o "Ciente" marcado.
+    def no_promo_view?(r) = r[:current].nil? && !r[:review_dismissed]
+
+    # Ofertas de um anúncio sem promoção: os motivos que barraram (os 3 mais comuns), a melhor barrada (a mesma regra do
+    # "Para revisar") e se ela pode ir "mesmo assim" (o Mercado Livre não recusaria).
+    def no_promo_offers(cost, best, evaluated, evaluator)
+      offers = evaluated.reject { |e| e[:as_is] }.select { |e| PromotionEvaluator::PRICE_TYPES.include?(e[:offer].promotion_type) }
+      barred = offers.select { |e| e[:reason].present? }
+      tally = barred.group_by { |e| e[:reason] }.transform_values(&:size).sort_by { |_, n| -n }
+      blocked = cost && barred.select { |e| e[:margin_pct] && e[:offer].promotion_type != "SELLER_CAMPAIGN" }
+        .reject { |e| PromotionActions::HARD_REASONS.any? { |h| e[:reason].to_s.start_with?(h) } }
+        .max_by { |e| [ e[:margin_pct], e[:offer].finish_date.to_i ] }
+      { offers: offers.size, reasons: tally.first(3).map { |reason, n| { reason: reason, offers: n } },
+        blocked: blocked && short(blocked).merge(shortfall: shortfall(blocked, evaluator.rules)) }
+    end
+
+    # Motivo, em uma frase, de cada anúncio sem promoção (guia "Sem promoção").
+    def attach_no_promo_reasons!(rows)
+      rows.each do |r|
+        next unless r[:no_promo]
+
+        code, text = no_promo_reason(r)
+        r[:no_promo] = r[:no_promo].merge(code: code, text: text)
+      end
+    end
+
+    def no_promo_reason(r)
+      key = r[:status][:key]
+      np = r[:no_promo]
+      best = r[:best]
+      reasons = np[:reasons].map { |x| x[:reason] }.first(2).join("; ")
+      if key == "sem_custo"
+        [ "sem_custo", "Sem o custo do produto o Lunna não calcula a margem e não aplica nenhuma oferta." ]
+      elsif key == "programado" && r[:scheduled]
+        s = r[:scheduled]
+        [ "programado", "Já tem promoção programada: #{s[:name].presence || s[:label] || 'nova promoção'} a partir de #{(Time.zone.parse(s[:effective_at].to_s) rescue nil)&.strftime('%d/%m') || 'breve'}." ]
+      elsif best && r[:manual]
+        [ "manual", "Você marcou \"não automatizar\", então a rotina não aplica sozinha. Cabe #{offer_phrase(best)}." ]
+      elsif best
+        [ "proxima_rodada", "Cabe #{offer_phrase(best)}; a rotina aplica na próxima rodada." ]
+      elsif key == "minima_inalcancavel"
+        r.dig(:unreachable, :loss) ? [ "prejuizo", "Prejuízo em qualquer oferta, até no preço cheio: reveja o custo ou o preço." ] :
+          [ "minima", "Nem o preço cheio dá a margem mínima, então nenhuma oferta cabe." ]
+      elsif np[:offers].zero?
+        [ "sem_ofertas", "O Mercado Livre não oferece nenhuma promoção para este anúncio agora." ]
+      elsif r[:catalog] && r[:catalog_alert]
+        [ "catalogo", "Catálogo para análise: nem no preço anterior está ganhando." ]
+      else
+        [ "limites", "Nenhuma oferta cabe nos seus limites#{reasons.present? ? " (#{reasons})" : ''}; fica no preço cheio." ]
+      end
+    end
+
+    def offer_phrase(o)
+      price = ActiveSupport::NumberHelper.number_to_currency(o[:price], unit: "R$ ", separator: ",", delimiter: ".")
+      margin = o[:margin_pct] ? format(" (margem %.1f%%)", o[:margin_pct]).tr(".", ",") : ""
+      "#{o[:name].presence || o[:label]} a #{price}#{margin}"
     end
 
     def review_round_value(r)

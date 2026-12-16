@@ -15,6 +15,8 @@
 # PATCH /api/promotions/items/:item_id/review_dismissed?account_id= (admin) → "Ciente, nada a ser feito": tira o anúncio
 #   de "Para revisar" (dismissed: false desfaz). Aplicar, sair ou mudar os limites de um anúncio em "Para revisar" também
 #   o tira da guia na hora.
+# POST /api/promotions/items/:item_id/no_promo_apply?account_id= (admin) → guia "Sem promoção": aplica a melhor oferta
+#   (mode=best) ou a melhor barrada mesmo assim (mode=force) no anúncio e nas outras variações sem promoção (also_item_ids).
 # GET /api/promotions/actions?account_id= → histórico das ações nas promoções.
 # GET /api/promotions/runs?account_id= → execuções da rotina das 03:00 (e simulações manuais), com os totais.
 # POST /api/promotions/runs?account_id= (admin) → "Simular agora": roda a rotina em simulação, em fila.
@@ -72,6 +74,16 @@ class PromotionsController < ApplicationController
   def cost_resolved
     ids = ([ params[:item_id] ] + Array(params[:also_item_ids]).map(&:to_s)).uniq.first(MAX_BATCH)
     render json: { results: ids.map { |id| Painel::PromotionCostResolved.call(Current.account, id, Current.user) } }
+  end
+
+  # Guia "Sem promoção" (16/12/2026): mode best ("Aplicar melhor oferta") ou force ("Aplicar mesmo assim") no anúncio e
+  # nas outras variações sem promoção (also_item_ids). Responde o resultado de cada um.
+  def no_promo_apply
+    ids = ([ params[:item_id] ] + Array(params[:also_item_ids]).map(&:to_s)).compact_blank.uniq.first(MAX_BATCH)
+    ids = Current.account.ml_items.where(item_id: ids).pluck(:item_id).sort_by { |id| id == params[:item_id] ? 0 : 1 }
+    return render_errors([ "Anúncio não encontrado." ], status: :not_found) if ids.empty?
+
+    render json: { results: Painel::PromotionNoPromo.apply(Current.account, ids, mode: params[:mode], user: Current.user) }
   end
 
   def export
