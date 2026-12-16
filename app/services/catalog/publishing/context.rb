@@ -80,8 +80,16 @@ module Catalog
 
       # variação sem estoque que vai com 1 unidade (e é zerada no ML logo depois de publicar), se o usuário marcou
       def one_then_zero? = pub&.data.to_h["stock_one_then_zero"] == true
-      def placeholder_stock?(slot_key) = one_then_zero? && !stock_for(slot_key).to_f.positive?
-      def publish_quantity(slot_key) = placeholder_stock?(slot_key) ? 1 : stock_for(slot_key).to_f.floor.clamp(0, 99_999)
+      # estoque a publicar informado na conferência (16/12/2026): vale só para este anúncio e não é zerado depois
+      def typed_stock(slot_key) = pub&.data.to_h.dig("publish_stock", slot_key).to_i
+      def placeholder_stock?(slot_key) = one_then_zero? && !typed_stock(slot_key).positive? && !stock_for(slot_key).to_f.positive?
+
+      def publish_quantity(slot_key)
+        return typed_stock(slot_key) if typed_stock(slot_key).positive?
+        return 1 if placeholder_stock?(slot_key)
+
+        stock_for(slot_key).to_f.floor.clamp(0, 99_999)
+      end
 
       def stock_for(slot_key)
         if lunna_ledger != :erp

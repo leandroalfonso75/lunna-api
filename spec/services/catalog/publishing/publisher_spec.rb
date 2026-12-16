@@ -102,6 +102,19 @@ RSpec.describe Catalog::Publishing::Publisher do
     expect(pub.results.dig("a", "items", "v127")).not_to have_key("zeroed")
   end
 
+  it "estoque a publicar informado na conferência (16/12/2026): vale só no anúncio, tira a pendência e não é zerado" do
+    product.update!(variations: product.variations.map { |v| v.merge("stock" => 0) })
+    pub.update!(data: pub.data.merge("stock_one_then_zero" => true, "publish_stock" => { "v127" => 7 }, "listings" => [ pub.data["listings"].first ]))
+    ctx = Catalog::Publishing::Context.new(product, pub)
+    checks = Catalog::Publishing::Checks.call(pub, ctx)
+    expect(checks[:pending].map { |c| c[:message] }.grep(/estoque/)).to be_empty
+    expect(checks[:warnings].map { |c| c[:message] }.grep(/127V.*1 unidade/)).to be_empty
+    described_class.call(pub, client: client)
+    expect(client.created.map { |b| b[:available_quantity] }).to eq([ 7, 1 ]) # 127V: o informado; 220V: 1 e zera
+    expect(client.updates.size).to eq(1)
+    expect(product.reload.variations.map { |v| v["stock"] }).to eq([ 0, 0 ]) # o estoque do produto não muda
+  end
+
   it "1 unidade e zerar depois no modelo anterior: zera só a variação que foi com 1, pelo id dela no ML" do
     client.tags = []
     product.update!(variations: product.variations.map { |v| v["key"] == "v220" ? v.merge("stock" => 0) : v })

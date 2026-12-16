@@ -91,6 +91,11 @@ class CatalogPublication < ApplicationRecord
     out["skus"] = raw["skus"].to_h.slice(*keys).transform_values { |v| v.to_s.strip.first(60).presence }.compact if raw.key?("skus")
     # 15/12/2026 (pedido do dono): variações sem estoque vão com 1 unidade e o Lunna zera no ML logo depois de publicar
     out["stock_one_then_zero"] = ActiveModel::Type::Boolean.new.cast(raw["stock_one_then_zero"]) == true if raw.key?("stock_one_then_zero")
+    # estoque a publicar informado na conferência, por variação (só neste anúncio; não muda o Lunna/ERP nem é zerado depois)
+    if raw.key?("publish_stock")
+      out["publish_stock"] = raw["publish_stock"].to_h.slice(*keys).transform_values { |v| Integer(v.to_s.strip, exception: false) }
+                                                .select { |_, v| v && v.positive? }.transform_values { |v| [ v, 99_999 ].min }
+    end
     if raw.key?("technical_sheet")
       out["technical_sheet"] = Array(raw["technical_sheet"]).filter_map do |r|
         n = r.to_h["name"].to_s.squish

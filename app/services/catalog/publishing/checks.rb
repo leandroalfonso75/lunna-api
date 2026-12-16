@@ -173,7 +173,9 @@ module Catalog
             warn.("fotos", "#{label}: #{kept.size} fotos escolhidas; o Mercado Livre aceita até #{ctx.max_pictures} — vão as #{ctx.max_pictures} primeiras.")
           end
           stock = ctx.stock_for(s[:key])
-          if !stock.to_f.positive? && ctx.one_then_zero?
+          if !stock.to_f.positive? && ctx.typed_stock(s[:key]).positive?
+            nil # estoque a publicar informado na conferência
+          elsif !stock.to_f.positive? && ctx.one_then_zero?
             warn.("estoque", "#{label}: sem estoque — vai com 1 unidade e o Lunna zera no Mercado Livre logo depois de publicar.")
           elsif !stock.to_f.positive?
             add.("estoque", "#{label}: sem estoque no Lunna.")
