@@ -10,6 +10,11 @@ class FullPlansController < ApplicationController
                                                         base_days: params[:base_days], zero_sales: params[:zero_sales])
   end
 
+  # GET /api/full_plan/candidates?account_id=&cover_days=&base_days=&zero_sales= → os anúncios da conta com sugestão
+  def candidates
+    render json: Painel::FullPlan.candidates(Current.account, cover_days: params[:cover_days], base_days: params[:base_days], zero_sales: params[:zero_sales])
+  end
+
   # GET /api/full_plan/search?account_id=&q= → anúncios para o plano, um por grupo de variações (16/12/2026): busca pelo
   # número do anúncio (MLB), número do grupo (família), SKU ou título
   def search

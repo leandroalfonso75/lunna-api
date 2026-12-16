@@ -22,7 +22,7 @@ module Painel
     def initialize(account, item_ids, cover_days, base_days, zero_sales, today)
       @account = account
       @company = account.company
-      @item_ids = Array(item_ids).map(&:to_s).compact_blank.uniq.first(200)
+      @item_ids = Array(item_ids).map(&:to_s).compact_blank.uniq.first(20_000)
       @cover = COVERS.include?(cover_days.to_i) ? cover_days.to_i : 30
       @base = BASES.include?(base_days.to_i) ? base_days.to_i : 30
       @one = zero_sales.to_s == "one"
@@ -63,6 +63,22 @@ module Painel
 
       { cover_days: @cover, base_days: @base, zero_sales: @one ? "one" : "skip", stock_source: @account.lunna_stock? ? "lunna" : "erp",
         rows: rows, summary: summary(rows) }
+    end
+
+    # 1ª tela (16/12/2026, pedido do dono): os anúncios da conta com sugestão de envio, um por grupo de variações
+    def self.candidates(account, cover_days: 30, base_days: 30, zero_sales: "skip")
+      ids = account.ml_items.where(status: %w[active paused]).pluck(:item_id)
+      plan = call(account, item_ids: ids, cover_days: cover_days, base_days: base_days, zero_sales: zero_sales)
+      groups = plan[:rows].group_by { |r| r[:family_id].presence || r[:item_id] }.filter_map do |_key, rows|
+        send = rows.sum { |r| r[:send] }
+        next unless send.positive?
+
+        first = rows.max_by { |r| r[:sales_period] }
+        { item_id: first[:item_id], family_id: first[:family_id], title: first[:group], thumbnail: first[:thumbnail], variations: rows.size,
+          sales_period: rows.sum { |r| r[:sales_period] }, full_stock: rows.sum { |r| r[:full_stock] }, available: rows.sum { |r| r[:available].to_i.clamp(0, Float::INFINITY) },
+          suggested: send, missing: rows.sum { |r| r[:missing] }, logistic_type: first[:logistic_type] }
+      end
+      { cover_days: plan[:cover_days], base_days: plan[:base_days], candidates: groups.sort_by { |g| -g[:suggested] } }
     end
 
     def self.summary(rows)

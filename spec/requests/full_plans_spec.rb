@@ -76,3 +76,22 @@ RSpec.describe "GET /api/full_plan/search", type: :request do
     expect(json["results"].map { |r| r["item_id"] }).to eq([ "MLB9" ])
   end
 end
+
+RSpec.describe "GET /api/full_plan/candidates", type: :request do
+  let(:company) { create(:company) }
+  let(:admin) { create(:user, :admin, company: company) }
+  let(:account) { create(:ml_account, company: company) }
+
+  it "lista só os anúncios com sugestão de envio, um por grupo de variações, do maior para o menor" do
+    mk = ->(id, sku, fam) { MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: id, title: "T #{sku}", sku: sku, family_id: fam, family_name: "Grupo #{fam}", status: "active", price: 1) }
+    mk.("MLB1", "A1", "F1"); mk.("MLB2", "A2", "F1"); mk.("MLB3", "B1", "F2"); mk.("MLB4", "C1", nil)
+    [ [ 1, "MLB1", "A1", 12 ], [ 2, "MLB2", "A2", 3 ], [ 3, "MLB3", "B1", 30 ] ].each do |oid, item, sku, q|
+      MlOrder.create!(order_id: oid, ml_account: account, status: "paid", date_created: 3.days.ago, total_amount: 1, paid_amount: 1, buyer_nickname: "C", payload: {})
+      MlOrderItem.create!(order_id: oid, item_id: item, sku: sku, title: "x", quantity: q, unit_price: 1, sale_fee: 0)
+    end
+    { "A1" => 50, "A2" => 50, "B1" => 50, "C1" => 50 }.each { |s, q| create(:olist_product, company: company, sku: s, cost_price: 1, status: "A", kind: "S").update_columns(stock_available: q) }
+    get "/api/full_plan/candidates", params: { account_id: account.id }, headers: auth_headers(admin)
+    list = json["candidates"]
+    expect(list.map { |c| [ c["family_id"], c["suggested"], c["variations"] ] }).to eq([ [ "F2", 30, 1 ], [ "F1", 15, 2 ] ]) # C1 sem venda fica de fora
+  end
+end

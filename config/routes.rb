@@ -169,6 +169,7 @@ Rails.application.routes.draw do
     post "full_plan", to: "full_plans#create"
     post "full_plan/sheet", to: "full_plans#sheet"
     get "full_plan/search", to: "full_plans#search"
+    get "full_plan/candidates", to: "full_plans#candidates"
     get "finance/fixed_expenses", to: "fixed_expenses#index"
     post "finance/fixed_expenses", to: "fixed_expenses#create"
     post "finance/fixed_expenses/copy", to: "fixed_expenses#copy"
