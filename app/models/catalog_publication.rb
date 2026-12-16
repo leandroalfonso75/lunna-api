@@ -89,6 +89,8 @@ class CatalogPublication < ApplicationRecord
     out["description"] = raw["description"].to_s.gsub("\r\n", "\n").strip.first(50_000) if raw.key?("description")
     # SKU próprio desta publicação (outra conta pode usar outro SKU); vazio = o do produto
     out["skus"] = raw["skus"].to_h.slice(*keys).transform_values { |v| v.to_s.strip.first(60).presence }.compact if raw.key?("skus")
+    # 15/12/2026 (pedido do dono): variações sem estoque vão com 1 unidade e o Lunna zera no ML logo depois de publicar
+    out["stock_one_then_zero"] = ActiveModel::Type::Boolean.new.cast(raw["stock_one_then_zero"]) == true if raw.key?("stock_one_then_zero")
     if raw.key?("technical_sheet")
       out["technical_sheet"] = Array(raw["technical_sheet"]).filter_map do |r|
         n = r.to_h["name"].to_s.squish

@@ -78,6 +78,11 @@ module Catalog
         @lunna_ledger = product.from_erp? ? :erp : Stock::Ledger.for(product, pub&.ml_account)
       end
 
+      # variação sem estoque que vai com 1 unidade (e é zerada no ML logo depois de publicar), se o usuário marcou
+      def one_then_zero? = pub&.data.to_h["stock_one_then_zero"] == true
+      def placeholder_stock?(slot_key) = one_then_zero? && !stock_for(slot_key).to_f.positive?
+      def publish_quantity(slot_key) = placeholder_stock?(slot_key) ? 1 : stock_for(slot_key).to_f.floor.clamp(0, 99_999)
+
       def stock_for(slot_key)
         if lunna_ledger != :erp
           key = slot_key == CatalogPublication::SIMPLE_SLOT ? nil : slot_key

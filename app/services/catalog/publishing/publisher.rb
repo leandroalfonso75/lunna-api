@@ -44,6 +44,7 @@ module Catalog
           save(results)
         end
 
+        zero_placeholders(results)
         apply_promotion_rules(results)
         states = @pub.listings.map { |l| results.dig(l["key"], "status") }
         status = if states.all?("publicado") then "publicado" elsif states.include?("publicado") then "parcial" else "erro" end
@@ -83,6 +84,53 @@ module Catalog
           save(results)
           finish_item(item, results)
         end
+      end
+
+      # "1 unidade e zerar depois" (15/12/2026): as variações que foram com 1 unidade só para poder publicar voltam a 0 no
+      # ML logo depois de criadas (só elas; o estoque do Lunna/ERP não muda). Até 3 tentativas; falhando, o resultado avisa.
+      ZERO_TRIES = 3
+      def zero_placeholders(results)
+        return unless @ctx.one_then_zero?
+
+        @pub.listings.each do |listing|
+          r = results[listing["key"]].to_h
+          items = r["items"].to_h
+          items.each do |slot_key, item|
+            next if item["id"].blank? || item["zeroed"] == "ok"
+
+            slots = slot_key == "anuncio" ? @ctx.slots.select { |s| @ctx.placeholder_stock?(s[:key]) } : [ @ctx.slots.find { |s| s[:key] == slot_key } ].compact.select { |s| @ctx.placeholder_stock?(s[:key]) }
+            next if slots.empty?
+
+            body = slot_key == "anuncio" ? legacy_zero_body(item["id"], slots) : { available_quantity: 0 }
+            next if body.nil?
+
+            tries = 0
+            begin
+              tries += 1
+              @client.update_item(item["id"], body)
+              item["zeroed"] = "ok"
+              item["zeroed_at"] = Time.current.iso8601
+            rescue Ml::Client::Error => e
+              retry if tries < ZERO_TRIES && (sleep(2 * tries) || true)
+              item["zeroed"] = "erro"
+              item["warning"] = [ item["warning"], "ATENÇÃO: não foi possível zerar o estoque de 1 unidade (#{slots.map { |s| s[:name] }.join(', ')}): #{MlErrors.from_error(e)}. Zere no Mercado Livre." ].compact.join(" ")
+            end
+          end
+        end
+        save(results)
+      end
+
+      # modelo antigo (um item com variações): zera só as variações que foram com 1 unidade, pelos ids do ML
+      def legacy_zero_body(item_id, slots)
+        full = @client.item_full(item_id)
+        skus = slots.map { |s| s[:sku].to_s.downcase }
+        vars = Array(full["variations"]).select do |v|
+          sku = Array(v["attributes"]).find { |a| a["id"] == "SELLER_SKU" }&.dig("value_name") || v["seller_custom_field"]
+          skus.include?(sku.to_s.downcase)
+        end
+        return nil if vars.empty?
+
+        { variations: vars.map { |v| { id: v["id"], available_quantity: 0 } } }
       end
 
       # Promoção: as mesmas regras da seção Promoções, gravadas em cada anúncio criado (MlPromotionSetting): margem

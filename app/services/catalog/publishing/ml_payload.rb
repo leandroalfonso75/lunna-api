@@ -28,7 +28,7 @@ module Catalog
       def item_body(pub, ctx, listing, slot, pics, family:)
         body = common(pub, ctx, listing).merge(
           price: listing["price"].to_f.round(2),
-          available_quantity: ctx.stock_for(slot[:key]).to_f.floor.clamp(0, 99_999),
+          available_quantity: ctx.publish_quantity(slot[:key]),
           pictures: pics,
           attributes: attributes(pub, ctx, slot, listing)
         )
@@ -42,7 +42,7 @@ module Catalog
           title: listing["title"].to_s.squish, price: listing["price"].to_f.round(2), pictures: all_pics,
           attributes: product_attributes(pub, ctx),
           variations: ctx.slots.map do |s|
-            { price: listing["price"].to_f.round(2), available_quantity: ctx.stock_for(s[:key]).to_f.floor.clamp(0, 99_999),
+            { price: listing["price"].to_f.round(2), available_quantity: ctx.publish_quantity(s[:key]),
               attribute_combinations: variation_attributes(pub, ctx, s),
               picture_ids: pictures.(s[:key]).map { |p| p[:id] || p[:source] },
               attributes: [ listing.dig("eans", s[:key]).present? ? { id: "GTIN", value_name: listing.dig("eans", s[:key]).to_s } : nil,

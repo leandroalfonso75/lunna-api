@@ -34,6 +34,9 @@ RSpec.describe Catalog::Publishing::Publisher do
     def flex_enable_item(id) = @flex << id
     def items_by_seller_sku(_seller, _sku) = by_sku
     def items_multiget(_ids) = multiget
+    def updates = (@updates ||= [])
+    def update_item(id, body) = updates << [ id, body ]
+    def item_full(_id) = { "variations" => [ { "id" => 11, "seller_custom_field" => "SEC-127" }, { "id" => 22, "attributes" => [ { "id" => "SELLER_SKU", "value_name" => "SEC-220" } ] } ] }
   end
 
   let(:company) { create(:company, tax_pct: 10, fixed_expenses_pct: 3, min_margin_pct: 9) }
@@ -84,6 +87,28 @@ RSpec.describe Catalog::Publishing::Publisher do
     expect(client.flex.size).to eq(4)
     expect(pub.results.dig("a", "items", "v127")).to include("id" => "MLB1001", "permalink" => "https://ml/1", "description" => "ok", "flex" => "ok")
     expect(pub.results["_model"]).to eq("user_products")
+  end
+
+  it "1 unidade e zerar depois (15/12/2026): variação sem estoque vai com 1 e é zerada no ML logo depois; a com estoque não muda" do
+    product.update!(variations: product.variations.map { |v| v["key"] == "v220" ? v.merge("stock" => 0) : v })
+    pub.update!(data: pub.data.merge("stock_one_then_zero" => true, "listings" => [ pub.data["listings"].first ]))
+    ctx = Catalog::Publishing::Context.new(product, pub)
+    expect(Catalog::Publishing::Checks.call(pub, ctx)[:pending].map { |c| c[:message] }.grep(/estoque/)).to be_empty
+    described_class.call(pub, client: client)
+    pub.reload
+    expect(client.created.map { |b| b[:available_quantity] }).to eq([ 5, 1 ])
+    expect(client.updates).to eq([ [ pub.results.dig("a", "items", "v220", "id"), { available_quantity: 0 } ] ])
+    expect(pub.results.dig("a", "items", "v220")).to include("zeroed" => "ok")
+    expect(pub.results.dig("a", "items", "v127")).not_to have_key("zeroed")
+  end
+
+  it "1 unidade e zerar depois no modelo anterior: zera só a variação que foi com 1, pelo id dela no ML" do
+    client.tags = []
+    product.update!(variations: product.variations.map { |v| v["key"] == "v220" ? v.merge("stock" => 0) : v })
+    pub.update!(data: pub.data.merge("stock_one_then_zero" => true, "listings" => [ pub.data["listings"].first ]))
+    described_class.call(pub, client: client)
+    expect(client.created.first[:variations].map { |v| v[:available_quantity] }).to eq([ 5, 1 ])
+    expect(client.updates.last).to eq([ "MLB1001", { variations: [ { id: 22, available_quantity: 0 } ] } ])
   end
 
   it "modelo anterior: um item por anúncio com o array de variações" do
