@@ -42,6 +42,8 @@ RSpec.describe Catalog::Publishing::Publisher do
   let(:company) { create(:company, tax_pct: 10, fixed_expenses_pct: 3, min_margin_pct: 9) }
   let!(:account) { create(:ml_account, company: company, scope: "offline_access read write") }
   let(:client) { FakeMlClient.new }
+  # fotos para o ML (16/12/2026): JPEG com 1200 px; aqui sem o Python
+  before { allow(Catalog::Images::Tools).to receive(:for_ml) { |bytes, *| "ML:#{bytes}" } }
   let(:product) do
     company.catalog_products.create!(
       kind: "variations", name: "Secador Turbo", brand: "Marca X", model: "T100", price: 199.9, cost_price: 60, condition: "novo",
@@ -74,9 +76,9 @@ RSpec.describe Catalog::Publishing::Publisher do
     expect(first).to include(family_name: "Secador Turbo Marca X 2000W", category_id: "MLB5412", listing_type_id: "gold_special", price: 199.9,
                              available_quantity: 5, currency_id: "BRL", condition: "new")
     expect(first).not_to have_key(:title)
-    expect(first[:pictures]).to eq([ { id: "PIC-foto-#{own127.id}.jpg" }, { id: "PIC-foto-#{cover.id}.png" } ])
-    expect(client.created[1][:pictures]).to eq([ { id: "PIC-foto-#{cover.id}.png" } ])
-    expect(client.uploads).to contain_exactly("foto-#{own127.id}.jpg", "foto-#{cover.id}.png")
+    expect(first[:pictures]).to eq([ { id: "PIC-foto-#{own127.id}.jpg" }, { id: "PIC-foto-#{cover.id}.jpg" } ])
+    expect(client.created[1][:pictures]).to eq([ { id: "PIC-foto-#{cover.id}.jpg" } ])
+    expect(client.uploads).to contain_exactly("foto-#{own127.id}.jpg", "foto-#{cover.id}.jpg")
     expect(first[:attributes]).to include({ id: "BRAND", value_name: "Marca X" }, { id: "MODEL", value_name: "T100" }, { id: "GTIN", value_name: "1" },
                                           { id: "SELLER_SKU", value_name: "SEC-127" }, { id: "VOLTAGE", value_name: "127V" }, { id: "POWER", value_name: "2000 W" },
                                           { id: "SELLER_PACKAGE_WIDTH", value_name: "25 cm" }, { id: "SELLER_PACKAGE_WEIGHT", value_name: "1100 g" })
@@ -122,6 +124,32 @@ RSpec.describe Catalog::Publishing::Publisher do
     described_class.call(pub, client: client)
     expect(client.created.first[:variations].map { |v| v[:available_quantity] }).to eq([ 5, 1 ])
     expect(client.updates.last).to eq([ "MLB1001", { variations: [ { id: 22, available_quantity: 0 } ] } ])
+  end
+
+  it "variação recusada pelo ML não para as outras; Publicar de novo cria só a que faltou (16/12/2026)" do
+    pub.update!(data: pub.data.merge("listings" => [ pub.data["listings"].first ]))
+    def client.create_item(body)
+      if body[:attributes].any? { |a| a[:id] == "SELLER_SKU" && a[:value_name] == "SEC-127" } && !@deixou
+        @deixou = true
+        raise Ml::Client::Error.new(status: 400, path: "/items", body: { message: "Validation error", cause: [ { type: "error", code: "item.pictures.invalid", message: "bad picture" } ] }.to_json)
+      end
+      super
+    end
+    described_class.call(pub, client: client)
+    pub.reload
+    expect(client.created.size).to eq(1) # a 220V subiu mesmo com a 127V recusada
+    expect(pub.results.dig("a", "items", "v220", "id")).to be_present
+    expect(pub.results.dig("a", "items", "v127", "error")).to be_present
+    expect(pub.results.dig("a", "error")).to include("1 de 2 variações não subiu", "127V", "Publicar de novo")
+    described_class.call(pub, client: client)
+    expect(client.created.size).to eq(2)
+    expect(pub.reload.results.dig("a", "status")).to eq("publicado")
+  end
+
+  it "fotos sobem em JPEG ajustado para o ML (lado maior de 1200 px)" do
+    described_class.call(pub, client: client)
+    expect(Catalog::Images::Tools).to have_received(:for_ml).with("a").at_least(:once)
+    expect(client.uploads).to all(end_with(".jpg"))
   end
 
   it "modelo anterior: um item por anúncio com o array de variações" do
@@ -187,8 +215,8 @@ RSpec.describe Catalog::Publishing::Publisher do
     pub.update!(data: data.merge("photos" => { "v127" => { "order" => [ cover.id, own127.id ], "off" => [] },
                                                "v220" => { "order" => [ pending_photo.id, cover.id ], "off" => [] } }))
     described_class.call(pub, client: client)
-    expect(client.created[0][:pictures]).to eq([ { id: "PIC-foto-#{cover.id}.png" }, { id: "PIC-foto-#{own127.id}.jpg" } ])
-    expect(client.created[1][:pictures]).to eq([ { id: "PIC-foto-#{pending_photo.id}.png" }, { id: "PIC-foto-#{cover.id}.png" } ]) # escolhida pelo usuário
+    expect(client.created[0][:pictures]).to eq([ { id: "PIC-foto-#{cover.id}.jpg" }, { id: "PIC-foto-#{own127.id}.jpg" } ])
+    expect(client.created[1][:pictures]).to eq([ { id: "PIC-foto-#{pending_photo.id}.jpg" }, { id: "PIC-foto-#{cover.id}.jpg" } ]) # escolhida pelo usuário
 
     ctx = Catalog::Publishing::Context.new(product, pub.tap { |x| x.data["photos"] = { "v127" => { "order" => [], "off" => [ cover.id ] } } })
     expect(ctx.kept_for("v127")).to eq([ own127 ])

@@ -16,6 +16,23 @@ module Catalog
 
       module_function
 
+      # nome (ou código, ex.: BR39) de uma variação citado no título, quando o anúncio tem mais de uma variação
+      def variation_in_title(title, ctx)
+        return nil unless ctx.variations? && ctx.slots.size > 1 && title.present?
+
+        t = I18n.transliterate(title.downcase)
+        ctx.slots.each do |s|
+          name = s[:name].to_s
+          next if name.blank?
+
+          full = I18n.transliterate(name.downcase).squish
+          code = full.split(/\s+-\s+|\s+/).first.to_s
+          return name if t.include?(full)
+          return name if code.length >= 3 && code.match?(/\d/) && t.match?(/(?<![a-z0-9])#{Regexp.escape(code)}(?![a-z0-9])/)
+        end
+        nil
+      end
+
       def call(pub, ctx)
         pending = []
         warnings = []
@@ -65,6 +82,11 @@ module Catalog
             add.("anuncios", "#{n}: título igual ao do anúncio #{seen_titles[norm]} (o Mercado Livre inativa anúncios duplicados).")
           end
           seen_titles[norm] ||= i + 1
+          # 16/12/2026: título que cita uma variação (ex.: "Br39 - Rosado Quente", vindo de um anúncio de uma variação só)
+          # sai igual em todas as variações no Mercado Livre
+          if (cited = variation_in_title(title, ctx))
+            add.("anuncios", "#{n}: o título cita a variação #{cited}. Com várias variações, o Mercado Livre usa o mesmo título em todas; tire a variação do título.")
+          end
           add.("anuncios", "#{n}: informe o preço.") unless l["price"].to_f.positive?
           add.("anuncios", "#{n}: escolha o tipo de anúncio.") unless CatalogPublication::LISTING_TYPES.key?(l["type"].to_s)
 

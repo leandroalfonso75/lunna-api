@@ -841,10 +841,30 @@ def cmd_thumb(src, out, size="768"):
     bg.save(out, "JPEG", quality=85)
 
 
+def cmd_upscale(src, out, min_side="1200"):
+    """Foto para o Mercado Livre (16/12/2026): o ML recorta as margens brancas e recusa foto com menos de 500 px num
+    lado; foto pequena (ex.: 500 x 467 do ERP) é ampliada para o lado maior ter min_side px. Grande: só vira JPEG."""
+    img = Image.open(src)
+    img.load()
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGB", img.size, WHITE)
+        bg.paste(img, (0, 0), img)
+        img = bg
+    else:
+        img = img.convert("RGB")
+    target = int(min_side)
+    w, h = img.size
+    if max(w, h) < target:
+        k = target / float(max(w, h))
+        img = img.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+    img.save(out, "JPEG", quality=92)
+
+
 def cmd_palette(png):
     print(json.dumps(palette_of(load(png))))
 
 
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:]
-    {"render": cmd_render, "palette": cmd_palette, "thumb": cmd_thumb, "straighten": cmd_straighten}[cmd](*args)
+    {"render": cmd_render, "palette": cmd_palette, "thumb": cmd_thumb, "straighten": cmd_straighten, "upscale": cmd_upscale}[cmd](*args)

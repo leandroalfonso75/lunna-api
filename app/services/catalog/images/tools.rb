@@ -92,6 +92,15 @@ module Catalog
       end
 
       # miniatura JPG em fundo branco (para mandar o recorte à IA sem pesar)
+      # foto pronta para o Mercado Livre: JPEG, com o lado maior de pelo menos min_side px (ampliada se for pequena)
+      def for_ml(bytes, min_side = 1200)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "in"), bytes)
+          exec_script!(ART3, "upscale", File.join(dir, "in"), File.join(dir, "out.jpg"), min_side.to_s)
+          File.binread(File.join(dir, "out.jpg"))
+        end
+      end
+
       def thumb(png, size = 768)
         Dir.mktmpdir do |dir|
           File.binwrite(File.join(dir, "p.png"), png)

@@ -8,12 +8,15 @@
 module Catalog
   module Publishing
     class Publisher
+      class PartialError < StandardError; end
+
       PICTURES_KEY = "_pictures"
       MODEL_KEY = "_model"
 
-      def self.call(pub, client:) = new(pub, client).call
+      def self.call(pub, client:, tools: Catalog::Images::Tools) = new(pub, client, tools: tools).call
 
-      def initialize(pub, client)
+      def initialize(pub, client, tools: Catalog::Images::Tools)
+        @tools = tools
         @pub = pub
         @client = client
         @ctx = Context.new(pub.catalog_product, pub)
@@ -35,6 +38,8 @@ module Catalog
           begin
             publish_listing(listing, r, results)
             r.merge!("status" => "publicado", "finished_at" => Time.current.iso8601)
+          rescue PartialError => e
+            r.merge!("status" => "erro", "error" => e.message)
           rescue Ml::Client::Error => e
             r.merge!("status" => "erro", "error" => MlErrors.from_error(e))
           rescue StandardError => e
@@ -67,11 +72,36 @@ module Catalog
       def publish_listing(listing, r, results)
         up = results[MODEL_KEY] == "user_products"
         pictures = ->(slot_key) { @ctx.photos_for(slot_key).map { |a| { id: picture_id(a, results) } } }
+        failed = []
         MlPayload.bodies(@pub, @ctx, listing, user_products: up, pictures: pictures).each do |entry|
           key = entry[:slot] || "anuncio"
           item = (r["items"][key] ||= {})
           next if item["id"].present?
 
+          # 16/12/2026: uma variação recusada não para as outras; o erro fica nela e o "Publicar" de novo cria só as que faltam
+          begin
+            publish_entry(entry, listing, item, results)
+            item.delete("error")
+          rescue Ml::Client::Error => e
+            item["error"] = MlErrors.from_error(e)
+            item.delete("creating_at") if item["id"].blank? && e.status.to_i.between?(400, 499) # recusado: nada foi criado
+            failed << [ (@ctx.slots.find { |s| s[:key] == entry[:slot] }&.dig(:name) || "anúncio"), item["error"] ]
+            save(results)
+          end
+        end
+        return if failed.empty?
+
+        total = r["items"].size
+        # nada subiu: o erro do ML como sempre; parte subiu: quais faltaram
+        raise PartialError, failed.first[1] if r["items"].values.none? { |it| it["id"].present? }
+
+        raise PartialError, "#{failed.size} de #{total} variações #{failed.size == 1 ? 'não subiu' : 'não subiram'}: " +
+                            failed.first(3).map { |n, e| "#{n} (#{e})" }.join("; ") + (failed.size > 3 ? "; e outras" : "") +
+                            ". As que subiram ficaram no Mercado Livre; corrija e clique em Publicar de novo para criar só as que faltam."
+      end
+
+      def publish_entry(entry, listing, item, results)
+        begin
           if item["creating_at"].present? && (found = recover(entry, listing, item["creating_at"]))
             item.merge!(found)
           else
@@ -197,8 +227,15 @@ module Catalog
       def picture_id(asset, results)
         cache = (results[PICTURES_KEY] ||= {})
         cache[asset.id.to_s] ||= begin
-          ext = asset.mime.to_s.split("/").last.sub("jpeg", "jpg")
-          @client.upload_picture(asset.data, filename: "foto-#{asset.id}.#{ext}", mime: asset.mime)["id"]
+          # 16/12/2026: o ML recusou fotos de 500 px (ele recorta as margens brancas e a foto fica menor que o mínimo);
+          # toda foto sobe em JPEG com o lado maior de 1200 px ou mais
+          bytes, mime, ext = begin
+            [ @tools.for_ml(asset.data), "image/jpeg", "jpg" ]
+          rescue StandardError => e
+            Rails.logger.warn("[publicar] foto #{asset.id} sem ajuste (#{e.class}): vai a original")
+            [ asset.data, asset.mime, asset.mime.to_s.split("/").last.sub("jpeg", "jpg") ]
+          end
+          @client.upload_picture(bytes, filename: "foto-#{asset.id}.#{ext}", mime: mime)["id"]
         end
       end
 

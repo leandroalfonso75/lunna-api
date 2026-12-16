@@ -177,7 +177,7 @@ module Catalog
         data = Prefill.call(product, ctx)
         data["account_id"] = @target.id
         listing = data["listings"].first
-        listing["title"] = item["title"].to_s.squish.first(120)
+        listing["title"] = title_without_variation(item["title"].to_s.squish, product).first(120)
         listing["price"] = item["price"]&.to_f&.round(2)
         listing["type"] = LISTING_TYPES.fetch(item["listing_type_id"].to_s, "classico")
         data["description"] = description_of(item).presence || data["description"]
@@ -210,6 +210,22 @@ module Catalog
         pub.update!(data: pub.data.merge("category" => cat)) if cat["listing_allowed"]
       rescue StandardError => e
         @warnings << "A categoria do anúncio não pôde ser carregada (#{e.class.name.demodulize}); escolha no Anunciar."
+      end
+
+      # anúncio de uma variação só (ex.: "... Br39 - Rosado Quente") virando anúncio com todas: tira a variação do título
+      def title_without_variation(title, product)
+        return title if product.variations.size < 2
+
+        product.variations.each do |v|
+          name = Array(v["attrs"].to_h.values).join(" / ")
+          [ name, name.split(/\s+-\s+/).first ].compact_blank.uniq.each do |part|
+            next if part.length < 3
+
+            stripped = title.gsub(/(?<![[:alnum:]])#{Regexp.escape(part)}(?![[:alnum:]])/i, " ").squish.sub(/[\s\-–]+\z/, "")
+            return stripped if stripped != title && stripped.length >= 10
+          end
+        end
+        title
       end
 
       def warranty_of(item)
