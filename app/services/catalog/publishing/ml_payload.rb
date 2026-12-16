@@ -82,7 +82,25 @@ module Catalog
         list << { id: "SELLER_SKU", value_name: slot[:sku].to_s } if slot[:sku].present?
         list += variation_attributes(pub, ctx, slot)
         taken = list.map { |a| a[:id] }
-        list + per_variation(pub, slot).reject { |a| taken.include?(a[:id]) }
+        list = list + per_variation(pub, slot).reject { |a| taken.include?(a[:id]) }
+        own_variation_values(list, ctx, slot)
+      end
+
+      # 16/12/2026: um atributo comum com o valor de UMA variação (ex.: FOUNDATION_TONE = "BR39 - Rosado Quente", copiado
+      # de um anúncio de uma variação só) ia igual para todas — e o ML pôs "Br39 - Rosado Quente" no título de todas.
+      # Valor que é o de uma variação do produto vira o desta variação.
+      def own_variation_values(list, ctx, slot)
+        return list if slot[:key] == CatalogPublication::SIMPLE_SLOT || ctx.slots.size < 2
+
+        norm = ->(v) { I18n.transliterate(v.to_s.downcase).gsub(/[^a-z0-9]/, "") }
+        names = ctx.slots.to_h { |s| [ norm.(s[:name]), s ] }.reject { |k, _| k.blank? }
+        mine = slot[:name].to_s
+        list.map do |a|
+          other = names[norm.(a[:value_name])]
+          next a unless other && other[:key] != slot[:key] && a[:id] != "SELLER_SKU"
+
+          a.except(:value_id).merge(value_name: mine)
+        end
       end
 
       # atributos iguais em todas as variações: marca, modelo, condição, embalagem, ficha técnica e os do usuário

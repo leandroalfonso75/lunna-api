@@ -181,8 +181,10 @@ module Catalog
         listing["price"] = item["price"]&.to_f&.round(2)
         listing["type"] = LISTING_TYPES.fetch(item["listing_type_id"].to_s, "classico")
         data["description"] = description_of(item).presence || data["description"]
+        own_names = product.variations.size > 1 ? CatalogPublication.slots(product).map { |s| s[:name].to_s.downcase.squish } : []
         data["ml_attributes"] = Array(item["attributes"]).each_with_object({}) do |a, h|
           next if SKIP_ATTRS.include?(a["id"]) || (a["value_id"].blank? && a["value_name"].blank?)
+          next if own_names.include?(a["value_name"].to_s.downcase.squish) # valor de uma variação só (ex.: o tom BR39): vai o de cada variação
 
           h[a["id"]] = { "value_id" => a["value_id"], "value_name" => a["value_name"], "source" => "usuario", "origin" => "anúncio #{@item_id}" }
         end
