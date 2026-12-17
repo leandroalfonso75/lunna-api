@@ -37,8 +37,8 @@ Na pasta `lunna-api`:
    ```bash
    ./cd/prod/status.sh
    ```
-2. **Escolher a versão.** Some 1 à última: correção pequena `0.2.0 -> 0.2.1`; funcionalidade nova
-   `0.2.1 -> 0.3.0`. Cada versão só pode ser usada uma vez.
+2. **Escolher a versão.** Some 1 ao último número da última versão, sempre (`0.11.2 -> 0.11.3`), também
+   para funcionalidade nova (decisão do dono em 17/12/2026). Cada versão só pode ser usada uma vez.
 3. **Rodar:**
    ```bash
    VERSION=0.2.1 ./cd/prod/deploy.sh

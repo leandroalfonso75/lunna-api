@@ -144,6 +144,8 @@ module Painel
       ads = ads_context(orders, items)
       billed = billed_shipping(orders)
       @coupons = coupons(orders)
+      # nota fiscal emitida no ERP a partir da venda (17/12/2026)
+      @erp_invoices = Olist::SaleInvoice.summaries(@company, orders.map(&:order_id))
 
       orders.map do |order|
         row(order, items[order.order_id] || [], olist, manual, thumbs, groups[order.shipping_id], ads, billed[order.shipping_id])
@@ -290,6 +292,7 @@ module Painel
         total_amount: order.total_amount&.to_f, paid_amount: order.paid_amount&.to_f,
         shipping: shipping(order, shipment, share, group, order.order_id),
         issue: SaleIssues.for(order),
+        erp_invoice: @erp_invoices&.dig(order.order_id),
         economics: economics(order, lines, shipment, olist, manual, share, ads)
       }
     end

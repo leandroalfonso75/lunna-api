@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -258,6 +258,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_010000) do
     t.boolean "promo_renew_own_discount", default: true, null: false
     t.decimal "promo_max_discount_pct", precision: 5, scale: 2
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
+  end
+
+  create_table "erp_invoices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "ml_account_id", null: false
+    t.uuid "user_id"
+    t.bigint "order_id", null: false
+    t.string "status", default: "processando", null: false
+    t.string "value_mode", default: "venda", null: false
+    t.decimal "amount", precision: 12, scale: 2
+    t.jsonb "items", default: [], null: false
+    t.bigint "nature_id"
+    t.string "nature_name"
+    t.bigint "erp_order_id"
+    t.string "erp_order_number"
+    t.bigint "invoice_id"
+    t.integer "number"
+    t.integer "serie"
+    t.string "access_key"
+    t.string "sefaz_status"
+    t.string "link"
+    t.text "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_erp_invoices_on_company_id"
+    t.index ["ml_account_id", "order_id"], name: "index_erp_invoices_on_ml_account_id_and_order_id"
+    t.index ["ml_account_id"], name: "index_erp_invoices_on_ml_account_id"
+    t.index ["user_id"], name: "index_erp_invoices_on_user_id"
   end
 
   create_table "finance_entries", force: :cascade do |t|
@@ -1309,7 +1337,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_010000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
@@ -1581,6 +1609,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_010000) do
   add_foreign_key "catalog_publications", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "catalog_publications", "users", column: "published_by_id", on_delete: :nullify
   add_foreign_key "companies", "users", column: "owner_user_id", on_delete: :nullify
+  add_foreign_key "erp_invoices", "companies"
+  add_foreign_key "erp_invoices", "ml_accounts"
+  add_foreign_key "erp_invoices", "users"
   add_foreign_key "finance_entries", "ml_accounts", on_delete: :cascade
   add_foreign_key "finance_entries", "users", on_delete: :nullify
   add_foreign_key "fixed_expenses", "companies", on_delete: :cascade
