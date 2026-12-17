@@ -21,6 +21,7 @@ module Permissions
     "promocoes" => "Promoções",
     "curva_abc" => "Curva ABC",
     "financeiro" => "Financeiro",
+    "calculadora" => "Calculadora de Preços",
     "radar" => "Radar Mercado Livre"
   }.freeze
 
@@ -50,6 +51,7 @@ module Permissions
     "radar_searches" => %w[radar],
     "sales" => %w[vendas],
     "erp_invoices" => %w[vendas],
+    "price_calculator" => %w[calculadora],
     "stock" => %w[estoque],
     "full_plans" => %w[estoque anuncios] # "Montar envio Full" (só leitura; POST por levar a lista de anúncios)
   }.freeze
@@ -62,7 +64,7 @@ module Permissions
 
   # Pedidos que só pedem ao ML/ERP a atualização de um registro (já eram liberados a membros): bastam "view".
   # Todo o resto que altera algo, inclusive pedir sugestão à IA (gasta crédito), exige "edit".
-  VIEW_WRITES = { "claims" => %w[refresh], "olist" => %w[sync], "full_plans" => %w[create sheet search] }.freeze
+  VIEW_WRITES = { "claims" => %w[refresh], "olist" => %w[sync], "full_plans" => %w[create sheet search], "price_calculator" => %w[quote] }.freeze
 
   def self.full = SECTIONS.keys.index_with { "edit" }.merge("vendas_cpf" => true)
 
