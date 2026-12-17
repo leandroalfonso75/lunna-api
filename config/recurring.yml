@@ -12,6 +12,14 @@ production: &default
   olist_refresh:
     class: Olist::RefreshAllJob
     schedule: every 6 hours
+  # Shopee (17/12/2026): renova os tokens (o de acesso dura ~4 h) e relê os anúncios
+  shopee_refresh:
+    class: Shopee::RefreshAllJob
+    schedule: every hour
+  shopee_items:
+    class: Shopee::RefreshAllJob
+    args: [ "items" ]
+    schedule: every 6 hours
   cleanup:
     class: CleanupJob
     schedule: every day at 4am

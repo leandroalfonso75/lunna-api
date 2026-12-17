@@ -37,7 +37,11 @@ module Painel
             tax_pct: s.tax_pct.to_f, fixed_expenses_pct: s.fixed_expenses_pct.to_f,
             min_margin_pct: s.min_margin_pct&.to_f, max_margin_pct: s.max_margin_pct&.to_f }
         end,
-        other_channels: OTHER_CHANNELS,
+        # Shopee conectada (17/12/2026): aparece como conectada; a comissão da Shopee entra na próxima etapa
+        other_channels: OTHER_CHANNELS.map do |c|
+          shops = c[:key] == "shopee" ? @company.shopee_shops.where(status: "active").map(&:label) : []
+          c.merge(connected: shops.any?, shops: shops)
+        end,
         listing_types: LISTING_TYPES.map { |k, v| { value: k, label: v } }
       }
     end

@@ -30,6 +30,11 @@ RSpec.describe "/api/price_calculator", type: :request do
 
     expect(json["channels"].first).to include("nickname" => "LOJA_A", "tax_pct" => 10.0, "fixed_expenses_pct" => 5.0, "min_margin_pct" => 15.0)
     expect(json["other_channels"].map { |c| c["label"] }).to include("Shopee", "Amazon")
+    expect(json["other_channels"].find { |c| c["key"] == "shopee" }).to include("connected" => false)
+
+    company.shopee_shops.create!(shop_id: 5, shop_name: "Loja SP", access_token: "t", refresh_token: "r")
+    get "/api/price_calculator/context", headers: auth_headers(admin)
+    expect(json["other_channels"].find { |c| c["key"] == "shopee" }).to include("connected" => true, "shops" => [ "Loja SP" ])
   end
 
   it "preço sugerido fecha a margem desejada depois de Ads, mesmo atravessando a faixa de R$ 79" do

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1312,6 +1312,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.string "updated_by_email"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "shopee_partner_id"
+    t.text "shopee_partner_key"
+    t.string "shopee_env", default: "sandbox", null: false
   end
 
   create_table "question_templates", force: :cascade do |t|
@@ -1368,6 +1371,54 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
     t.datetime "updated_at", null: false
     t.index ["token_digest"], name: "index_sessions_on_token_digest", unique: true
     t.index ["user_id"], name: "index_sessions_on_user_id"
+  end
+
+  create_table "shopee_items", id: false, force: :cascade do |t|
+    t.uuid "shopee_shop_id", null: false
+    t.bigint "item_id", null: false
+    t.string "name"
+    t.string "sku"
+    t.string "status"
+    t.decimal "price", precision: 12, scale: 2
+    t.decimal "original_price", precision: 12, scale: 2
+    t.integer "stock"
+    t.integer "category_id"
+    t.string "image_url"
+    t.boolean "has_model", default: false, null: false
+    t.datetime "updated_at_shopee"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["shopee_shop_id", "item_id"], name: "index_shopee_items_on_shopee_shop_id_and_item_id", unique: true
+    t.index ["shopee_shop_id"], name: "index_shopee_items_on_shopee_shop_id"
+  end
+
+  create_table "shopee_oauth_states", primary_key: "state", id: :string, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "user_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["company_id"], name: "index_shopee_oauth_states_on_company_id"
+    t.index ["user_id"], name: "index_shopee_oauth_states_on_user_id"
+  end
+
+  create_table "shopee_shops", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "connected_by_user_id"
+    t.bigint "shop_id", null: false
+    t.string "shop_name"
+    t.string "region"
+    t.string "env", default: "sandbox", null: false
+    t.string "status", default: "active", null: false
+    t.text "access_token"
+    t.text "refresh_token"
+    t.datetime "expires_at"
+    t.datetime "refresh_expires_at"
+    t.datetime "items_synced_at"
+    t.string "last_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id", "shop_id"], name: "index_shopee_shops_on_company_id_and_shop_id", unique: true
+    t.index ["company_id"], name: "index_shopee_shops_on_company_id"
+    t.index ["connected_by_user_id"], name: "index_shopee_shops_on_connected_by_user_id"
   end
 
   create_table "solid_cache_entries", force: :cascade do |t|
@@ -1678,6 +1729,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_010000) do
   add_foreign_key "radar_searches", "companies", on_delete: :cascade
   add_foreign_key "radar_searches", "users", on_delete: :nullify
   add_foreign_key "sessions", "users", on_delete: :cascade
+  add_foreign_key "shopee_items", "shopee_shops", on_delete: :cascade
+  add_foreign_key "shopee_oauth_states", "companies"
+  add_foreign_key "shopee_oauth_states", "users"
+  add_foreign_key "shopee_shops", "companies"
+  add_foreign_key "shopee_shops", "users", column: "connected_by_user_id"
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade
   add_foreign_key "solid_queue_batch_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
