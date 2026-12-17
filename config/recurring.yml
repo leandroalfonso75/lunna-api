@@ -13,6 +13,10 @@ production: &default
     class: Olist::RefreshAllJob
     schedule: every 6 hours
   # Shopee (17/12/2026): renova os tokens (o de acesso dura ~4 h) e relê os anúncios
+  # Estoque do Lunna no anúncio do ML (17/12/2026): conferência que corrige diferenças nas contas com a opção ligada
+  stock_ml_sync:
+    class: Stock::MlSyncJob
+    schedule: every 30 minutes
   shopee_refresh:
     class: Shopee::RefreshAllJob
     schedule: every hour

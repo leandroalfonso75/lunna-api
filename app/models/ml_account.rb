@@ -1,5 +1,6 @@
 class MlAccount < ApplicationRecord
   has_many :ml_full_replenishments, dependent: :delete_all
+  has_many :ml_stock_syncs, dependent: :delete_all
   STATUSES = %w[active reauth_required].freeze
 
   belongs_to :company

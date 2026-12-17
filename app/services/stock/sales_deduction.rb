@@ -58,6 +58,33 @@ module Stock
       touched.size
     end
 
+    # [[produto, variação, quantidade]] do SKU vendido; kits viram os componentes
+    def parts(sku, qty, depth = 0)
+      return [] if sku.blank? || depth > 3
+
+      product = lunna_products.find { |p| p.sku == sku }
+      if product
+        return components(product.kit_components, qty, depth) if product.kind == "kit" && !product.kit_with_variations
+
+        return product.variations.any? ? [] : [ [ product, nil, qty ] ]
+      end
+      lunna_products.each do |p|
+        v = p.variations.find { |x| x["sku"] == sku }
+        next unless v
+        return components(Array(v["components"]) + Array(p.common_components), qty, depth) if v["kit"]
+
+        return [ [ p, v["key"], qty ] ]
+      end
+      Rails.logger.info("[estoque Lunna] SKU #{sku} vendido não é produto do Lunna; sem baixa")
+      []
+    end
+
+    def components(list, qty, depth)
+      Array(list).flat_map { |c| parts(c["sku"], qty * c["quantity"].to_f, depth + 1) }
+    end
+
+    def lunna_products = @lunna_products ||= @company.catalog_products.where(source: "lunna").to_a
+
     private
 
     def sale!(order, product, key, qty, ref, ledger)
@@ -86,31 +113,5 @@ module Stock
       false
     end
 
-    # [[produto, variação, quantidade]] do SKU vendido; kits viram os componentes
-    def parts(sku, qty, depth = 0)
-      return [] if sku.blank? || depth > 3
-
-      product = lunna_products.find { |p| p.sku == sku }
-      if product
-        return components(product.kit_components, qty, depth) if product.kind == "kit" && !product.kit_with_variations
-
-        return product.variations.any? ? [] : [ [ product, nil, qty ] ]
-      end
-      lunna_products.each do |p|
-        v = p.variations.find { |x| x["sku"] == sku }
-        next unless v
-        return components(Array(v["components"]) + Array(p.common_components), qty, depth) if v["kit"]
-
-        return [ [ p, v["key"], qty ] ]
-      end
-      Rails.logger.info("[estoque Lunna] SKU #{sku} vendido não é produto do Lunna; sem baixa")
-      []
-    end
-
-    def components(list, qty, depth)
-      Array(list).flat_map { |c| parts(c["sku"], qty * c["quantity"].to_f, depth + 1) }
-    end
-
-    def lunna_products = @lunna_products ||= @company.catalog_products.where(source: "lunna").to_a
   end
 end
