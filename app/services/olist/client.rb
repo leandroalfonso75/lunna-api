@@ -124,6 +124,19 @@ module Olist
     # Edição da ficha (28/11/2026). PUT /produtos/{id}: o objeto inteiro (quem chama relê o produto antes e só troca o
     # que mudou). PUT /produtos/{id}/variacoes/{idVariacao}. PUT /produtos/{id}/kit: [{ produto: { id }, quantidade }].
     def update_product(id, body) = write(:put, "/produtos/#{Integer(id)}", body)
+
+    # --- nota fiscal a partir da venda (17/12/2026): a API só gera nota a partir de um pedido ---
+    def orders(params = {}) = get("/pedidos", params)
+    def order(id) = get("/pedidos/#{Integer(id)}")
+    def contacts(params = {}) = get("/contatos", params)
+    def create_contact(body) = write(:post, "/contatos", body)
+    def create_order(body) = write(:post, "/pedidos", body)
+    def generate_invoice(order_id, model: 55) = write(:post, "/pedidos/#{Integer(order_id)}/gerar-nota-fiscal", { modelo: model })
+    def authorize_invoice(invoice_id) = write(:post, "/notas/#{Integer(invoice_id)}/emitir", { enviarEmail: false })
+    def invoice_link(invoice_id) = get("/notas/#{Integer(invoice_id)}/link")
+    def add_order_markers(order_id, names) = write(:post, "/pedidos/#{Integer(order_id)}/marcadores", names.map { |n| { descricao: n } })
+    # situação do pedido: 5 = Enviada (ver AtualizarSituacaoPedidoModelRequest)
+    def update_order_status(order_id, status) = write(:put, "/pedidos/#{Integer(order_id)}/situacao", { situacao: status })
     # Cria o produto no Olist (exportação do produto criado no Lunna, 11/12/2026): POST /produtos com o mesmo formato do GET.
     def create_product(body) = write(:post, "/produtos", body)
     def update_variation(id, variation_id, body) = write(:put, "/produtos/#{Integer(id)}/variacoes/#{Integer(variation_id)}", body)

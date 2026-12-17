@@ -203,6 +203,8 @@ Rails.application.routes.draw do
     post "promotions/items/:item_id/leave", to: "promotions#leave"
     post "promotions/items/:item_id/cost_resolved", to: "promotions#cost_resolved"
     post "promotions/items/:item_id/no_promo_apply", to: "promotions#no_promo_apply"
+    post "sales/erp_invoices/preview", to: "erp_invoices#preview"
+    post "sales/erp_invoices", to: "erp_invoices#create"
     post "promotions/apply_best", to: "promotions#apply_best"
     get "promotions/actions", to: "promotions#actions"
     get "promotions/overview", to: "promotions#overview"

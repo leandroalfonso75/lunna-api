@@ -49,6 +49,7 @@ module Permissions
     "radar_collections" => %w[radar],
     "radar_searches" => %w[radar],
     "sales" => %w[vendas],
+    "erp_invoices" => %w[vendas],
     "stock" => %w[estoque],
     "full_plans" => %w[estoque anuncios] # "Montar envio Full" (só leitura; POST por levar a lista de anúncios)
   }.freeze
