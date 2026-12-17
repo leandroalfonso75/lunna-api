@@ -52,6 +52,7 @@ module Permissions
     "sales" => %w[vendas],
     "erp_invoices" => %w[vendas],
     "price_calculator" => %w[calculadora],
+    "stock_syncs" => %w[estoque anuncios],
     "stock" => %w[estoque],
     "full_plans" => %w[estoque anuncios] # "Montar envio Full" (só leitura; POST por levar a lista de anúncios)
   }.freeze

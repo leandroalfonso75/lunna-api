@@ -37,6 +37,8 @@ module Stock
       movements = Stock::Ledger.movements(@product, key, ledger).to_a
       fifo = Stock::Fifo.call(movements)
       movements.each { |m| m.update_column(:balance_after, m.balance_after) if m.balance_after_changed? }
+      # estoque do Lunna no anúncio do ML (17/12/2026): as contas com a opção ligada recebem o saldo novo
+      Stock::MlSyncJob.set(wait: 30.seconds).perform_later(@product.company_id, "mudança no estoque")
       return fifo unless ledger.nil? # razão de uma conta: o saldo fica no razão (cada conta cuida do seu)
 
       if key
