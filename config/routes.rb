@@ -8,6 +8,7 @@ Rails.application.routes.draw do
     delete "sign_out", to: "sessions#destroy"
     get "ml/callback", to: "ml_callbacks#show"
     get "olist/callback", to: "olist_callbacks#show"
+    get "shopee/callback", to: "shopee_callbacks#show"
   end
 
   namespace :webhooks do
@@ -29,11 +30,19 @@ Rails.application.routes.draw do
       get "plan", to: "plans#show"
       patch "plan", to: "plans#update"
       get "ai", to: "ai#show"
+      get "shopee", to: "shopee#show"
+      patch "shopee", to: "shopee#update"
       patch "ai", to: "ai#update"
     end
     resource :company, only: [ :show, :update, :destroy ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]
 
+    resources :shopee_shops, only: [ :index, :destroy ] do
+      post :authorize, on: :collection
+      post :connect, on: :collection
+      post :sync, on: :member
+      get :items, on: :member
+    end
     resources :ml_accounts, only: [ :index, :destroy, :update ] do
       post :authorize, on: :collection
       post :connect, on: :collection

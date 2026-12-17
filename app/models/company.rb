@@ -7,6 +7,7 @@ class Company < ApplicationRecord
   has_one :subscription, dependent: :destroy
   belongs_to :owner, class_name: "User", foreign_key: :owner_user_id, optional: true
   has_many :ml_accounts
+  has_many :shopee_shops, dependent: :destroy
   has_many :ml_costs
   has_many :fixed_expenses, dependent: :delete_all
   has_many :question_templates, dependent: :delete_all
