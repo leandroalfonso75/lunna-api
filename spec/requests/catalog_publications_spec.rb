@@ -225,7 +225,8 @@ RSpec.describe "/api/catalog_publications", type: :request do
     # o curto (47) é completado com termos confirmados até a faixa de 55 a 60
     expect(json["titles"]).to eq("b" => "Secador Turbo Marca X T100 2000W Secagem Rápida Cabelos", "c" => "Secador de Cabelo Potente Marca X T100 2000W com Difusor")
     expect(json["titles"].values.map(&:size)).to all(be_between(55, 60))
-    expect(json["rejected"].map { |r| r["reason"] }).to include(a_string_matching(/caracteres/), "cita o valor de uma variação")
+    expect(json["rejected"].map { |r| r["reason"] }).to include(a_string_matching(/caracteres/))
+    expect(json["titles"].values.join).not_to include("220V") # valor de uma variação: tirado pelo código
     expect(json["warnings"]).to be_empty
     gens = CatalogImageGeneration.where(company: company, purpose: "titulo")
     expect(gens.count).to eq(2)

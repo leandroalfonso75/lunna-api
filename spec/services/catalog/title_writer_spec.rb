@@ -46,8 +46,8 @@ RSpec.describe Catalog::TitleWriter do
 
   it "só aceita título de 55 a 60 caracteres: completa o curto, recusa o resto e pede de novo" do
     ai = chat(
-      { "palavras_chave" => [ 1, 2, 99 ], "outras_marcas" => [], "complementos" => [ "Maquiagem", "Facial", "Fosco", "Pele" ],
-        "titulos" => [ "Pó Compacto Translúcido Boca Rosa 9g Acabamento", "Pó Compacto Boca Rosa Jujuba 9g Efeito Matte Aveludado Pele", "Pó Compacto" ] },
+      { "palavras_chave" => [ 1, 2, 99 ], "outras_marcas" => [], "complementos" => [ "Tom Cocada", "Maquiagem", "Facial", "Fosco", "Pele" ],
+        "titulos" => [ "Pó Compacto Translúcido Boca Rosa 9g Acabamento", "Pó Compacto Boca Rosa Jujuba 9g Efeito Matte Aveludado Pele", "Pó Compacto" ], "x" => 0 },
       { "titulos" => [ "Boca Rosa Pó Translúcido Compacto 9g Maquiagem Pele Fosco", "Pó Facial Compacto Translúcido Boca Rosa Controle Brilho 9g",
                        "Maquiagem Boca Rosa Pó Compacto Translúcido Selador Pele 9g" ] }
     )
@@ -56,8 +56,8 @@ RSpec.describe Catalog::TitleWriter do
     expect(result[:titles].size).to eq(4)
     expect(result[:titles].map(&:size)).to all(be_between(55, 60))
     expect(result[:titles].first).to start_with("Pó Compacto Translúcido Boca Rosa 9g Acabamento ")
-    expect(result[:titles].join).not_to include("Jujuba") # valor de uma variação
-    expect(ai.asked.last.last).to include("11 caracteres, precisa ter de 55 a 60", "cita o valor de uma variação")
+    expect(result[:titles].join).not_to match(/Jujuba|Cocada/) # tira a variação e completa de novo
+    expect(result[:titles].second).to start_with("Pó Compacto Boca Rosa 9g Efeito Matte Aveludado Pele ")
   end
 
   it "palavras-chave são só buscas da lista, sem outras marcas, na ordem de relevância" do
@@ -83,6 +83,7 @@ RSpec.describe Catalog::TitleWriter do
     w = described_class.new(product, [], nil, nil, nil)
     expect(w.tidy_case("PÓ COMPACTO TRANSLÚCIDO BOCA ROSA 9G COM ACABAMENTO FOSCO")).to eq("Pó Compacto Translúcido Boca Rosa 9g com Acabamento Fosco")
     expect(w.tidy_case("Pó Compacto 9g")).to eq("Pó Compacto 9g")
+    expect(described_class.complete("Pó Compacto Translúcido Boca Rosa 9g Média", [ "acabamento fosco" ])).to eq("Pó Compacto Translúcido Boca Rosa 9g Média Acabamento Fosco")
     expect(w.reject_reason("Pó Translúcido Boca Rosa 9g Pó Facial Compacto Maquiagem")).to eq("palavra repetida")
   end
 

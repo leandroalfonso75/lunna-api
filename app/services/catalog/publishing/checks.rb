@@ -20,17 +20,7 @@ module Catalog
       def variation_in_title(title, ctx)
         return nil unless ctx.variations? && ctx.slots.size > 1 && title.present?
 
-        t = I18n.transliterate(title.downcase)
-        ctx.slots.each do |s|
-          name = s[:name].to_s
-          next if name.blank?
-
-          full = I18n.transliterate(name.downcase).squish
-          code = full.split(/\s+-\s+|\s+/).first.to_s
-          return name if t.include?(full)
-          return name if code.length >= 3 && code.match?(/\d/) && t.match?(/(?<![a-z0-9])#{Regexp.escape(code)}(?![a-z0-9])/)
-        end
-        nil
+        Catalog::TitleVariation.cited(title, ctx.slots.map { |s| s[:name] }.compact_blank, brand: ctx.product.brand, line: ctx.product.line)
       end
 
       def call(pub, ctx)

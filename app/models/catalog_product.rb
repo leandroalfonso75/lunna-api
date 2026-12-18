@@ -64,7 +64,8 @@ class CatalogProduct < ApplicationRecord
       Array(pub.data.to_h["listings"]).select { |l| pub.results.to_h.dig(l["key"], "status") == "publicado" }
                                        .map { |l| l["title"].to_s.squish.downcase }
     end.to_set
-    Array(titles).reject { |t| used.include?(t.to_s.squish.downcase) }
+    # título que cita uma variação (sugestões de antes de 18/12/2026) não preenche anúncio: ele vende todas
+    Array(titles).reject { |t| used.include?(t.to_s.squish.downcase) || Catalog::TitleVariation.in_product(self, t) }
   end
 
   def components_for(variation)

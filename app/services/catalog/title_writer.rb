@@ -32,10 +32,11 @@ module Catalog
          - comece pelas buscas mais relevantes que servem para o produto e junte as palavras delas sem repetir nenhuma;
          - depois complete com marca e características confirmadas que o comprador também busca;
          - diferentes entre si na ordem das palavras e no foco; só fatos dos dados do produto, nada inventado;
+         - sem o nome de nenhuma variação (cor, tom, tamanho...): o anúncio é um só e vende todas;
          - sem marca de outra empresa, sem preço, frete, promoção, símbolos ou palavra cortada; escreva com Iniciais Maiúsculas;
          - não termine com preposição.
       3. "complementos": até 12 palavras ou expressões curtas (3 a 14 caracteres), confirmadas nos dados do produto, que
-         poderiam completar um título curto, das mais para as menos buscadas.
+         poderiam completar um título curto, das mais para as menos buscadas, sem nome de variação.
       Responda só JSON: {"palavras_chave": [1, 2], "outras_marcas": [3], "titulos": ["", ""], "complementos": ["", ""]}
     TXT
 
@@ -62,10 +63,9 @@ module Catalog
         Array(data["titulos"]).each do |raw|
           break if titles.size >= COUNT
 
-          text = tidy_case(raw.to_s.squish.delete_suffix("."))
-          fixed = self.class.complete(text, extras)
+          fixed = prepare(raw, extras)
           reason = reject_reason(fixed, titles)
-          reason ? refused << "#{text} (#{reason})" : titles << fixed
+          reason ? refused << "#{fixed} (#{reason})" : titles << fixed
         end
         break if titles.size >= COUNT
       end
@@ -79,6 +79,8 @@ module Catalog
       return text if text.blank? || text.size >= min
 
       words = ->(t) { (SearchTerms.norm(t).split - SearchTerms::STOP).map { |w| w.size > 3 ? w.delete_suffix("s") : w } } # singular e plural contam como a mesma
+      # o complemento entra com a mesma grafia do título (Iniciais Maiúsculas)
+      extras = extras.map { |x| x.split.map { |w| DANGLING.include?(w) || w.match?(/\d/) ? w : w[0].upcase + w[1..] }.join(" ") }
       free = extras.select { |x| (words.(x) & words.(text)).empty? }.first(12)
       (1..3).each do |n|
         options = free.combination(n).select { |c| c.flat_map(&words).tally.values.all? { |v| v == 1 } }
@@ -117,17 +119,13 @@ module Catalog
       end.join(" ")
     end
 
-    def cites_variation?(text) = variation_values.any? { |v| " #{norm(text)} ".include?(" #{v} ") }
+    # o título vale para o produto todo: não fixa o valor de uma variação (Catalog::TitleVariation)
+    def cites_variation?(text) = TitleVariation.in_product(@product, text).present?
 
-    # o título vale para o produto todo: com mais de uma variação, não fixa o valor de uma delas (o ML mostra a variação).
-    # Valor que faz parte do nome ou da marca (ex.: marca "Boca Rosa" e cor "Rosa") não conta.
-    def variation_values
-      @variation_values ||= if @product.variations.size > 1
-        base = " #{norm([ @product.brand, @product.line ].compact.join(' '))} "
-        @product.variations.flat_map { |v| v["attrs"].to_h.values }.map { |v| norm(v) }.compact_blank.uniq.reject { |v| base.include?(" #{v} ") }
-      else
-        []
-      end
+    # título pronto para conferir: maiúsculas certas, sem variação e completado até a faixa
+    def prepare(raw, extras, min: MIN, max: MAX)
+      text = TitleVariation.strip(@product, tidy_case(raw.to_s.squish.delete_suffix(".")))
+      self.class.complete(text, extras.reject { |x| cites_variation?(x) }, min: min, max: max)
     end
 
     private
@@ -162,7 +160,8 @@ module Catalog
       lines = [ "PRODUTO: #{p.name}", "Marca: #{p.brand.presence || '—'} · Linha: #{p.line.presence || '—'} · Modelo: #{p.model.to_s.first(80).presence || '—'}",
                 "Categoria: #{p.category.presence || '—'}" ]
       lines << "Formato de venda: #{p.sale_format}" if p.sale_format != "unidade"
-      lines << "Variações (#{p.variation_axes.join(', ')}), não citar no título: #{variation_values.join(', ')}" if variation_values.any?
+      names = TitleVariation.names_of(p).compact_blank.uniq
+      lines << "Variações (#{p.variation_axes.join(', ')}), NUNCA citar no título (podem ser palavra-chave): #{names.join(', ')}" if names.any?
       sheet = Array(p.technical_sheet).filter_map { |r| "#{r['name']}: #{r['value']}" if r["value"].present? }
       lines << "Ficha técnica: #{sheet.join('; ').first(2000)}" if sheet.any?
       lines << "Descrição: #{p.description.to_s.squish.first(2000)}" if p.description.present?

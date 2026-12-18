@@ -77,9 +77,9 @@ module Catalog
           Array(data["titles"]).each do |t|
             break if found.size >= targets.size
 
-            raw = rules.tidy_case((t.is_a?(Hash) ? t["title"] : t).to_s.squish.delete_suffix("."))
+            raw = rules.prepare(t.is_a?(Hash) ? t["title"] : t, [], min: min_length, max: max_length)
             same = reject_reason(raw, keep + found, short_ok: true) # igual a outro não vira novo só por ganhar uma palavra
-            text = same ? raw : complete(raw, extras)
+            text = same ? raw : rules.prepare(raw, extras, min: min_length, max: max_length)
             reason = same || reject_reason(text, keep + found)
             reason ? rejected << { title: text, reason: reason } : found << text
           end
@@ -105,8 +105,6 @@ module Catalog
 
       private
 
-      def complete(text, extras) = Catalog::TitleWriter.complete(text, extras, min: min_length, max: max_length)
-
       # último caso: os do cadastro ainda não usados e os recusados só por serem curtos, do mais longo para o mais curto
       def spare_titles(rejected, taken)
         list = @product.unused_titles + rejected.map { |r| r[:title] }
@@ -126,7 +124,7 @@ module Catalog
         return "palavra repetida" if words.select { |w| w.size > 3 }.tally.values.any? { |c| c > 1 }
 
         # o ML acrescenta a variação sozinho; fixar uma delas no título esconderia as outras
-        return "cita o valor de uma variação" if @ctx.variations? && user_products? && rules.cites_variation?(text)
+        return "cita o valor de uma variação" if rules.cites_variation?(text)
 
         nil
       end
@@ -135,8 +133,8 @@ module Catalog
 
       def prompt(n, taken, refused = [])
         format(PROMPT, n: n, min: min_length, max: max_length, facts: facts(taken, refused),
-                       variation_rule: if @ctx.variations? && user_products?
-                                         "   Não ponha no título o valor das variações (#{@product.variation_axes.join(', ')}): o Mercado Livre acrescenta sozinho."
+                       variation_rule: if @ctx.variations?
+                                         "   Nunca cite o valor de uma variação (#{@product.variation_axes.join(', ')}): o anúncio é um só e vende todas."
                                        else
                                          ""
                                        end)

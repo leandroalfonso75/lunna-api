@@ -59,6 +59,7 @@ module Catalog
            produto para outro. Não cite marcas de concorrentes. Sem depoimentos ou antes/depois.
         2. Títulos: gere 4 títulos DIFERENTES entre si (ordem e foco diferentes), cada um com 55 a 60 caracteres
            contando espaços. Estrutura: produto + diferencial confirmado + benefício/uso + palavra-chave de busca.
+           Produto com variações: nunca cite no título o nome de uma delas (cor, tom, tamanho...), nem no "seo_title".
            Sem erros de ortografia, sem prometer ranking ou vendas, sem caixa alta inteira.
         3. Descrição: texto simples, sem links, telefone, e-mail, emojis ou HTML. Seções com o título em MAIÚSCULAS, nesta
            ordem quando houver dado: #{SECTIONS.join(', ')}. Linguagem objetiva e comercial: característica → utilidade → benefício.
@@ -234,7 +235,9 @@ module Catalog
       titles = Array(list).map { |t| t.to_s.squish }.compact_blank
       out = titles.reject { |t| t.size.between?(CatalogProduct::TITLE_MIN, CatalogProduct::TITLE_MAX) }
       review << "#{out.size} título(s) da IA fora de #{CatalogProduct::TITLE_MIN} a #{CatalogProduct::TITLE_MAX} caracteres foram descartados." if out.any?
-      ok = (titles - out).uniq { |t| t.downcase }
+      cited = (titles - out).select { |t| Catalog::TitleVariation.in_product(@product, t) }
+      review << "#{cited.size} título(s) da IA citavam uma variação e foram descartados (o anúncio vende todas)." if cited.any?
+      ok = (titles - out - cited).uniq { |t| t.downcase }
       review << "A IA não devolveu títulos válidos; escreva pelo menos um." if ok.empty?
       ok.first(4)
     end
