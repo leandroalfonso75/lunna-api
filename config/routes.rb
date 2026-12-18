@@ -78,6 +78,8 @@ Rails.application.routes.draw do
     post "catalog_products/:id/images/estimate", to: "catalog_products#estimate_images"
     post "catalog_products/:id/images/notes", to: "catalog_products#image_notes"
     post "catalog_products/:id/images/order", to: "catalog_products#order_images"
+    post "catalog_products/:id/references/swap", to: "catalog_products#swap_references"
+    patch "catalog_product_assets/:id", to: "catalog_products#move_reference"
     post "catalog_product_assets/:id/review", to: "catalog_products#review_image"
     post "catalog_product_assets/:id/regenerate", to: "catalog_products#regenerate_image"
     post "catalog_product_assets/:id/art", to: "catalog_products#edit_art"

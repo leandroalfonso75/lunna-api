@@ -3,6 +3,7 @@
 # Ex.: 3 próprias × 5 variações + 7 em comum = 22 imagens.
 #
 # Guardado em catalog_products.images_plan:
+#   "enabled" a caixa "Criar imagens diferentes por variação" está marcada (padrão: imagens iguais em todas)
 #   "slots"   [{ "scene" => "capa_ia", "own" => true }, ...]  (tipo repetido vira "modelo~2", "modelo~3"...)
 #   "targets" [chaves das variações que recebem imagens próprias] (nil = todas)
 #   "notes"   { chave => "orientação da variação" }
@@ -32,7 +33,7 @@ module Catalog
         seen = Hash.new(0)
         slots.each { |s| (n = (seen[s["scene"]] += 1)) > 1 && s["scene"] != ART && s["scene"] = "#{s['scene']}~#{n}" }
         notes = raw["notes"].to_h.slice(*keys).transform_values { |t| t.to_s.squish.first(NOTE_MAX) }.compact_blank
-        { "slots" => slots, "targets" => (raw["targets"].nil? ? nil : Array(raw["targets"]).map(&:to_s) & keys), "notes" => notes }.compact
+        { "enabled" => ActiveModel::Type::Boolean.new.cast(raw["enabled"]) == true, "slots" => slots, "targets" => (raw["targets"].nil? ? nil : Array(raw["targets"]).map(&:to_s) & keys), "notes" => notes }.compact
       end
 
       attr_reader :product

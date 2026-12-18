@@ -51,6 +51,7 @@ RSpec.describe "/api/catalog_products/:id/images", type: :request do
   end
 
   it "foto real de uma variação entra como referência daquela variação" do
+    product.update!(kind: "variations", variation_axes: [ "Tom" ], variations: [ { "key" => "v1", "attrs" => { "Tom" => "1" } } ])
     png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
     post "/api/catalog_products/#{product.id}/assets", params: { data: "data:image/png;base64,#{png}", name: "tom.png", variation_key: "v1" },
                                                         headers: auth_headers(admin), as: :json

@@ -10,6 +10,11 @@ class CatalogProduct < ApplicationRecord
   TITLE_MIN = 55 # sugestão da IA nunca menor que isso (18/12/2026, pedido do dono): o título é o campo que mais pesa na busca
   MAX_VARIATIONS = 50
   MAX_REFERENCE_IMAGES = 12 # até 12 fotos de referência no Criar Produto com IA (14/12/2026)
+  # com variações (18/12/2026, pedido do dono): 6 fotos por variação informada, até 80 no total
+  REFERENCES_PER_VARIATION = 6
+  MAX_REFERENCES_TOTAL = 80
+  # bloco de fotos de uma variação ainda sem dados: "ref:3" = a 3ª; liga-se à variação quando ela é cadastrada
+  REFERENCE_SLOT = /\Aref:(\d+)\z/
 
   belongs_to :company
   belongs_to :created_by, class_name: "User", optional: true
@@ -23,6 +28,7 @@ class CatalogProduct < ApplicationRecord
   validates :sale_format, inclusion: { in: SALE_FORMATS }
   validates :icms_origin, inclusion: { in: 0..8 }, allow_nil: true
   validates :name, length: { maximum: 120 }
+  validates :reference_variations, inclusion: { in: 0..MAX_VARIATIONS, message: "deve ser de 0 a #{MAX_VARIATIONS}" }
   # Produto vindo do ERP (27/11/2026): o ERP manda nos dados; as conferências do cadastro do Lunna viram avisos
   # (erp_warnings) em vez de barrar a cópia.
   validate :gtins_valid, unless: :from_erp?
@@ -30,9 +36,34 @@ class CatalogProduct < ApplicationRecord
   validate :components_valid, unless: :from_erp?
 
   before_validation :normalize
+  after_save :link_reference_slots, if: -> { saved_change_to_variations? || saved_change_to_reference_variations? }
 
   def reference_images = assets.select { |a| a.kind == "referencia" }
   def from_erp? = source == "erp"
+
+  # quantas variações contam para as fotos de referência: as informadas ou as já cadastradas, a maior
+  def reference_slots = has_variations? ? [ reference_variations.to_i, variations.size ].max : 0
+
+  def reference_limit
+    return MAX_REFERENCE_IMAGES if reference_slots.zero?
+
+    (reference_slots * REFERENCES_PER_VARIATION).clamp(MAX_REFERENCE_IMAGES, MAX_REFERENCES_TOTAL)
+  end
+
+  # "ref:2" vira a chave da 2ª variação quando ela já existe; nil = bloco que não existe
+  def reference_key(key)
+    n = key.to_s[REFERENCE_SLOT, 1]&.to_i
+    return (key if variations.any? { |v| v["key"] == key }) unless n
+    return nil unless n.between?(1, reference_slots)
+
+    variations[n - 1]&.dig("key") || key
+  end
+
+  # até 12 fotos para a IA escrever o rascunho: as gerais e uma de cada variação por vez (não manda as 80)
+  def draft_reference_images
+    groups = reference_images.group_by(&:variation_key).sort_by { |k, _| k.nil? ? 0 : 1 }.map(&:last)
+    (0...groups.map(&:size).max.to_i).flat_map { |i| groups.filter_map { |g| g[i] } }.first(MAX_REFERENCE_IMAGES)
+  end
 
   # Kit com variações (1 produto com variações + 1 produto simples): a grade de variações vale como em "Com variações",
   # cada linha é um kit (variação do pai + o simples, que fica nos itens comuns).
@@ -78,7 +109,21 @@ class CatalogProduct < ApplicationRecord
 
   private
 
+  # Fotos enviadas por bloco antes de cadastrar as variações passam para a variação da mesma ordem. Foto de variação
+  # excluída (ou de bloco que deixou de existir) volta para as gerais: nunca some.
+  def link_reference_slots
+    return if from_erp?
+
+    refs = CatalogProductAsset.where(catalog_product_id: id, kind: "referencia").where.not(variation_key: nil)
+    refs.distinct.pluck(:variation_key).each do |key|
+      now = reference_key(key)
+      refs.where(variation_key: key).update_all(variation_key: now) if now != key
+    end
+    assets.reset
+  end
+
   def normalize
+    self.reference_variations = reference_variations.to_i
     self.titles = Array(titles).map { |t| t.to_s.squish }.compact_blank.uniq.first(6)
     self.technical_sheet = Array(technical_sheet).filter_map do |row|
       name = row["name"].to_s.squish

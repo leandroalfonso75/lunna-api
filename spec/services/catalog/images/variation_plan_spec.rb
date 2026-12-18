@@ -79,6 +79,13 @@ RSpec.describe Catalog::Images::VariationPlan do
     expect(router.checks[0]).not_to include("pedido_atendido")
   end
 
+  it "imagens iguais em todas: um conjunto só, pelas fotos da primeira variação quando não há foto geral" do
+    Catalog::Images::Generator.new(product, user: user, router: router, tools: tools).call("scenes" => %w[uso ambiente], "variation_keys" => [ nil ], "single" => true)
+    expect(fotos.pluck(:variation_key, :scene)).to match_array([ [ nil, "uso" ], [ nil, "ambiente" ] ])
+    expect(router.refs.uniq).to eq([ "REF-a" ])
+    expect(router.prompts).to all(include("TODAS as variações"))
+  end
+
   it "amostra gera só as próprias de uma variação; depois gera o que falta sem repetir; excluída volta a faltar" do
     save_plan(slots: slots, targets: %w[a b])
     run("sample_key" => "a")
