@@ -120,7 +120,7 @@ RSpec.describe "/api/catalog_publications", type: :request do
       .to_return(body: { id: "MLB5412", path_from_root: [ { name: "Beleza e Cuidado Pessoal" }, { name: "Secadores de Cabelo" } ] }.to_json)
     get "/api/catalog_publications/#{pub['id']}/categories", params: { q: "secador" }, headers: auth_headers(admin)
     expect(json["categories"]).to eq([ { "id" => "MLB5412", "name" => "Secadores de Cabelo", "domain_id" => "MLB-HAIR_DRYERS", "domain_name" => "Secadores",
-                                         "path" => "Beleza e Cuidado Pessoal › Secadores de Cabelo" } ])
+                                         "source" => "mercado_livre", "path" => "Beleza e Cuidado Pessoal › Secadores de Cabelo" } ])
   end
 
   it "planilha: baixa o modelo preenchido (uma linha por anúncio × variação) e a prévia do upload aponta os erros por linha" do
@@ -213,19 +213,37 @@ RSpec.describe "/api/catalog_publications", type: :request do
     ] } }
     replies = [
       { titles: [ { title: "Secador Marca X T100 Turbo 2000W para Cabelos Lisos e Cacheados Rápido" }, { title: "secador de cabelo turbo 2000w marca x com difusor" },
-                  { title: "Secador Turbo Marca X T100 2000W Secagem Rápida" } ] },
-      { titles: [ { title: "Secador de Cabelo Potente Marca X T100 com Difusor" } ] }
+                  { title: "Secador Turbo Marca X T100 220V 2000W Secagem Rápida Cabelos" }, { title: "Secador Turbo Marca X T100 2000W Secagem Rápida" } ], complementos: [ "Cabelos", "Bivolt" ] },
+      { titles: [ { title: "Secador de Cabelo Potente Marca X T100 2000W com Difusor" } ] }
     ]
     or_stub = stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").to_return(
       *replies.map { |r| { body: { choices: [ { message: { content: r.to_json } } ], usage: { cost: 0.004 } }.to_json } }
     )
     post "/api/catalog_publications/#{pub['id']}/titles", params: { only_empty: true }, headers: auth_headers(admin), as: :json
     expect(or_stub).to have_been_requested.twice
-    expect(json["titles"]).to eq("b" => "Secador Turbo Marca X T100 2000W Secagem Rápida", "c" => "Secador de Cabelo Potente Marca X T100 com Difusor")
-    expect(json["rejected"].map { |r| r["reason"] }).to include(a_string_matching(/caracteres/), "igual a outro título")
+    expect(or_stub.with { |r| JSON.parse(r.body)["reasoning"] == { "enabled" => false } }).to have_been_requested.twice # sem isso a resposta vinha cortada
+    # o curto (47) é completado com termos confirmados até a faixa de 55 a 60
+    expect(json["titles"]).to eq("b" => "Secador Turbo Marca X T100 2000W Secagem Rápida Cabelos", "c" => "Secador de Cabelo Potente Marca X T100 2000W com Difusor")
+    expect(json["titles"].values.map(&:size)).to all(be_between(55, 60))
+    expect(json["rejected"].map { |r| r["reason"] }).to include(a_string_matching(/caracteres/), "cita o valor de uma variação")
+    expect(json["warnings"]).to be_empty
     gens = CatalogImageGeneration.where(company: company, purpose: "titulo")
     expect(gens.count).to eq(2)
     expect(gens.sum(:cost_usd).to_f).to be_within(0.0001).of(0.008)
+  end
+
+  it "sugerir títulos: resposta cortada ou curta nunca deixa a tela vazia; usa o melhor que houver, com aviso (18/12/2026)" do
+    stub_env("LUNNA_PLATFORM_OPENROUTER_KEY" => "plat-key")
+    pub = open_draft["publication"]
+    patch "/api/catalog_publications/#{pub['id']}", headers: auth_headers(admin), as: :json, params: { data: { listings: [ { key: "a", title: "", price: 199.9 } ] } }
+    stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").to_return(
+      { body: { choices: [ { finish_reason: "length", message: { content: "" } } ], usage: { cost: 0.01 } }.to_json },
+      { body: { choices: [ { message: { content: { titles: [ { title: "Secador Turbo Marca X T100 2000W Rápido" } ] }.to_json } } ], usage: { cost: 0.01 } }.to_json }
+    )
+    post "/api/catalog_publications/#{pub['id']}/titles", headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:ok)
+    expect(json["titles"]["a"]).to be_present
+    expect(json["warnings"].join).to include("fora da faixa de 55 a 60")
   end
 
   describe "estoque informado na tela do Anunciar (14/12/2026)" do

@@ -30,8 +30,11 @@ module Catalog
       end
 
       # => [hash, cost_usd]
-      def json(model, prompt, image_urls, max_tokens: 4000)
-        data = post(model: model, max_tokens: max_tokens, messages: [ { role: "user", content: content(prompt, image_urls) } ])
+      # reasoning: false desliga o raciocínio do modelo, que conta no limite de tamanho e pode deixar a resposta sem texto
+      def json(model, prompt, image_urls, max_tokens: 4000, reasoning: nil)
+        body = { model: model, max_tokens: max_tokens, messages: [ { role: "user", content: content(prompt, image_urls) } ] }
+        body[:reasoning] = { enabled: reasoning } unless reasoning.nil?
+        data = post(body)
         text = data.dig("choices", 0, "message", "content").to_s.gsub(/```(?:json)?/i, "")
         [ JSON.parse(text[/\{.*\}/m] || "{}"), cost_of(data) ]
       rescue JSON::ParserError

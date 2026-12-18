@@ -65,6 +65,7 @@ Rails.application.routes.draw do
     get "catalog_products/erp/:erp_id", to: "catalog_products#by_erp"
     resources :catalog_products, only: [ :index, :show, :create, :update, :destroy ]
     post "catalog_products/:id/generate", to: "catalog_products#generate"
+    post "catalog_products/:id/titles", to: "catalog_products#titles"
     post "catalog_products/:id/reimport", to: "catalog_products#reimport"
     post "catalog_products/:id/erp_edit", to: "catalog_products#erp_edit"
     get "catalog_products/:id/stock_movements", to: "catalog_products#stock_movements"

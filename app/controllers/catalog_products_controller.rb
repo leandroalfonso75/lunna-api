@@ -25,7 +25,7 @@ class CatalogProductsController < ApplicationController
   # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
   # administrador (regra de ouro 3).
   before_action :require_admin!, only: [ :stock_control, :create_stock_movement, :erp_edit, :erp_export_preview, :erp_export ]
-  before_action :set_product, only: [ :stock_control, :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
+  before_action :set_product, only: [ :stock_control, :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :titles, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
                                       :generate_images, :order_images ]
 
   EDITABLE = %i[
@@ -198,6 +198,21 @@ class CatalogProductsController < ApplicationController
     render_errors([ e.message ], status: :unprocessable_content)
   rescue ActiveRecord::RecordInvalid => e
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
+  end
+
+  # "Refazer títulos e palavras-chave" (18/12/2026): só esses dois campos, a partir das buscas reais; o resto não muda.
+  def titles
+    return render_errors([ "Informe o nome do produto antes." ], status: :unprocessable_content) if @product.name.blank?
+
+    result = Catalog::TitleWriter.call(@product, ml_client: Catalog::SearchClient.for(Current.company))
+    if result[:titles].empty?
+      return render_errors([ "A IA não devolveu títulos de #{CatalogProduct::TITLE_MIN} a #{CatalogProduct::TITLE_MAX} caracteres. Tente de novo." ], status: :unprocessable_content)
+    end
+
+    @product.update!({ titles: result[:titles], keyword_research: result[:research], keywords: result[:keywords] }.compact)
+    render json: detail(@product).merge("title_warnings" => result[:warnings])
+  rescue Ai::JsonChat::Error => e
+    render_errors([ e.message ], status: :unprocessable_content)
   end
 
   def add_asset

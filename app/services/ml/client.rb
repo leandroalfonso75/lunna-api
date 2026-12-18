@@ -180,6 +180,9 @@ module Ml
       get("/items/#{item_id}", { include_attributes: "all" })
     end
 
+    # Categorias principais do site (primeiro nível da árvore).
+    def root_categories = get("/sites/MLB/categories")
+
     # Dados da categoria (settings.max_title_length).
     def category(category_id)
       get("/categories/#{category_id}")

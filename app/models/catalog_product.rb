@@ -7,6 +7,7 @@ class CatalogProduct < ApplicationRecord
   CONDITIONS = %w[novo usado recondicionado].freeze
   SALE_FORMATS = %w[unidade kit pack].freeze
   TITLE_MAX = 60
+  TITLE_MIN = 55 # sugestão da IA nunca menor que isso (18/12/2026, pedido do dono): o título é o campo que mais pesa na busca
   MAX_VARIATIONS = 50
   MAX_REFERENCE_IMAGES = 12 # até 12 fotos de referência no Criar Produto com IA (14/12/2026)
 
