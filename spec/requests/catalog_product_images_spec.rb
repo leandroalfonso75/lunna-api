@@ -24,6 +24,14 @@ RSpec.describe "/api/catalog_products/:id/images", type: :request do
     expect(json["images_info"]).to include("daily_limit" => 60, "job" => a_hash_including("state" => "queued"))
   end
 
+  it "orientações para as imagens vão junto do pedido e ficam guardadas no produto (18/12/2026)" do
+    product.assets.create!(kind: "referencia", mime: "image/png", data: "x", position: 1)
+    post "/api/catalog_products/#{product.id}/images", params: { scenes: %w[uso], images_guidance: "  fundo claro, sem modelo masculino  " }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(product.reload.images_guidance).to eq("fundo claro, sem modelo masculino")
+    expect(json["images_guidance"]).to eq("fundo claro, sem modelo masculino")
+  end
+
   it "aprovar, reprovar e ordenar as fotos; a aprovação vai para o registro da geração" do
     a = product.assets.create!(kind: "foto", origin: "ia", review_status: "pendente", scene: "uso", mime: "image/png", data: "x", position: 1)
     b = product.assets.create!(kind: "foto", origin: "recorte", review_status: "pendente", scene: "capa", mime: "image/png", data: "y", position: 2)

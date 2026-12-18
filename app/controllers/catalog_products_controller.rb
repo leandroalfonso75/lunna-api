@@ -32,7 +32,7 @@ class CatalogProductsController < ApplicationController
     name sku gtin unit price cost_price weight_net weight_gross package_width package_height package_length package_source
     stock_control initial_stock min_stock max_stock location preparation_days ncm cest icms_origin sped_item_type
     brand line model category condition sale_format description keywords seo_title seo_description video_url
-    warranty supplier notes no_reference_skus use_component_references status
+    warranty supplier notes images_guidance no_reference_skus use_component_references status
     kit_with_variations kit_simple_sku kit_simple_quantity kit_parent_sku kit_parent_quantity use_component_photos
   ].freeze
   JSON_FIELDS = %i[titles technical_sheet variation_axes variations kit_components common_components references regulatory].freeze
@@ -234,6 +234,8 @@ class CatalogProductsController < ApplicationController
     end
 
     opts = params.permit(:white, :cenario, :pessoas, scenes: [], arts: [], variation_keys: []).to_h
+    # Orientações para as imagens (18/12/2026): guardadas no produto, valem para esta e as próximas gerações
+    @product.update!(images_guidance: params[:images_guidance].to_s.strip.first(1000).presence) if params.key?(:images_guidance)
     # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
     opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
     start_images_job(@product, opts)

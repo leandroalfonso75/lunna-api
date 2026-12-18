@@ -303,6 +303,7 @@ module Catalog
         variation = key && @product.variations.find { |v| v["key"] == key }
         items = Array(@parts[key]).map { |pt| { sku: pt[:sku], name: pt[:label], qty: pt[:qty] } }
         corpus = ArtText.new(@product, variation: variation, kit_items: items).corpus
+        corpus = "#{corpus}\nORIENTAÇÕES DO VENDEDOR PARA AS IMAGENS (siga no projeto de cada arte): #{guidance}" if guidance
         with_photo = @product.variations.select { |v| @product.assets.where(kind: "referencia", variation_key: v["key"]).exists? || kit_components(v["key"]).any? }
         @director = ArtDirector.new(@product, router: router, model: @config.check_model, corpus: corpus, kit: src.kit, people: @people,
                                     variations: with_photo.map { |v| { key: v["key"], label: v["attrs"].to_h.values.join(" / ") } })
@@ -399,7 +400,7 @@ module Catalog
         router
         attempts = pr["shows_product"] ? [ true, false ] : [ false ] # 1 tentativa com o produto; reprovada, cena sem ele + produto real
         attempts.each_with_index do |with_product, i|
-          prompt = person_prompt(pr, with_product)
+          prompt = person_prompt(pr, with_product) + guidance_line
           refs = with_product ? t[:src].refs.first(MAX_REFS).map(&:data_url) : []
           gen = record("cena", { key: t[:key], scene: "arte_pessoa" }, i + 1, model: @config.image_model)
           bytes, mime, cost = begin
@@ -452,7 +453,7 @@ module Catalog
         router
         2.times do |i|
           attempt = i + 1
-          note = [ t[:avoid] && "evite: #{t[:avoid]}", t[:note] ].compact_blank.join(". ").presence
+          note = [ t[:avoid] && "evite: #{t[:avoid]}", t[:note], guidance && "orientações gerais do vendedor: #{guidance}" ].compact_blank.join(". ").presence
           person = next_person
           prompt = ArtAi.prompt(@product, page, approach, kit: t[:src].kit, note: note, person: person)
           gen = record("cena", t, attempt, model: @config.image_model)
@@ -484,6 +485,10 @@ module Catalog
 
       # uma pessoa diferente a cada imagem desta galeria
       # (inclui as pessoas das fotos que já estão na galeria, para o "Excluir e gerar nova" também trocar de pessoa)
+      # Orientações do vendedor para todas as imagens (18/12/2026), somadas a cada prompt de imagem gerada pela IA.
+      def guidance = @product.images_guidance.to_s.squish.first(1000).presence
+      def guidance_line = guidance ? "\nOrientações do vendedor para todas as imagens (siga, sem contrariar as regras acima sobre o produto): #{guidance}" : ""
+
       def next_person
         @people_used ||= @product.assets.where(kind: "foto").filter_map { |a| a.check.to_h["pessoa"] || a.check.to_h.dig("arte", "pessoa") }
         Gallery.person(@people_used).tap { |p| @people_used << p }
@@ -542,7 +547,7 @@ module Catalog
         refs = t[:src].refs.first(MAX_REFS)
         variation = @product.variations.find { |v| v["key"] == t[:key] }
         person = next_person
-        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid], person: person)
+        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid], person: person) + guidance_line
         direction = prompt[/Direção desta imagem: ([^\n]+)/, 1]
         router # sem chave: para aqui, antes de registrar qualquer geração
         2.times do |i|

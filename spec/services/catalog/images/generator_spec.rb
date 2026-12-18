@@ -203,4 +203,14 @@ RSpec.describe Catalog::Images::Generator do
       expect(capas["v220"].data).to include("FOTO-SEC-220")
     end
   end
+
+  it "orientações para as imagens (18/12/2026) entram em cada imagem gerada pela IA, inclusive no 'Excluir e gerar nova'" do
+    product.update!(images_guidance: "fundo claro, sem modelo masculino, mostrar o produto na mão")
+    r = run({ "white" => true, "scenes" => %w[uso] })
+    expect(r.prompts.map(&:first)).to all(include("Orientações do vendedor para todas as imagens", "sem modelo masculino"))
+
+    foto = product.assets.find_by(scene: "uso")
+    r2 = run({ "asset_id" => foto.id, "note" => "mais luz" })
+    expect(r2.prompts.last.first).to include("pedido do vendedor: mais luz", "fundo claro, sem modelo masculino")
+  end
 end
