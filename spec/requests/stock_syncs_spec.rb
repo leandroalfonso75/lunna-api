@@ -73,4 +73,23 @@ RSpec.describe "/api/stock_sync", type: :request do
     expect(account.ml_stock_syncs.last).to have_attributes(ok: false, after: 45)
     expect(account.ml_stock_syncs.last.error).to include("simulado")
   end
+
+  it "na hora, só os anúncios do SKU que mudou e dos kits que usam ele (18/12/2026)" do
+    outro = company.catalog_products.create!(name: "Outro", sku: "OUTRO", kind: "simple", source: "lunna", stock_unified: true, stock_unified_source: "lunna")
+    create(:ml_item, ml_account: account, item_id: "MLB9", sku: "OUTRO", available_quantity: 99, status: "active", logistic_type: "xd_drop_off")
+    Stock::Record.call(outro, { kind: "E", quantity: 5, unit_cost: 1 })
+    account.update!(stock_sync_enabled: true)
+    clear_enqueued_jobs
+
+    expect(Stock::MlSync.affected_skus(presilha)).to contain_exactly("PRES", "PRES-K20")
+    Stock::Record.call(presilha, { kind: "S", quantity: 100 }) # 900 → 45 kits
+    expect(Stock::MlSyncJob).to have_been_enqueued.with(company.id, "mudança no estoque", presilha.id)
+    perform_enqueued_jobs
+
+    expect(ml).to have_received(:update_item).with("MLB1", { available_quantity: 45 })
+    expect(ml).not_to have_received(:update_item).with("MLB9", anything) # OUTRO também está diferente (99 × 5), mas não mudou agora
+
+    Stock::MlSyncJob.perform_now # conferência: corrige todos
+    expect(ml).to have_received(:update_item).with("MLB9", { available_quantity: 5 })
+  end
 end
