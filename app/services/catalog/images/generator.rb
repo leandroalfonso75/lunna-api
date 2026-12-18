@@ -13,7 +13,7 @@
 module Catalog
   module Images
     class Generator
-      MAX_REFS = 3
+      MAX_REFS = 6 # todas as fotos de uma variação (antes 3, 18/12/2026)
 
       # foto usada como referência (anexada, da ficha do componente ou a montagem do kit)
       RefImage = Struct.new(:id, :data, :mime) do
@@ -38,16 +38,18 @@ module Catalog
       def call(options)
         opts = options.to_h.stringify_keys
         progress(state: "running", total: 0, done: 0, message: nil, warnings: [], started_at: Time.current.iso8601, cost_usd: 0)
-        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"], avoid: opts["avoid"] == true || opts["avoid"] == "true", note: opts["note"]) : tasks_for(opts)
+        tasks = opts["asset_id"] ? regenerate_tasks(opts["asset_id"], avoid: opts["avoid"] == true || opts["avoid"] == "true", note: opts["note"]) : (opts["plan"] ? plan_tasks(opts["sample_key"]) : tasks_for(opts))
         raise Config::Error, "Nada para gerar: anexe a foto real do produto (ou da variação) e escolha capa, artes ou cenas." if tasks.empty?
 
         progress(total: tasks.size)
         tasks.each_with_index do |t, i|
-          if t[:kind] == :scene && @config.remaining_today <= 0
-            warn!("Limite diário de cenas desta conta atingido; continue amanhã.")
+          if (t[:kind] == :scene || (t[:kind] == :art_ai && opts["plan"])) && @config.remaining_today <= 0
+            falta = opts["plan"] ? " Faltaram #{tasks.size - i} imagens: use \"Gerar o que falta\", que o que já está pronto não é refeito." : ""
+            warn!("Limite diário de cenas desta conta atingido; continue amanhã.#{falta}")
             break
           end
 
+          progress(current: task_label(t)) if opts["plan"]
           send(t[:kind], t)
           progress(done: i + 1)
         end
@@ -57,6 +59,38 @@ module Catalog
       end
 
       private
+
+      def plan = @plan ||= VariationPlan.new(@product)
+
+      def task_label(t) = [ t[:key] ? plan.label(t[:key]) : "Em comum", Gallery.label(t[:scene]).sub(/\AArte · .*/, "Arte com texto") ].join(" · ")
+
+      # Imagens próprias por variação (18/12/2026): só o que falta da galeria planejada (VariationPlan)
+      def plan_tasks(sample_key = nil)
+        sources = Hash.new { |h, k| h[k] = source_for(k) }
+        common_src = -> { @common_src ||= common_source }
+        list = plan.pending(sample: sample_key.presence).filter_map do |it|
+          src = it.key ? sources[it.key] : common_src.call
+          src && { kind: :scene, key: it.key, scene: it.scene, src: src, position: it.position, common: it.key.nil? }
+        end
+        qty = sample_key.present? ? 0 : plan.arts_pending
+        return list unless qty.positive? && (src = common_src.call)
+
+        at = list.index { |t| t[:key] } || list.size
+        list.insert(at, *plan_arts(src, qty))
+      end
+
+      def plan_arts(src, qty)
+        used = @product.assets.where(kind: "foto", variation_key: nil).where("scene LIKE 'arte\\_%'").reorder(nil).pluck(:scene).map { |s| s.split("_").last.to_i }
+        first = used.any? ? used.max + 1 : 0
+        pages = v3_plan(src, nil, ArtText::ARTS.keys, qty).reject { |pg| pg["template"] == "person" }.first(qty)
+        warn!("O diretor de arte projetou #{pages.size} de #{qty} artes com texto com os dados da ficha.") if pages.size < qty
+        pages.each_with_index.map do |pg, i|
+          { kind: :art_ai, key: nil, scene: "arte_#{pg['template']}_#{first + i}", src: src, page: pg, review: true, position: plan.arts_position + i }
+        end
+      rescue Config::Error, OpenRouter::Error => e
+        warn!("As artes com texto ficaram de fora: #{e.message}")
+        []
+      end
 
       def tasks_for(opts)
         keys = opts.key?("variation_keys") ? Array(opts["variation_keys"]) : [ nil ] + @product.variations.map { |v| v["key"] }
@@ -69,7 +103,7 @@ module Catalog
         @v3_pages = nil
         @v3_first = nil
         keys.flat_map do |key|
-          src = source_for(key)
+          src = key.nil? && opts["single"] ? common_source : source_for(key)
           next [] unless src
 
           # textos por alvo: cada variação (ou kit da variação) com os dados e a voltagem/cor dela (artes v2)
@@ -122,7 +156,7 @@ module Catalog
         a = @product.assets.find(asset_id)
         avoid_text = avoid ? avoid_for(a) : nil
         note = note.to_s.squish.first(500).presence
-        src = source_for(a.variation_key) or raise Config::Error, "Sem foto real para gerar de novo."
+        src = (a.variation_key ? source_for(a.variation_key) : common_source) or raise Config::Error, "Sem foto real para gerar de novo."
 
         case a.scene
         when "capa" then [ { kind: :white, key: a.variation_key, scene: "capa", src: src, replace: a } ]
@@ -178,6 +212,14 @@ module Catalog
           return Source.new(key: key, kit: true, refs: [ montage ] + parts.map { |p| RefImage.new(nil, p.photo, p.mime) })
         end
         own.any? ? Source.new(key: key, kit: false, refs: own) : nil
+      end
+
+      # imagens iguais em todas as variações: as fotos gerais do produto; sem elas, as da primeira variação que tiver
+      def common_source
+        source_for(nil) || begin
+          first = @product.assets.where(kind: "referencia").where.not(variation_key: nil).pick(:variation_key)
+          first ? source_for(first) : @product.variations.lazy.filter_map { |v| source_for(v["key"]) }.first
+        end
       end
 
       def kit_components(key)
@@ -489,9 +531,9 @@ module Catalog
       def guidance = @product.images_guidance.to_s.squish.first(1000).presence
       def guidance_line = guidance ? "\nOrientações do vendedor para todas as imagens (siga, sem contrariar as regras acima sobre o produto): #{guidance}" : ""
 
-      def next_person
+      def next_person(note: nil)
         @people_used ||= @product.assets.where(kind: "foto").filter_map { |a| a.check.to_h["pessoa"] || a.check.to_h.dig("arte", "pessoa") }
-        Gallery.person(@people_used).tap { |p| @people_used << p }
+        Gallery.person(@people_used, from: note ? Gallery::ADULTS : Gallery::PEOPLE).tap { |p| @people_used << p }
       end
 
       def art3(t)
@@ -546,15 +588,21 @@ module Catalog
       def scene(t)
         refs = t[:src].refs.first(MAX_REFS)
         variation = @product.variations.find { |v| v["key"] == t[:key] }
-        person = next_person
-        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid], person: person) + guidance_line
+        base = Gallery.base(t[:scene])
+        note = t[:key] && plan.note(t[:key])
+        with_person = Gallery::PERSON_SCENES.include?(base)
+        person = next_person(note: note)
+        person = Gallery.person_for(note, person) if note && with_person
+        common = t.fetch(:common) { t[:key].nil? && @product.variations.any? }
+        prompt = Gallery.prompt(@product, t[:scene], variation: variation, kit: t[:src].kit, avoid: t[:avoid], person: person, note: note, common: common) + guidance_line
         direction = prompt[/Direção desta imagem: ([^\n]+)/, 1]
         router # sem chave: para aqui, antes de registrar qualquer geração
+        wrong = nil
         2.times do |i|
           attempt = i + 1
           gen = record("cena", t, attempt, model: @config.image_model)
           bytes, mime, cost = begin
-            router.image(@config.image_model, prompt, refs.map(&:data_url))
+            router.image(@config.image_model, "#{prompt}#{wrong}", refs.map(&:data_url))
           rescue OpenRouter::Error => e
             gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
             raise if attempt == 2
@@ -563,23 +611,24 @@ module Catalog
           end
           gen.update!(cost_usd: cost)
           add_cost(cost)
-          result = checker.call(refs.first, bytes, mime, color: Gallery.color_product?(@product))
+          result = checker.call(refs.first, bytes, mime, color: Gallery.color_product?(@product) && !(note && with_person), **(note && with_person ? { request: note } : {}))
           record("conferencia", t, attempt, model: @config.check_model, status: "conferida", cost: result.cost)
           add_cost(result.cost)
           if result.approved || attempt == 2
-            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt, "direcao" => direction, "evitar" => t[:avoid], "pessoa" => (person if t[:scene] == "uso")).compact,
+            asset = save(t, bytes, mime, origin: "ia", check: result.check.merge("tentativa" => attempt, "direcao" => direction, "evitar" => t[:avoid], "pessoa" => (person if with_person)).compact,
                                                   source_id: refs.first.id)
             gen.update!(status: result.approved ? "gerada" : "reprovada", asset_id: asset.id)
             return
           end
           gen.update!(status: "descartada", error: result.check["motivo"].to_s.first(250))
+          wrong = "\nA tentativa anterior foi REPROVADA por: #{result.check['motivo'].to_s.first(250)}. Corrija isso nesta." if t[:key] && plan.own.any?
         end
       end
 
       def save(t, bytes, mime, origin:, check:, source_id: nil)
         bytes, mime = Erp::ImageOptimizer.call(bytes, mime) if origin == "ia" # até 1.600 px, como as importadas
         old = t[:replace] || @product.assets.where(kind: "foto", variation_key: t[:key], scene: t[:scene], review_status: %w[pendente reprovada]).first
-        position = old&.position || (@product.assets.where(kind: "foto").maximum(:position).to_i + 1)
+        position = old&.position || t[:position] || (@product.assets.where(kind: "foto").maximum(:position).to_i + 1)
         old&.destroy!
         @product.assets.create!(kind: "foto", origin: origin, review_status: "pendente", scene: t[:scene], variation_key: t[:key],
                                 source_asset_id: source_id, check: check, mime: mime, data: bytes,

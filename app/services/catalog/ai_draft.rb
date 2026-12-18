@@ -7,8 +7,8 @@
 #     estão nas referências. A IA NUNCA sobrescreve um campo que o usuário já preencheu (vai para ai_suggestions);
 #   - evidências antes da persuasão: só entra o que está nas referências; o resto vai para o "Para conferir";
 #   - campos fiscais (NCM, CEST, origem, tipo SPED): só sugestão, o usuário confirma;
-#   - títulos até 60 caracteres, distintos entre si (o ML inativa duplicados); descrição em texto simples, seções em
-#     maiúsculas, sem links/contatos/emojis.
+#   - títulos de 55 a 60 caracteres e palavras-chave saem das buscas reais (Catalog::TitleWriter, 18/12/2026); descrição em
+#     texto simples, seções em maiúsculas, sem links/contatos/emojis.
 # Promoção, tipo de anúncio e envio ficam para a publicação do anúncio (fora daqui).
 module Catalog
   class AiDraft
@@ -57,8 +57,9 @@ module Catalog
            material, potência, temperatura, composição ou certificação pela foto. Não invente certificações, avaliações,
            garantia, resultados garantidos, nem "profissional", "original", "premium" sem suporte. Não transfira dados de um
            produto para outro. Não cite marcas de concorrentes. Sem depoimentos ou antes/depois.
-        2. Títulos: gere 4 títulos DIFERENTES entre si (ordem e foco diferentes), cada um com no máximo 60 caracteres
+        2. Títulos: gere 4 títulos DIFERENTES entre si (ordem e foco diferentes), cada um com 55 a 60 caracteres
            contando espaços. Estrutura: produto + diferencial confirmado + benefício/uso + palavra-chave de busca.
+           Produto com variações: nunca cite no título o nome de uma delas (cor, tom, tamanho...), nem no "seo_title".
            Sem erros de ortografia, sem prometer ranking ou vendas, sem caixa alta inteira.
         3. Descrição: texto simples, sem links, telefone, e-mail, emojis ou HTML. Seções com o título em MAIÚSCULAS, nesta
            ordem quando houver dado: #{SECTIONS.join(', ')}. Linguagem objetiva e comercial: característica → utilidade → benefício.
@@ -81,6 +82,7 @@ module Catalog
          "category": "caminho completo da categoria no Mercado Livre", "condition": "novo|usado|recondicionado",
          "sale_format": "unidade|kit|pack", "titles": ["", "", "", ""], "description": "",
          "technical_sheet": [{"name": "", "value": ""}], "keywords": "palavras separadas por vírgula",
+         "search_seeds": ["4 a 6 buscas curtas que o comprador digitaria: nomes comuns do tipo de produto sem marca, sinônimos, e o tipo com a marca; sem cor, tom ou tamanho"],
          "seo_title": "", "seo_description": "",
          "package": {"width": null, "height": null, "length": null, "weight": null, "source": "trecho da evidência"},
          "fiscal": {"ncm": null, "cest": null, "icms_origin": null, "sped_item_type": null, "why": ""},
@@ -146,27 +148,15 @@ module Catalog
 
     def apply(data, evidence)
       kept = {}
-      AI_FIELDS.each do |field|
-        value = data[field].is_a?(String) ? data[field].strip : data[field]
-        next if value.blank?
-
-        value = value.downcase if %w[condition sale_format].include?(field)
-        next if field == "condition" && CatalogProduct::CONDITIONS.exclude?(value)
-        next if field == "sale_format" && CatalogProduct::SALE_FORMATS.exclude?(value)
-        value = clean_description(value) if field == "description"
-        current = @product.public_send(field)
-        user_set = current.present? && !(field == "condition" && current == "novo") && !(field == "sale_format" && current == "unidade")
-        # o que o usuário já digitou não é trocado: a sugestão da IA fica guardada para ele usar se quiser
-        if user_set && !@replace && current.to_s != value.to_s
-          kept[field] = value
-        else
-          @product.public_send("#{field}=", value)
-        end
-      end
+      # as palavras-chave entram depois, com as buscas reais (write_titles usa os campos já preenchidos aqui)
+      (AI_FIELDS - %w[keywords]).each { |field| apply_field(field, data[field], kept) }
 
       review = Array(data["para_conferir"]).map { |x| x.to_s.squish }.compact_blank
       review.concat(evidence.warnings)
-      titles = valid_titles(data["titles"], review)
+      real_category(data["category"], review)
+      written = write_titles(data, review)
+      titles = written[:titles].presence || valid_titles(data["titles"], review)
+      apply_field("keywords", written[:keywords] || data["keywords"], kept)
       if @product.titles.present? && !@replace
         kept["titles"] = titles if titles.any? && titles != @product.titles
       else
@@ -192,12 +182,62 @@ module Catalog
       @product.status = "em_revisao" if @product.status == "rascunho"
     end
 
-    # títulos: até 60 caracteres e distintos entre si; os que passam disso não entram (e o usuário é avisado)
+    def apply_field(field, raw, kept)
+      value = raw.is_a?(String) ? raw.strip : raw
+      return if value.blank?
+
+      value = value.downcase if %w[condition sale_format].include?(field)
+      return if field == "condition" && CatalogProduct::CONDITIONS.exclude?(value)
+      return if field == "sale_format" && CatalogProduct::SALE_FORMATS.exclude?(value)
+
+      value = clean_description(value) if field == "description"
+      current = @product.public_send(field)
+      user_set = current.present? && !(field == "condition" && current == "novo") && !(field == "sale_format" && current == "unidade")
+      # o que o usuário já digitou não é trocado: a sugestão da IA fica guardada para ele usar se quiser
+      if user_set && !@replace && current.to_s != value.to_s
+        kept[field] = value
+      else
+        @product.public_send("#{field}=", value)
+      end
+    end
+
+    # A categoria do rascunho precisa existir no Mercado Livre (18/12/2026): a IA escrevia um caminho de cabeça (ex.: "Rosto
+    # > Pó Facial", que não existe) e o Anunciar mostrava outro. Caminho inexistente vira o sugerido pelo ML, com aviso.
+    def real_category(suggested, review)
+      return if suggested.blank? || ml_client.nil? || (@product.category.present? && @product.category != suggested.to_s.strip)
+      return if Catalog::Publishing::Category.resolve_path(ml_client, suggested)
+
+      real = Catalog::Publishing::Category.suggest(ml_client, @product.name.to_s).first&.dig(:path)
+      return if real.blank?
+
+      @product.category = real
+      review << "Categoria: \"#{suggested.to_s.strip}\" não existe no Mercado Livre; ficou a que o próprio ML sugere, \"#{real}\"."
+    rescue Ml::Client::Error => e
+      Rails.logger.warn("Catalog::AiDraft categoria: #{e.message.first(120)}")
+    end
+
+    def ml_client = @ml_client ||= Catalog::SearchClient.for(@product.company)
+
+    # Títulos e palavras-chave pelas buscas reais do Mercado Livre e do Google. Falha aqui não perde o rascunho: ficam os
+    # títulos do próprio rascunho que estiverem na faixa, com aviso.
+    def write_titles(data, review)
+      result = Catalog::TitleWriter.call(@product, seeds: data["search_seeds"], ml_client: ml_client, http: @http, chat: @chat)
+      review.concat(result[:warnings])
+      @product.keyword_research = result[:research]
+      result
+    rescue Ai::JsonChat::Error => e
+      review << "Títulos e palavras-chave não foram conferidos com as buscas reais (#{e.message}). Use \"Refazer títulos e palavras-chave\"."
+      { titles: [] }
+    end
+
+    # títulos do rascunho: só os de 55 a 60 caracteres, distintos entre si (e o usuário é avisado)
     def valid_titles(list, review)
       titles = Array(list).map { |t| t.to_s.squish }.compact_blank
-      long = titles.select { |t| t.size > CatalogProduct::TITLE_MAX }
-      review << "#{long.size} título(s) da IA passaram de #{CatalogProduct::TITLE_MAX} caracteres e foram descartados." if long.any?
-      ok = (titles - long).uniq { |t| t.downcase }
+      out = titles.reject { |t| t.size.between?(CatalogProduct::TITLE_MIN, CatalogProduct::TITLE_MAX) }
+      review << "#{out.size} título(s) da IA fora de #{CatalogProduct::TITLE_MIN} a #{CatalogProduct::TITLE_MAX} caracteres foram descartados." if out.any?
+      cited = (titles - out).select { |t| Catalog::TitleVariation.in_product(@product, t) }
+      review << "#{cited.size} título(s) da IA citavam uma variação e foram descartados (o anúncio vende todas)." if cited.any?
+      ok = (titles - out - cited).uniq { |t| t.downcase }
       review << "A IA não devolveu títulos válidos; escreva pelo menos um." if ok.empty?
       ok.first(4)
     end

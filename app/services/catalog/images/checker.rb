@@ -27,16 +27,24 @@ module Catalog
         @tools = tools
       end
 
-      def call(ref_asset, gen_bytes, gen_mime, color: false)
+      def call(ref_asset, gen_bytes, gen_mime, color: false, request: nil)
+        prompt = PROMPT
+        # pedido da variação (18/12/2026), ex.: tom de pele da modelo
+        prompt += "Passo 5: o vendedor pediu para esta variação: \"#{request}\". Inclua no JSON \"pedido_atendido\": false só se a foto gerada contrariar claramente esse pedido (ex.: pele da pessoa de outro tom); senão true.\n" if request
         urls = [ ref_asset.data_url, "data:#{gen_mime};base64,#{Base64.strict_encode64(gen_bytes)}" ]
-        data, cost = @router.json(@model, PROMPT, urls)
+        data, cost = @router.json(@model, prompt, urls)
         if data.blank? # resposta sem JSON: pergunta de novo uma vez (antes de reprovar por falta de resposta)
-          data, cost2 = @router.json(@model, PROMPT, urls)
+          data, cost2 = @router.json(@model, prompt, urls)
           cost = cost.to_f + cost2.to_f
         end
         check = data.slice("textos_real", "textos_gerada", "pecas_real", "pecas_gerada", "textos_iguais", "pecas_iguais",
                            "formato_igual", "cor_igual", "copia_da_referencia", "motivo").merge("modelo" => @model)
         approved = data["aprovada"] == true
+        if request && data["pedido_atendido"] == false
+          approved = false
+          check["pedido_atendido"] = false
+          check["motivo"] = [ check["motivo"], "não seguiu a orientação da variação" ].compact_blank.join("; ")
+        end
         if data["copia_da_referencia"] == true && approved
           approved = false
           check["motivo"] = [ check["motivo"], "a cena ficou quase igual à foto de referência" ].compact_blank.join("; ")

@@ -61,7 +61,7 @@ class CatalogPublicationsController < ApplicationController
   def categories
     client = Catalog::Publishing::MlClientFor.call(@pub) or return no_account
     q = params[:q].presence || @pub.listings.first&.dig("title").presence || @pub.catalog_product.name
-    render json: { categories: Catalog::Publishing::Category.suggest(client, q) }
+    render json: { categories: Catalog::Publishing::Category.suggest(client, q, product: @pub.catalog_product) }
   rescue Ml::Client::Error => e
     render_errors([ "Não foi possível consultar as categorias no Mercado Livre: #{e.message.first(160)}" ], status: :bad_gateway)
   end

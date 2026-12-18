@@ -218,15 +218,9 @@ module Catalog
       def title_without_variation(title, product)
         return title if product.variations.size < 2
 
-        product.variations.each do |v|
-          name = Array(v["attrs"].to_h.values).join(" / ")
-          [ name, name.split(/\s+-\s+/).first ].compact_blank.uniq.each do |part|
-            next if part.length < 3
+        stripped = Catalog::TitleVariation.strip(product, title)
+        return stripped if stripped.length >= 10
 
-            stripped = title.gsub(/(?<![[:alnum:]])#{Regexp.escape(part)}(?![[:alnum:]])/i, " ").squish.sub(/[\s\-–]+\z/, "")
-            return stripped if stripped != title && stripped.length >= 10
-          end
-        end
         title
       end
 

@@ -38,7 +38,7 @@ module Catalog
       blocks << "OBSERVAÇÕES DO USUÁRIO:\n#{@product.notes.strip.first(4000)}" if @product.notes.present?
       skus = reference_skus
       blocks.concat(skus.map { |sku| sku_block(sku) }.compact)
-      images = component_photos? ? component_photo_urls(skus) : @product.reference_images.map(&:data_url)
+      images = component_photos? ? component_photo_urls(skus) : @product.draft_reference_images.map(&:data_url)
       Result.new(blocks: blocks, images: images, skus: skus, warnings: @warnings)
     end
 

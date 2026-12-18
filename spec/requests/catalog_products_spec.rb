@@ -6,6 +6,9 @@ RSpec.describe "Criar Produto com IA (/api/catalog_products)", type: :request do
   let(:member) { create(:user, company: company) }
   let(:openrouter) { "https://openrouter.ai/api/v1/chat/completions" }
 
+  # títulos e palavras-chave das buscas reais têm spec próprio (title_writer_spec); aqui fica o rascunho
+  before { allow(Catalog::TitleWriter).to receive(:call).and_return({ titles: [], keywords: nil, warnings: [], research: {} }) }
+
   def ai_reply(content)
     stub_request(:post, openrouter).to_return(status: 200, body: { choices: [ { message: { content: content.to_json } } ] }.to_json)
   end
@@ -68,14 +71,14 @@ RSpec.describe "Criar Produto com IA (/api/catalog_products)", type: :request do
     expect(json["items"].map { |i| i["sku"] }).to eq([ "LS-DIF" ])
   end
 
-  it "a IA preenche o rascunho só com as evidências: kit pelos SKUs, títulos ≤ 60, fiscal como sugestão, sem trocar o que o usuário digitou" do
+  it "a IA preenche o rascunho só com as evidências: kit pelos SKUs, títulos de 55 a 60, fiscal como sugestão, sem trocar o que o usuário digitou" do
     olist("LS-SCN01-220", "Secador Mondial SCN-01 220V")
     olist("LS-DIF", "Difusor de Cachos Universal")
     product = company.catalog_products.create!(kind: "kit", brand: "Mondial", kit_components: [ { sku: "LS-SCN01-220", quantity: 1 }, { sku: "LS-DIF", quantity: 1 } ])
     long = "x" * 61
     request = ai_reply(
       name: "Kit Secador Mondial SCN-01 220V + Difusor", brand: "Outra", category: "Beleza > Secadores", condition: "Novo", sale_format: "kit",
-      titles: [ "Kit Secador Mondial SCN-01 220V com Difusor de Cachos", long, "Secador Mondial SCN-01 + Difusor Universal 220V", "Kit Secador Mondial SCN-01 220V com Difusor de Cachos" ],
+      titles: [ "Kit Secador Mondial SCN-01 220V com Difusor de Cachos", long, "Secador Mondial SCN-01 + Difusor Universal 220V", "Kit Secador Mondial SCN-01 220V com Difusor Universal Cachos", "Kit Secador Mondial SCN-01 220V com Difusor Universal Cachos" ],
       description: "APRESENTAÇÃO\nKit com secador e difusor. Veja em https://loja.com 😀", technical_sheet: [ { name: "Voltagem", value: "220V" } ],
       package: { width: 12, height: 26, length: 21, weight: 0.23 }, fiscal: { ncm: "8516.31.00", icms_origin: 0, why: "secador" },
       para_conferir: [ "Potência não informada nas referências." ]
@@ -88,14 +91,25 @@ RSpec.describe "Criar Produto com IA (/api/catalog_products)", type: :request do
     expect(json["name"]).to eq("Kit Secador Mondial SCN-01 220V + Difusor")
     expect(json["brand"]).to eq("Mondial") # digitado pelo usuário: fica
     expect(json["ai_suggestions"]["kept"]).to include("brand" => "Outra")
-    expect(json["titles"]).to eq([ "Kit Secador Mondial SCN-01 220V com Difusor de Cachos", "Secador Mondial SCN-01 + Difusor Universal 220V" ])
+    expect(json["titles"]).to eq([ "Kit Secador Mondial SCN-01 220V com Difusor Universal Cachos" ]) # só de 55 a 60
     expect(json["description"]).not_to include("http", "😀")
     expect(json["ncm"]).to be_nil
     expect(json["ai_suggestions"]["fiscal"]).to include("ncm" => "85163100", "icms_origin" => 0)
     expect(json["package_source"]).to eq("nao_encontrado") # kit: medidas de um componente não viram as do kit
     expect(json["package_width"]).to be_nil
-    expect(json["ai_review"]).to include("Potência não informada nas referências.", a_string_including("passaram de 60"), a_string_including("embalagem do conjunto"))
+    expect(json["ai_review"]).to include("Potência não informada nas referências.", a_string_including("fora de 55 a 60"), a_string_including("embalagem do conjunto"))
     expect(json["status"]).to eq("em_revisao")
+  end
+
+  it "categoria inventada pela IA vira a do Mercado Livre, com aviso (18/12/2026)" do
+    product = company.catalog_products.create!(kind: "simple", references: { text: "Pó compacto" })
+    allow(Catalog::SearchClient).to receive(:for).and_return(instance_double(Ml::Client))
+    allow(Catalog::Publishing::Category).to receive_messages(resolve_path: nil, suggest: [ { id: "MLB1", path: "Beleza › Rosto › Outros" } ])
+    ai_reply(name: "Pó Compacto", category: "Beleza > Rosto > Pó Facial", titles: [], para_conferir: [])
+
+    post "/api/catalog_products/#{product.id}/generate", headers: auth_headers(admin), as: :json
+    expect(json["category"]).to eq("Beleza › Rosto › Outros")
+    expect(json["ai_review"].join).to include("não existe no Mercado Livre")
   end
 
   it "sem nenhuma referência a IA não é chamada" do

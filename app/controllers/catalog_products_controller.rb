@@ -6,6 +6,8 @@
 #   DELETE /api/catalog_products/:id             → exclui o rascunho (só no Lunna)
 #   POST   /api/catalog_products/:id/generate    → a IA preenche o rascunho (replace: true troca os textos da IA)
 #   POST   /api/catalog_products/:id/assets      → anexa imagem de referência (data URL)
+#   PATCH  /api/catalog_product_assets/:id       → muda a foto de referência de variação ("" = geral)
+#   POST   /api/catalog_products/:id/references/swap → troca as fotos de duas variações entre si
 #   GET    /api/catalog_product_assets/:id       → a imagem (bytes)
 #   DELETE /api/catalog_product_assets/:id       → remove a imagem
 #   GET    /api/catalog_products/sku_search      → busca SKUs para compor kits (produtos do ERP sincronizados no Lunna)
@@ -14,6 +16,8 @@
 #   POST   /api/catalog_products/:id/reset_override → volta um campo ajustado no Lunna ao valor do ERP (admin)
 #   POST   /api/catalog_products/:id/photos      → adiciona uma foto (otimizada como as importadas; admin)
 #   POST   /api/catalog_products/:id/images        → gera as fotos (recorte real + cenas pela IA) em segundo plano (admin)
+#   POST   /api/catalog_products/:id/images/estimate → total de imagens e custo aproximado, antes de gerar (guarda o plano)
+#   POST   /api/catalog_products/:id/images/notes    → a IA sugere a orientação de cada variação (até 10 por vez)
 #   POST   /api/catalog_products/:id/images/order  → ordem das fotos (a primeira é a capa) (admin)
 #   POST   /api/catalog_product_assets/:id/review  → aprova ou reprova uma foto gerada (admin)
 #   POST   /api/catalog_product_assets/:id/art     → muda o texto de uma arte e redesenha (sem IA, sem custo) (admin)
@@ -25,14 +29,14 @@ class CatalogProductsController < ApplicationController
   # Alterar: permissão "ver e alterar" de Produtos (SectionAuthorization, desde 08/12/2026). Gravar no ERP segue só de
   # administrador (regra de ouro 3).
   before_action :require_admin!, only: [ :stock_control, :create_stock_movement, :erp_edit, :erp_export_preview, :erp_export ]
-  before_action :set_product, only: [ :stock_control, :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
-                                      :generate_images, :order_images ]
+  before_action :set_product, only: [ :stock_control, :stock_movements, :create_stock_movement, :show, :update, :destroy, :generate, :titles, :add_asset, :reimport, :erp_edit, :erp_export_preview, :erp_export, :reset_override, :add_photo,
+                                      :generate_images, :order_images, :estimate_images, :image_notes, :swap_references ]
 
   EDITABLE = %i[
     name sku gtin unit price cost_price weight_net weight_gross package_width package_height package_length package_source
     stock_control initial_stock min_stock max_stock location preparation_days ncm cest icms_origin sped_item_type
     brand line model category condition sale_format description keywords seo_title seo_description video_url
-    warranty supplier notes images_guidance no_reference_skus use_component_references status
+    warranty supplier notes images_guidance reference_variations no_reference_skus use_component_references status
     kit_with_variations kit_simple_sku kit_simple_quantity kit_parent_sku kit_parent_quantity use_component_photos
   ].freeze
   JSON_FIELDS = %i[titles technical_sheet variation_axes variations kit_components common_components references regulatory].freeze
@@ -49,7 +53,11 @@ class CatalogProductsController < ApplicationController
         scope = scope.where("#{fold.('name')} LIKE :q OR #{fold.('sku')} LIKE :q OR #{fold.('gtin')} LIKE :q", q: "%#{CatalogProduct.sanitize_sql_like(w)}%")
       end
     end
-    render json: { products: scope.includes(:assets).limit(200).map { |p| summary(p) }, total: scope.count }
+    products = scope.limit(200).to_a
+    # só os ids das capas: carregar as fotos inteiras pesaria na memória (até 80 por produto, 18/12/2026)
+    covers = CatalogProductAsset.where(catalog_product_id: products.map(&:id), kind: %w[foto referencia]).order(:kind, :position, :id)
+                                .pluck(:catalog_product_id, :id).each_with_object({}) { |(pid, id), h| h[pid] ||= id }
+    render json: { products: products.map { |p| summary(p, covers[p.id]) }, total: scope.count }
   end
 
   def show
@@ -200,12 +208,29 @@ class CatalogProductsController < ApplicationController
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
   end
 
+  # "Refazer títulos e palavras-chave" (18/12/2026): só esses dois campos, a partir das buscas reais; o resto não muda.
+  def titles
+    return render_errors([ "Informe o nome do produto antes." ], status: :unprocessable_content) if @product.name.blank?
+
+    result = Catalog::TitleWriter.call(@product, ml_client: Catalog::SearchClient.for(Current.company))
+    if result[:titles].empty?
+      return render_errors([ "A IA não devolveu títulos de #{CatalogProduct::TITLE_MIN} a #{CatalogProduct::TITLE_MAX} caracteres. Tente de novo." ], status: :unprocessable_content)
+    end
+
+    @product.update!({ titles: result[:titles], keyword_research: result[:research], keywords: result[:keywords] }.compact)
+    render json: detail(@product).merge("title_warnings" => result[:warnings])
+  rescue Ai::JsonChat::Error => e
+    render_errors([ e.message ], status: :unprocessable_content)
+  end
+
   def add_asset
     vkey = params[:variation_key].presence
-    limit = vkey ? 3 : CatalogProduct::MAX_REFERENCE_IMAGES
-    if @product.reference_images.count { |a| a.variation_key == vkey } >= limit
-      return render_errors([ "No máximo #{limit} fotos #{vkey ? 'por variação' : 'de referência'}." ], status: :unprocessable_content)
+    if vkey && (vkey = @product.reference_key(vkey)).nil?
+      return render_errors([ "Esta variação não existe neste produto." ], status: :unprocessable_content)
     end
+    problem = reference_limit_problem(@product, vkey, total: true)
+    return render_errors([ problem ], status: :unprocessable_content) if problem
+
     m = params[:data].to_s.match(%r{\Adata:(image/(?:png|jpeg|webp));base64,(.+)\z}m)
     return render_errors([ "Envie uma imagem PNG, JPG ou WEBP." ], status: :unprocessable_content) unless m
 
@@ -214,8 +239,38 @@ class CatalogProductsController < ApplicationController
 
     # variation_key: foto real de uma variação (fotos com IA de cada cor/tom, 29/11/2026)
     asset = @product.assets.create!(kind: "referencia", mime: m[1], data: bytes, name: params[:name].to_s.first(120), origin: "real",
-                                    variation_key: params[:variation_key].presence, position: @product.assets.maximum(:position).to_i + 1)
+                                    variation_key: vkey, position: @product.assets.maximum(:position).to_i + 1)
     render json: asset_json(asset), status: :created
+  end
+
+  # foto de referência que estava na variação errada (ou nas gerais)
+  def move_reference
+    a = asset_scope.where(kind: "referencia").find(params[:id])
+    product = a.catalog_product
+    vkey = params[:variation_key].presence
+    if vkey && (vkey = product.reference_key(vkey)).nil?
+      return render_errors([ "Esta variação não existe neste produto." ], status: :unprocessable_content)
+    end
+    problem = reference_limit_problem(product, vkey) if vkey != a.variation_key
+    return render_errors([ problem ], status: :unprocessable_content) if problem
+
+    a.update!(variation_key: vkey)
+    render json: detail(product)
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Imagem não encontrada." ], status: :not_found)
+  end
+
+  def swap_references
+    from, to = [ params[:from], params[:to] ].map { |k| @product.reference_key(k.to_s) }
+    return render_errors([ "Esta variação não existe neste produto." ], status: :unprocessable_content) unless from && to
+
+    refs = @product.assets.where(kind: "referencia").reorder(nil)
+    a, b = [ from, to ].map { |k| refs.where(variation_key: k).pluck(:id) }
+    CatalogProductAsset.transaction do
+      refs.where(id: a).update_all(variation_key: to)
+      refs.where(id: b).update_all(variation_key: from)
+    end
+    render json: detail(@product)
   end
 
   def asset
@@ -229,17 +284,36 @@ class CatalogProductsController < ApplicationController
   def generate_images
     return render_errors([ "Já há uma geração de fotos em andamento." ], status: :unprocessable_content) if images_running?(@product)
     kit = @product.kind == "kit" && !@product.no_reference_skus && @product.component_skus.any? # kit: fotos dos componentes
+    return generate_images_plan if params.key?(:plan)
+
     if @product.assets.where(kind: "referencia").none? && !kit
       return render_errors([ "Anexe ao menos uma foto real do produto em Referências." ], status: :unprocessable_content)
     end
 
-    opts = params.permit(:white, :cenario, :pessoas, scenes: [], arts: [], variation_keys: []).to_h
+    opts = params.permit(:white, :cenario, :pessoas, :single, scenes: [], arts: [], variation_keys: []).to_h
     # Orientações para as imagens (18/12/2026): guardadas no produto, valem para esta e as próximas gerações
     @product.update!(images_guidance: params[:images_guidance].to_s.strip.first(1000).presence) if params.key?(:images_guidance)
     # "" = o produto (o Rails troca [null] por [] no JSON); lista vazia = produto e todas as variações com foto real
     opts["variation_keys"].present? ? opts["variation_keys"] = opts["variation_keys"].map(&:presence) : opts.delete("variation_keys")
     start_images_job(@product, opts)
     render json: detail(@product.reload), status: :accepted
+  end
+
+  # Antes de gerar (18/12/2026): quantas imagens e o custo aproximado. Com "plan" (imagens próprias por variação) guarda o
+  # plano; sem ele, estima a geração comum (images/arts calculados na tela a partir das opções marcadas).
+  def estimate_images
+    estimate = Catalog::Images::Estimate.new(Catalog::Images::Config.new(Current.company))
+    return render json: { estimate: estimate.call(params[:images].to_i.clamp(0, 2000), arts: params[:arts].to_i) } unless params.key?(:plan)
+
+    save_images_plan
+    render json: plan_json(estimate)
+  end
+
+  def image_notes
+    keys = Array(params[:keys]).map(&:to_s).first(Catalog::Images::VariationNotes::BATCH)
+    render json: { notes: Catalog::Images::VariationNotes.new(@product, user: Current.user).call(keys) }
+  rescue Catalog::Images::Config::Error, Catalog::Images::OpenRouter::Error, Catalog::Images::Tools::Error => e
+    render_errors([ "Não foi possível sugerir as orientações: #{e.message}" ], status: :unprocessable_content)
   end
 
   def order_images
@@ -348,6 +422,45 @@ class CatalogProductsController < ApplicationController
     job.merge("state" => "failed", "message" => IMAGES_STALE_MESSAGE, "stale" => true)
   end
 
+  def reference_limit_problem(product, vkey, total: false)
+    refs = product.assets.where(kind: "referencia").reorder(nil)
+    per = CatalogProduct::REFERENCES_PER_VARIATION
+    return "No máximo #{per} fotos por variação." if vkey && refs.where(variation_key: vkey).count >= per
+
+    "No máximo #{product.reference_limit} fotos de referência." if total && refs.count >= product.reference_limit
+  end
+
+  def save_images_plan
+    raw = params[:plan].respond_to?(:to_unsafe_h) ? params[:plan].to_unsafe_h : {}
+    @product.update!(images_plan: Catalog::Images::VariationPlan.normalize(raw, @product))
+  end
+
+  def plan_json(estimate)
+    plan = Catalog::Images::VariationPlan.new(@product)
+    sample = params[:sample_key].presence
+    count = plan.pending_count(sample: sample)
+    { plan: @product.images_plan, own: plan.own.size, common: plan.common.size, variations: plan.ready.size, total: plan.total,
+      done: plan.total - plan.pending_count, without_photo: plan.without_photo.map { |k| plan.label(k) },
+      estimate: estimate.call(count, arts: sample ? 0 : plan.arts_pending) }
+  end
+
+  # Só gera o número de imagens que o usuário confirmou: se algo mudou desde a confirmação, pede para conferir de novo.
+  def generate_images_plan
+    save_images_plan
+    @product.update!(images_guidance: params[:images_guidance].to_s.strip.first(1000).presence) if params.key?(:images_guidance)
+    plan = Catalog::Images::VariationPlan.new(@product)
+    sample = params[:sample_key].presence
+    count = plan.pending_count(sample: sample)
+    return render_errors([ "Nenhuma variação escolhida tem foto real. Anexe a foto de cada uma." ], status: :unprocessable_content) if plan.ready.empty?
+    return render_errors([ "Não falta nenhuma imagem desta galeria." ], status: :unprocessable_content) if count.zero?
+    if params[:confirmed_images].to_i != count
+      return render_errors([ "O total mudou para #{count} imagens. Confira o resumo e confirme de novo." ], status: :unprocessable_content)
+    end
+
+    start_images_job(@product, { "plan" => true, "sample_key" => sample }.compact)
+    render json: detail(@product.reload), status: :accepted
+  end
+
   def images_running?(product)
     %w[queued running].include?(self.class.images_job_view(product.images_job)["state"])
   end
@@ -391,7 +504,7 @@ class CatalogProductsController < ApplicationController
     { cost: Olist::UnitCost.cost_of(o)&.value&.to_f, stock: o.stock_available&.to_f, erp_id: p.erp_id }
   end
 
-  def summary(p)
+  def summary(p, cover_id)
     { id: p.id, kind: p.kind, status: p.status, name: p.name, sku: p.sku, price: p.price&.to_f,
       variations_count: p.variations.size, components_count: p.kit_components.size, updated_at: p.updated_at,
       ai_generated_at: p.ai_generated_at, review_count: p.ai_review.size, exported: p.erp_exports.present?,
@@ -399,13 +512,13 @@ class CatalogProductsController < ApplicationController
       cost: p.cost_price&.to_f, stock: p.variations.any? ? p.variations.sum { |v| v["stock"].to_f } : p.initial_stock&.to_f,
       # já no ERP (exportado/vinculado): custo e estoque da cópia sincronizada do ERP
       **erp_numbers(p),
-      cover_asset_id: p.assets.select { |a| a.kind == "foto" }.min_by { |a| [ a.position.to_i, a.id ] }&.id ||
-                      p.assets.select { |a| a.kind == "referencia" }.min_by { |a| [ a.position.to_i, a.id ] }&.id }
+      cover_asset_id: cover_id }
   end
 
   def detail(p)
     p.as_json(except: %w[company_id]).merge(
-      "assets" => p.assets.map { |a| asset_json(a) },
+      "assets" => p.assets.reset.select(*(CatalogProductAsset.column_names - %w[data])).map { |a| asset_json(a) }, # sem os bytes
+      "reference_limit" => p.reference_limit,
       "components_info" => components_info(p),
       # produto criado no Lunna: o mesmo formato, com o estoque e o custo cadastrados no Lunna (11/12/2026)
       "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : lunna_stock(p),
@@ -429,7 +542,8 @@ class CatalogProductsController < ApplicationController
     { job: self.class.images_job_view(p.images_job), max_gallery: Catalog::Images::Gallery::MAX_GALLERY, daily_limit: cfg.daily_limit, remaining_today: cfg.remaining_today, color_product: Catalog::Images::Gallery.color_product?(p),
       arts: Catalog::Images::ArtText::ARTS.map { |k, v| { key: k, label: v[:label] } },
       kit: p.kind == "kit" && p.component_skus.any? && !p.no_reference_skus,
-      scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k) } } }
+      scenes: Catalog::Images::Gallery::SCENES.map { |k, v| { key: k, label: v[:label], default: Catalog::Images::Gallery::DEFAULT_SCENES.include?(k), variation: v[:variation] == true } },
+      plan: p.images_plan }
   end
 
   def asset_json(a) = { id: a.id, kind: a.kind, name: a.name, mime: a.mime, variation_key: a.variation_key, position: a.position, from_erp: a.source_url.present?,
