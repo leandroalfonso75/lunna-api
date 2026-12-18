@@ -16,8 +16,13 @@ module Catalog
         # recorte da foto real virou opção desmarcada
         "capa_ia" => { label: "Capa gerada pela IA (fundo branco)", text: "o produto SOZINHO sobre fundo branco puro (#FFFFFF), em estúdio, sem pessoas, sem cabelo, sem cenário, sem objetos extras, sem sombras fortes, ocupando cerca de 85% da imagem; arrumação e ângulo diferentes das fotos anexadas" },
         "branco_ia" => { label: "Fundo branco pela IA (arranjo)", text: "o produto SOZINHO sobre fundo branco puro (#FFFFFF), sem pessoas e sem cabelo, numa arrumação nova: se for kit ou tiver várias peças, espalhadas em leque ou em grade organizada mostrando a variedade; se for peça única, em três quartos com leve sombra de contato" },
-        "branco_ia_2" => { label: "Fundo branco pela IA (detalhe)", text: "close de estúdio sobre fundo branco puro (#FFFFFF), sem pessoas e sem cabelo, de 2 ou 3 peças do produto (ou de uma parte da peça única) mostrando acabamento, textura, fecho e material, com profundidade de campo rasa" }
+        "branco_ia_2" => { label: "Fundo branco pela IA (detalhe)", text: "close de estúdio sobre fundo branco puro (#FFFFFF), sem pessoas e sem cabelo, de 2 ou 3 peças do produto (ou de uma parte da peça única) mostrando acabamento, textura, fecho e material, com profundidade de campo rasa" },
+        # só nas imagens próprias por variação (18/12/2026)
+        "modelo" => { label: "Modelo com o resultado", variation: true, text: "retrato aproximado de uma pessoa adulta que combina com esta variação, com o produto já aplicado ou em uso e o resultado natural e visível, e o produto em destaque ao lado dela" },
+        "amostra" => { label: "Amostra da cor e textura", variation: true, text: "o produto ao lado de uma amostra real da cor e da textura DESTA variação (o próprio produto espalhado ou um detalhe do material), em close, sobre fundo claro e limpo" },
+        "mao" => { label: "Produto na mão", variation: true, text: "o produto desta variação seguro por uma mão adulta, em close, com fundo claro desfocado, mostrando o tamanho e a cor reais" }
       }.freeze
+      PERSON_SCENES = %w[uso modelo mao].freeze
       WHITE_SCENES = %w[capa_ia branco_ia branco_ia_2].freeze
       DEFAULT_SCENES = %w[capa_ia branco_ia branco_ia_2 uso detalhe ambiente].freeze
       MAX_GALLERY = 10 # limite de fotos por anúncio no Mercado Livre
@@ -28,7 +33,13 @@ module Catalog
 
       module_function
 
+      # cena repetida na mesma galeria: "modelo~2" é a 2ª imagem do tipo "modelo"
+      def base(scene) = scene.to_s.split("~").first.to_s
+
       def label(scene)
+        scene, n = scene.to_s.split("~")
+        return "#{label(scene)} (#{n})" if n
+
         return "Capa (fundo branco)" if scene == "capa"
         return "Fundo branco" if scene == "branco"
         return "Arte · #{ArtText::ARTS.dig(scene.delete_prefix('arte_'), :label)}" if scene.to_s.start_with?("arte_")
@@ -51,9 +62,24 @@ module Catalog
                  "mulher de uns 25 anos, ruiva, cabelo cacheado", "menina de uns 8 anos, pele parda, cabelo trançado",
                  "mulher de uns 35 anos, pele morena clara, cabelo loiro ondulado", "mulher de uns 50 anos, pele negra, cabelo grisalho curto" ].freeze
 
+      # adultos sem tom de pele definido: nas imagens próprias a pele vem da orientação da variação
+      ADULTS = [ "mulher de uns 25 anos, cabelo cacheado solto", "mulher de uns 30 anos, cabelo liso na altura dos ombros", "mulher de uns 40 anos, cabelo curto",
+                 "mulher de uns 35 anos, cabelo preso em coque", "mulher de uns 50 anos, cabelo ondulado", "mulher de uns 28 anos, cabelo longo com ondas" ].freeze
+
+      # o modelo de imagem não entende sozinho a profundidade da pele em português ("retinta" saía morena, 18/12/2026)
+      SKIN = { /retint|muito escur/i => "pele negra muito escura, marrom profundo quase preto (very deep dark skin, Fitzpatrick VI)",
+               /pele (negra|escura)/i => "pele negra escura (dark brown skin, Fitzpatrick V)",
+               /muito clar/i => "pele muito clara (very fair skin, Fitzpatrick I)" }.freeze
+
+      # a orientação da variação vem primeiro: é ela que define a pele; o resto (idade, cabelo) só varia a pessoa
+      def person_for(note, person)
+        skin = SKIN.find { |re, _| note.match?(re) }&.last
+        "#{[ note, skin ].compact.join(' — ')}. A pele do rosto, do corpo e das mãos tem de ser claramente assim. Idade e cabelo (sem mudar a pele): #{person}"
+      end
+
       # pessoa ainda não usada nesta galeria (used: as descrições já usadas)
-      def person(used = [])
-        ((PEOPLE - Array(used)).presence || PEOPLE).sample
+      def person(used = [], from: PEOPLE)
+        ((from - Array(used)).presence || from).sample
       end
 
       def variety(seed = nil)
@@ -61,7 +87,8 @@ module Catalog
         { angle: ANGLES.sample(random: rng), light: LIGHTS.sample(random: rng), composition: COMPOSITIONS.sample(random: rng) }
       end
 
-      def prompt(product, scene, variation: nil, kit: false, avoid: nil, seed: nil, person: nil)
+      def prompt(product, scene, variation: nil, kit: false, avoid: nil, seed: nil, person: nil, note: nil, common: false)
+        scene, repeated = scene.to_s.split("~")
         facts = { "produto" => product.name, "marca" => product.brand, "categoria" => product.category }.compact_blank
         facts["variação"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(", ") if variation
         v = variety(seed)
@@ -74,7 +101,10 @@ module Catalog
           composição: crie uma cena nova, diferente de todas as fotos anexadas.
           Cena: #{SCENES.fetch(scene)[:text]}.
           #{WHITE_SCENES.include?(scene) ? "Direção desta imagem: #{v[:angle]}." : "Direção desta imagem: #{v[:angle]}; #{v[:light]}; #{v[:composition]}."}
-          #{scene == 'uso' ? "Se aparecer pessoa, use OUTRA pessoa (outro rosto, outra cor e outro corte de cabelo, outra roupa) e outro ambiente que os das fotos anexadas#{person ? "; nesta imagem, a pessoa é: #{person}" : ''}." : ''}
+          #{repeated ? "É a #{repeated}ª imagem deste tipo na galeria: enquadramento e proposta claramente diferentes das outras." : ''}
+          #{note.present? ? "Orientação desta variação (siga à risca, sem mudar o produto): #{note}" : ''}
+          #{common ? 'Esta imagem será usada em TODAS as variações do produto: mostre o que elas têm em comum, sem destacar a cor ou o tom.' : ''}
+          #{PERSON_SCENES.include?(scene) ? "Se aparecer pessoa, use OUTRA pessoa (outro rosto, outra cor e outro corte de cabelo, outra roupa) e outro ambiente que os das fotos anexadas#{person ? "; nesta imagem, a pessoa é: #{person}" : ''}." : ''}
           #{avoid.present? ? "EVITE a proposta desta imagem reprovada (faça algo claramente diferente em cenário, ângulo e composição): #{avoid}" : ''}
           Sem nenhum texto adicional, sem marcas d'água, sem bordas, sem preço. Produto nítido, ocupando boa parte da imagem.
         TXT
