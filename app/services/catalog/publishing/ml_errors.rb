@@ -69,7 +69,14 @@ module Catalog
       end
 
       # erro de uma escrita (Ml::Client::Error com o corpo da resposta) → texto
+      TRANSIENT = "O Mercado Livre teve uma falha momentânea. Não há nada para corrigir: clique em Publicar de novo em alguns minutos."
+
+      # falha do lado do ML (ou sem resposta): nada a corrigir no anúncio
+      def transient?(error) = error.status.nil? || error.status.to_i == 429 || error.status.to_i >= 500
+
       def from_error(error)
+        return TRANSIENT if error.status.to_i >= 500
+
         body = error.message.to_s.split(" — ", 2).last.to_s
         data = (JSON.parse(body) rescue nil)
         if data.is_a?(Hash)

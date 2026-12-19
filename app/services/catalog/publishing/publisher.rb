@@ -10,6 +10,10 @@ module Catalog
     class Publisher
       class PartialError < StandardError; end
 
+      # falha momentânea do ML (5xx ou muitas chamadas): tenta de novo no fim, só as que faltaram, com estas esperas em
+      # segundos (19/12/2026). Sem resposta e 504 ficam de fora: o anúncio pode ter sido criado e ainda não aparecer.
+      RETRY_WAITS = [ 30, 60 ].freeze
+
       PICTURES_KEY = "_pictures"
       MODEL_KEY = "_model"
 
@@ -36,6 +40,7 @@ module Catalog
           r["items"] ||= {}
           save(results)
           begin
+            r.delete("note")
             publish_listing(listing, r, results)
             r.merge!("status" => "publicado", "finished_at" => Time.current.iso8601)
           rescue PartialError => e
@@ -45,6 +50,9 @@ module Catalog
           rescue StandardError => e
             Rails.logger.error("[publicar] #{e.class}: #{e.message}")
             r.merge!("status" => "erro", "error" => "Falha inesperada ao publicar: #{e.message.first(160)}")
+          end
+          if @pub.data.dig("shipping", "flex") && @flex_account == false
+            r["note"] = "Publicado sem o Mercado Envios Flex: a conta #{@account.nickname} não tem o Flex ativo no Mercado Livre."
           end
           save(results)
         end
@@ -72,37 +80,62 @@ module Catalog
       def publish_listing(listing, r, results)
         up = results[MODEL_KEY] == "user_products"
         pictures = ->(slot_key) { @ctx.photos_for(slot_key).map { |a| { id: picture_id(a, results) } } }
-        failed = []
-        MlPayload.bodies(@pub, @ctx, listing, user_products: up, pictures: pictures).each do |entry|
-          key = entry[:slot] || "anuncio"
-          item = (r["items"][key] ||= {})
+        entries = MlPayload.bodies(@pub, @ctx, listing, user_products: up, pictures: pictures)
+        failed = publish_entries(entries, listing, r, results)
+        RETRY_WAITS.each do |wait|
+          again = failed.select { |f| f[:retry] }
+          break if again.empty?
+
+          pause(wait)
+          failed = failed.reject { |f| f[:retry] } + publish_entries(again.map { |f| f[:entry] }, listing, r, results)
+        end
+        return if failed.empty?
+
+        total = r["items"].size
+        # nada subiu: o erro do ML como sempre; parte subiu: quais faltaram
+        raise PartialError, failed.first[:error] if r["items"].values.none? { |it| it["id"].present? }
+
+        raise PartialError, partial_message(failed, total)
+      end
+
+      def pause(seconds) = sleep(seconds)
+
+      # => as que não subiram: [{ entry:, name:, error:, transient:, retry: }]
+      def publish_entries(entries, listing, r, results)
+        entries.filter_map do |entry|
+          item = (r["items"][entry[:slot] || "anuncio"] ||= {})
           next if item["id"].present?
 
           # 16/12/2026: uma variação recusada não para as outras; o erro fica nela e o "Publicar" de novo cria só as que faltam
           begin
             publish_entry(entry, listing, item, results)
             item.delete("error")
+            nil
           rescue Ml::Client::Error => e
+            status = e.status.to_i
             item["error"] = MlErrors.from_error(e)
-            item.delete("creating_at") if item["id"].blank? && e.status.to_i.between?(400, 499) # recusado: nada foi criado
-            failed << [ (@ctx.slots.find { |s| s[:key] == entry[:slot] }&.dig(:name) || "anúncio"), item["error"] ]
+            item.delete("creating_at") if item["id"].blank? && status.between?(400, 499) # recusado: nada foi criado
             save(results)
+            Rails.logger.warn("[publicar] #{@pub.id} #{entry[:slot] || 'anuncio'}: #{e.message.first(300)}")
+            { entry: entry, name: @ctx.slots.find { |s| s[:key] == entry[:slot] }&.dig(:name) || "anúncio", error: item["error"],
+              transient: MlErrors.transient?(e), retry: MlErrors.transient?(e) && ![ 0, 504 ].include?(status) }
           end
         end
-        return if failed.empty?
+      end
 
-        total = r["items"].size
-        # nada subiu: o erro do ML como sempre; parte subiu: quais faltaram
-        raise PartialError, failed.first[1] if r["items"].values.none? { |it| it["id"].present? }
-
-        raise PartialError, "#{failed.size} de #{total} variações #{failed.size == 1 ? 'não subiu' : 'não subiram'}: " +
-                            failed.first(3).map { |n, e| "#{n} (#{e})" }.join("; ") + (failed.size > 3 ? "; e outras" : "") +
-                            ". As que subiram ficaram no Mercado Livre; corrija e clique em Publicar de novo para criar só as que faltam."
+      # todas as que faltaram, juntas pelo motivo; falha momentânea do ML não é algo para o usuário corrigir
+      def partial_message(failed, total)
+        head = "#{failed.size} de #{total} variações #{failed.size == 1 ? 'não subiu' : 'não subiram'}."
+        soft, hard = failed.partition { |f| f[:transient] }
+        parts = []
+        parts << "Falha momentânea do Mercado Livre em: #{soft.map { |f| f[:name] }.join(', ')}. Não há nada para corrigir nelas." if soft.any?
+        hard.group_by { |f| f[:error] }.each { |error, list| parts << "#{list.map { |f| f[:name] }.join(', ')}: #{error}" }
+        "#{head} #{parts.join(' ')} As outras já estão no Mercado Livre. #{hard.any? ? 'Corrija e clique' : 'Clique'} em Publicar de novo: só as que faltam são criadas."
       end
 
       def publish_entry(entry, listing, item, results)
         begin
-          if item["creating_at"].present? && (found = recover(entry, listing, item["creating_at"]))
+          if item["creating_at"].present? && (found = recover(entry, listing, item["creating_at"], results))
             item.merge!(found)
           else
             item["creating_at"] = Time.current.iso8601
@@ -195,7 +228,7 @@ module Catalog
             item["warning"] = "Anúncio criado, mas a descrição não foi aceita: #{MlErrors.from_error(e)}"
           end
         end
-        if @pub.data.dig("shipping", "flex") && item["flex"].nil?
+        if @pub.data.dig("shipping", "flex") && item["flex"].nil? && flex_account?
           begin
             @client.flex_enable_item(item["id"])
             item["flex"] = "ok"
@@ -207,18 +240,44 @@ module Catalog
         save(results)
       end
 
+      # conta sem o Envios Flex (ex.: anúncio replicado de uma conta que tem): nem pede, e o resultado avisa uma vez só
+      def flex_account?
+        return @flex_account unless @flex_account.nil?
+
+        @flex_account = begin
+          Array(@client.flex_subscriptions(@account.seller_id)).any? { |s| s["mode"].to_s.upcase == "FLEX" && s["status"] == "in" }
+        rescue Ml::Client::NotFound
+          false
+        rescue Ml::Client::Error
+          true # sem resposta: tenta, e o ML diz
+        end
+      end
+
+      # anúncios já ligados a algum rascunho desta conta: nunca são "o que faltou gravar". Dois anúncios do mesmo produto
+      # têm os mesmos SKUs (19/12/2026: a variação que faltava em um adotaria a do outro, e não seria criada).
+      def known_ids(results)
+        others = CatalogPublication.where(ml_account_id: @account.id).where.not(id: @pub.id).pluck(:results)
+        [ results, *others ].flat_map { |res| res.to_h.values.grep(Hash).flat_map { |r| r["items"].to_h.values.grep(Hash).filter_map { |i| i["id"] } } }.to_set
+      end
+
+      def same_title?(body, listing)
+        names = [ body["family_name"], body["title"] ].compact_blank.map { |n| n.to_s.squish.downcase }
+        names.empty? || names.include?(listing["title"].to_s.squish.downcase)
+      end
+
       # tentativa anterior caiu entre criar e gravar: o anúncio desse SKU criado a partir daquele momento
-      def recover(entry, listing, creating_at)
+      def recover(entry, listing, creating_at, results)
         sku = entry[:slot] ? @ctx.slots.find { |s| s[:key] == entry[:slot] }&.dig(:sku) : @ctx.slots.first[:sku]
         return nil if sku.blank?
 
-        ids = @client.items_by_seller_sku(@account.seller_id, sku)
+        known = known_ids(results)
+        ids = Array(@client.items_by_seller_sku(@account.seller_id, sku)).reject { |id| known.include?(id) }
         return nil if ids.empty?
 
         since = Time.zone.parse(creating_at) - 2.minutes
         type = CatalogPublication::LISTING_TYPES[listing["type"].to_s]
         Array(@client.items_multiget(ids)).filter_map { |row| row["body"] }.find do |b|
-          Time.zone.parse(b["date_created"].to_s) >= since && b["listing_type_id"] == type
+          Time.zone.parse(b["date_created"].to_s) >= since && b["listing_type_id"] == type && same_title?(b, listing)
         rescue ArgumentError, TypeError
           false
         end&.then { |b| { "id" => b["id"], "permalink" => b["permalink"], "status" => b["status"], "title" => b["title"], "recovered" => true } }

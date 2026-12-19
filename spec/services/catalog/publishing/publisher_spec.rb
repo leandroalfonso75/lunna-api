@@ -32,6 +32,7 @@ RSpec.describe Catalog::Publishing::Publisher do
 
     def create_description(id, text) = @descriptions << [ id, text ]
     def flex_enable_item(id) = @flex << id
+    def flex_subscriptions(_seller) = [ { "mode" => "FLEX", "status" => "in" } ]
     def items_by_seller_sku(_seller, _sku) = by_sku
     def items_multiget(_ids) = multiget
     def updates = (@updates ||= [])
@@ -144,6 +145,73 @@ RSpec.describe Catalog::Publishing::Publisher do
     described_class.call(pub, client: client)
     expect(client.created.size).to eq(2)
     expect(pub.reload.results.dig("a", "status")).to eq("publicado")
+  end
+
+  describe "falha momentânea do ML (19/12/2026)" do
+    before { allow_any_instance_of(described_class).to receive(:pause) { |_, s| waits << s } }
+
+    let(:waits) { [] }
+    # recusa com 500 as N primeiras vezes cada [título, SKU] da lista
+    def flaky(times)
+      client.define_singleton_method(:create_item) do |body|
+        key = [ body[:family_name], body[:attributes].find { |a| a[:id] == "SELLER_SKU" }[:value_name] ]
+        if (times[key] ||= 0).positive?
+          times[key] -= 1
+          raise Ml::Client::Error.new(status: 500, path: "/items", body: { message: "Oops! Something went wrong...", error: "internal_server_error" }.to_json)
+        end
+        super(body)
+      end
+    end
+
+    it "tenta de novo sozinho só a que faltou, depois de uma espera" do
+      flaky({ [ "Secador Turbo Marca X 2000W", "SEC-127" ] => 1 })
+      described_class.call(pub, client: client)
+      expect(pub.reload.status).to eq("publicado")
+      expect(client.created.size).to eq(4)
+      expect(waits).to eq([ 30 ])
+      expect(pub.results.dig("a", "items", "v127")).not_to have_key("error")
+    end
+
+    it "persistindo, lista todas as que faltaram e diz que não há o que corrigir; Publicar de novo cria as que faltam, sem adotar a do outro anúncio" do
+      flaky({ [ "Secador Turbo Marca X 2000W", "SEC-127" ] => 3 })
+      described_class.call(pub, client: client)
+      pub.reload
+      expect(waits).to eq([ 30, 60 ])
+      expect(pub.results.dig("a", "error")).to include("1 de 2 variações não subiu", "127V", "Não há nada para corrigir", "Publicar de novo")
+      expect(pub.results.dig("a", "error")).not_to match(/Corrija|Oops/)
+      expect(client.created.size).to eq(3)
+
+      # o outro anúncio tem o mesmo SKU e tipo, criado depois daquela tentativa: é o caso real da MANUORTIZ
+      outro = pub.results.dig("b", "items", "v127", "id")
+      client.by_sku = [ outro ]
+      client.multiget = [ { "code" => 200, "body" => { "id" => outro, "date_created" => Time.current.iso8601, "listing_type_id" => "gold_special", "status" => "active" } } ]
+      described_class.call(pub, client: client)
+      pub.reload
+      expect(pub.status).to eq("publicado")
+      expect(client.created.size).to eq(4)
+      expect(client.created.last).to include(family_name: "Secador Turbo Marca X 2000W")
+      ids = %w[a b].flat_map { |k| pub.results.dig(k, "items").values.map { |i| i["id"] } }
+      expect(ids.uniq.size).to eq(4)
+    end
+
+    it "não adota anúncio do mesmo SKU com outro título; sem resposta do ML não repete sozinho" do
+      pub.update!(data: pub.data.merge("listings" => [ pub.data["listings"].first ]), results: { "a" => { "items" => { "v127" => { "creating_at" => 1.minute.ago.iso8601 } } } })
+      client.by_sku = [ "MLB777" ]
+      client.multiget = [ { "code" => 200, "body" => { "id" => "MLB777", "family_name" => "Outro anúncio", "date_created" => Time.current.iso8601, "listing_type_id" => "gold_special" } } ]
+      allow(client).to receive(:create_item).and_raise(Ml::Client::Error.new(status: nil, path: "/items", body: "timeout"))
+      described_class.call(pub, client: client)
+      expect(pub.reload.results.dig("a", "items", "v127", "id")).to be_nil
+      expect(waits).to eq([])
+    end
+
+    it "conta sem Flex: não pede item a item e avisa uma vez" do
+      allow(client).to receive(:flex_subscriptions).and_raise(Ml::Client::NotFound.new(status: 404, path: "/flex", body: "{}"))
+      described_class.call(pub, client: client)
+      pub.reload
+      expect(client.flex).to eq([])
+      expect(pub.results.dig("a", "note")).to include("não tem o Flex ativo")
+      expect(pub.results.dig("a", "items").values.filter_map { |i| i["warning"] }).to eq([])
+    end
   end
 
   it "fotos sobem em JPEG ajustado para o ML (lado maior de 1200 px)" do
