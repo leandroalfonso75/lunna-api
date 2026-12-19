@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe "fotos de referência por variação", type: :request do
   let(:company) { create(:company) }
   let(:admin) { create(:user, :admin, company: company) }
-  let(:product) { company.catalog_products.create!(kind: "variations", name: "Pó facial", variation_axes: [ "Tom" ]) }
+  let(:product) { company.catalog_products.create!(kind: "variations", name: "Pó facial", variation_axes: [ "Tom" ], images_plan: { "enabled" => true }) }
   let(:png) { "data:image/png;base64,iVBORw0KGgo=" }
 
   def add(key = nil, to: product) = post("/api/catalog_products/#{to.id}/assets", params: { data: png, name: "f.png", variation_key: key }, headers: auth_headers(admin), as: :json)
@@ -16,6 +16,7 @@ RSpec.describe "fotos de referência por variação", type: :request do
     limits = { 0 => 12, 1 => 12, 3 => 18, 10 => 60, 13 => 78, 14 => 80, 20 => 80, 50 => 80 }
     expect(limits.keys.to_h { |n| [ n, product.tap { |p| p.reference_variations = n }.reference_limit ] }).to eq(limits)
     expect(company.catalog_products.new(kind: "simple", reference_variations: 10).reference_limit).to eq(12)
+    expect(company.catalog_products.new(kind: "variations", reference_variations: 10).reference_limit).to eq(12) # caixa desmarcada
     patch "/api/catalog_products/#{product.id}", params: { reference_variations: 3 }, headers: auth_headers(admin), as: :json
     expect(json).to include("reference_variations" => 3, "reference_limit" => 18)
     patch "/api/catalog_products/#{product.id}", params: { reference_variations: 51 }, headers: auth_headers(admin), as: :json

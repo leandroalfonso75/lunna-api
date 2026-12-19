@@ -44,8 +44,11 @@ class CatalogProduct < ApplicationRecord
   # quantas variações contam para as fotos de referência: as informadas ou as já cadastradas, a maior
   def reference_slots = has_variations? ? [ reference_variations.to_i, variations.size ].max : 0
 
+  # caixa "Criar imagens diferentes por variação" marcada: só então as fotos são por variação (19/12/2026)
+  def per_variation_images? = has_variations? && images_plan.to_h["enabled"] == true
+
   def reference_limit
-    return MAX_REFERENCE_IMAGES if reference_slots.zero?
+    return MAX_REFERENCE_IMAGES if reference_slots.zero? || !per_variation_images?
 
     (reference_slots * REFERENCES_PER_VARIATION).clamp(MAX_REFERENCE_IMAGES, MAX_REFERENCES_TOTAL)
   end
