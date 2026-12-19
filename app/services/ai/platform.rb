@@ -35,6 +35,9 @@ module Ai
     def vision_model = setting.ai_vision_model.presence || text_model
     def image_model = setting.ai_image_model
 
+    # marca de cada modelo, para a tela mostrar o logotipo da IA realmente em uso (19/12/2026)
+    def brands(*models) = models.filter_map { |m| m.to_s[/claude|gemini/i]&.downcase }.uniq
+
     # Resposta da OpenRouter que não deu certo: modelo inexistente/retirado (404, ou 400 dizendo que o modelo não é
     # válido) vira alerta no Painel e a mensagem padrão para o usuário. Devolve true quando tratou como indisponível.
     def unavailable_response?(status, body, model)

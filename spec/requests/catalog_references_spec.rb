@@ -77,6 +77,45 @@ RSpec.describe "fotos de referência por variação", type: :request do
     expect(got.map(&:variation_key).tally.values).to eq([ 3 ] * 4)
   end
 
+  it "com imagens diferentes por variação, não avança sem uma foto em cada uma, inclusive a acrescentada depois" do
+    allow(Catalog::AiDraft).to receive(:call)
+    go = lambda do |path, body = {}, verb = :post|
+      public_send(verb, "/api/catalog_products/#{product.id}#{path}", params: body, headers: auth_headers(admin), as: :json)
+    end
+    go.("/generate")
+    expect(json["errors"].first).to include("Informe quantas variações")
+
+    product.update!(variations: vars("BR01", "BR02"))
+    a, b = product.variations.map { |v| v["key"] }
+    seed(1, a)
+    seed(1)
+    go.("/generate")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json["errors"].first).to include("Falta: BR02.")
+    go.("", { status: "pronto" }, :patch)
+    expect(json["errors"].first).to include("BR02")
+    go.("/images", { plan: { enabled: true, slots: [ { scene: "capa_ia", own: true } ] }, confirmed_images: 1 })
+    expect(json["errors"].first).to include("BR02")
+    expect(Catalog::AiDraft).not_to have_received(:call)
+
+    seed(1, b)
+    go.("/generate")
+    expect(response).to have_http_status(:ok)
+    go.("", { variations: product.reload.variations + vars("BR03") }, :patch) # salvar continua liberado
+    expect(response).to have_http_status(:ok)
+    go.("", { status: "pronto" }, :patch)
+    expect(json["errors"].first).to include("BR03")
+
+    product.reload.update!(images_plan: { "enabled" => false })
+    go.("", { status: "pronto" }, :patch)
+    expect(json).to include("status" => "pronto", "ai_brands" => a_hash_including("draft", "photos"))
+  end
+
+  it "o logotipo segue o modelo configurado" do
+    expect(Ai::Platform.brands("anthropic/claude-sonnet-5", "google/gemini-3-pro-image", "anthropic/claude-sonnet-5")).to eq(%w[claude gemini])
+    expect(Ai::Platform.brands("openai/gpt-x", nil)).to eq([])
+  end
+
   it "a lista traz a capa sem carregar as fotos" do
     seed(1)
     foto = product.assets.create!(kind: "foto", mime: "image/png", data: "x", position: 9)

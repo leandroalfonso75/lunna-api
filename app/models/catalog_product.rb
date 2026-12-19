@@ -53,6 +53,21 @@ class CatalogProduct < ApplicationRecord
     (reference_slots * REFERENCES_PER_VARIATION).clamp(MAX_REFERENCE_IMAGES, MAX_REFERENCES_TOTAL)
   end
 
+  # Imagens diferentes por variação exigem ao menos uma foto em cada uma (19/12/2026): o que falta, ou nil
+  def missing_photos_message
+    return unless per_variation_images? && kind == "variations"
+    return "Informe quantas variações o anúncio tem e anexe ao menos uma foto de cada uma." if reference_slots.zero?
+
+    have = CatalogProductAsset.where(catalog_product_id: id, kind: "referencia").where.not(variation_key: nil).distinct.pluck(:variation_key)
+    names = (1..reference_slots).filter_map do |n|
+      v = variations[n - 1].to_h
+      next if ([ v["key"], "ref:#{n}" ] & have).any?
+
+      v["attrs"].to_h.values.compact_blank.join(" / ").presence || v["sku"].presence || "Variação #{n}"
+    end
+    "Anexe ao menos uma foto de cada variação. Falta: #{names.first(8).join(', ')}#{" e mais #{names.size - 8}" if names.size > 8}." if names.any?
+  end
+
   # "ref:2" vira a chave da 2ª variação quando ela já existe; nil = bloco que não existe
   def reference_key(key)
     n = key.to_s[REFERENCE_SLOT, 1]&.to_i

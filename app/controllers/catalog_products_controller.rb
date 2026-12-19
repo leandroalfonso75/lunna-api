@@ -180,7 +180,11 @@ class CatalogProductsController < ApplicationController
     if (%w[package_width package_height package_length weight_gross] & attrs.keys.map(&:to_s)).any? && !attrs.key?(:package_source)
       attrs[:package_source] = "usuario"
     end
-    @product.update!(attrs)
+    @product.assign_attributes(attrs)
+    missing = @product.missing_photos_message if attrs[:status] == "pronto"
+    return render_errors([ missing ], status: :unprocessable_content) if missing
+
+    @product.save!
     render json: detail(@product)
   rescue ActiveRecord::RecordInvalid => e
     render_errors(e.record.errors.full_messages, status: :unprocessable_content)
@@ -198,6 +202,9 @@ class CatalogProductsController < ApplicationController
   end
 
   def generate
+    missing = @product.missing_photos_message
+    return render_errors([ missing ], status: :unprocessable_content) if missing
+
     Catalog::AiDraft.call(@product, replace: ActiveModel::Type::Boolean.new.cast(params[:replace]) == true)
     @product.save!
     render json: detail(@product)
@@ -448,6 +455,9 @@ class CatalogProductsController < ApplicationController
   def generate_images_plan
     save_images_plan
     @product.update!(images_guidance: params[:images_guidance].to_s.strip.first(1000).presence) if params.key?(:images_guidance)
+    missing = @product.missing_photos_message
+    return render_errors([ missing ], status: :unprocessable_content) if missing
+
     plan = Catalog::Images::VariationPlan.new(@product)
     sample = params[:sample_key].presence
     count = plan.pending_count(sample: sample)
@@ -519,6 +529,8 @@ class CatalogProductsController < ApplicationController
     p.as_json(except: %w[company_id]).merge(
       "assets" => p.assets.reset.select(*(CatalogProductAsset.column_names - %w[data])).map { |a| asset_json(a) }, # sem os bytes
       "reference_limit" => p.reference_limit,
+      "ai_brands" => { draft: Ai::Platform.brands(Ai::Platform.text_model, Ai::Platform.vision_model),
+                       photos: Ai::Platform.brands(Ai::Platform.vision_model, Ai::Platform.image_model) },
       "components_info" => components_info(p),
       # produto criado no Lunna: o mesmo formato, com o estoque e o custo cadastrados no Lunna (11/12/2026)
       "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : lunna_stock(p),
