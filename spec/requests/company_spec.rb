@@ -77,6 +77,7 @@ RSpec.describe "/api/company", type: :request do
         expect(company.reload.openrouter_api_key).to eq("sk-or-v1-antiga")
         expect(json["company"]).not_to include("ai_model", "ai_image_model", "ai_key_hint")
         expect(json["company"]["ai_configured"]).to eq(true)
+        expect(json["company"]["ai_brands"].keys).to eq(%w[text image])
         expect(response.body).not_to include("sk-or-v1")
       end
     end

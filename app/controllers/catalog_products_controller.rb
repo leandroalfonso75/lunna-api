@@ -529,8 +529,6 @@ class CatalogProductsController < ApplicationController
     p.as_json(except: %w[company_id]).merge(
       "assets" => p.assets.reset.select(*(CatalogProductAsset.column_names - %w[data])).map { |a| asset_json(a) }, # sem os bytes
       "reference_limit" => p.reference_limit,
-      "ai_brands" => { draft: Ai::Platform.brands(Ai::Platform.text_model, Ai::Platform.vision_model),
-                       photos: Ai::Platform.brands(Ai::Platform.vision_model, Ai::Platform.image_model) },
       "components_info" => components_info(p),
       # produto criado no Lunna: o mesmo formato, com o estoque e o custo cadastrados no Lunna (11/12/2026)
       "erp_stock" => p.from_erp? ? Erp::CatalogStock.call(Current.company, p) : lunna_stock(p),

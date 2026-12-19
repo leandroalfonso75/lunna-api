@@ -108,7 +108,7 @@ RSpec.describe "fotos de referência por variação", type: :request do
 
     product.reload.update!(images_plan: { "enabled" => false })
     go.("", { status: "pronto" }, :patch)
-    expect(json).to include("status" => "pronto", "ai_brands" => a_hash_including("draft", "photos"))
+    expect(json).to include("status" => "pronto")
   end
 
   it "o logotipo segue o modelo configurado" do
