@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe "fotos de referência por variação", type: :request do
   let(:company) { create(:company) }
   let(:admin) { create(:user, :admin, company: company) }
-  let(:product) { company.catalog_products.create!(kind: "variations", name: "Pó facial", variation_axes: [ "Tom" ]) }
+  let(:product) { company.catalog_products.create!(kind: "variations", name: "Pó facial", variation_axes: [ "Tom" ], images_plan: { "enabled" => true }) }
   let(:png) { "data:image/png;base64,iVBORw0KGgo=" }
 
   def add(key = nil, to: product) = post("/api/catalog_products/#{to.id}/assets", params: { data: png, name: "f.png", variation_key: key }, headers: auth_headers(admin), as: :json)
@@ -16,6 +16,7 @@ RSpec.describe "fotos de referência por variação", type: :request do
     limits = { 0 => 12, 1 => 12, 3 => 18, 10 => 60, 13 => 78, 14 => 80, 20 => 80, 50 => 80 }
     expect(limits.keys.to_h { |n| [ n, product.tap { |p| p.reference_variations = n }.reference_limit ] }).to eq(limits)
     expect(company.catalog_products.new(kind: "simple", reference_variations: 10).reference_limit).to eq(12)
+    expect(company.catalog_products.new(kind: "variations", reference_variations: 10).reference_limit).to eq(12) # caixa desmarcada
     patch "/api/catalog_products/#{product.id}", params: { reference_variations: 3 }, headers: auth_headers(admin), as: :json
     expect(json).to include("reference_variations" => 3, "reference_limit" => 18)
     patch "/api/catalog_products/#{product.id}", params: { reference_variations: 51 }, headers: auth_headers(admin), as: :json
@@ -74,6 +75,45 @@ RSpec.describe "fotos de referência por variação", type: :request do
     got = product.reload.draft_reference_images
     expect(got.size).to eq(12)
     expect(got.map(&:variation_key).tally.values).to eq([ 3 ] * 4)
+  end
+
+  it "com imagens diferentes por variação, não avança sem uma foto em cada uma, inclusive a acrescentada depois" do
+    allow(Catalog::AiDraft).to receive(:call)
+    go = lambda do |path, body = {}, verb = :post|
+      public_send(verb, "/api/catalog_products/#{product.id}#{path}", params: body, headers: auth_headers(admin), as: :json)
+    end
+    go.("/generate")
+    expect(json["errors"].first).to include("Informe quantas variações")
+
+    product.update!(variations: vars("BR01", "BR02"))
+    a, b = product.variations.map { |v| v["key"] }
+    seed(1, a)
+    seed(1)
+    go.("/generate")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json["errors"].first).to include("Falta: BR02.")
+    go.("", { status: "pronto" }, :patch)
+    expect(json["errors"].first).to include("BR02")
+    go.("/images", { plan: { enabled: true, slots: [ { scene: "capa_ia", own: true } ] }, confirmed_images: 1 })
+    expect(json["errors"].first).to include("BR02")
+    expect(Catalog::AiDraft).not_to have_received(:call)
+
+    seed(1, b)
+    go.("/generate")
+    expect(response).to have_http_status(:ok)
+    go.("", { variations: product.reload.variations + vars("BR03") }, :patch) # salvar continua liberado
+    expect(response).to have_http_status(:ok)
+    go.("", { status: "pronto" }, :patch)
+    expect(json["errors"].first).to include("BR03")
+
+    product.reload.update!(images_plan: { "enabled" => false })
+    go.("", { status: "pronto" }, :patch)
+    expect(json).to include("status" => "pronto")
+  end
+
+  it "o logotipo segue o modelo configurado" do
+    expect(Ai::Platform.brands("anthropic/claude-sonnet-5", "google/gemini-3-pro-image", "anthropic/claude-sonnet-5")).to eq(%w[claude gemini])
+    expect(Ai::Platform.brands("openai/gpt-x", nil)).to eq([])
   end
 
   it "a lista traz a capa sem carregar as fotos" do

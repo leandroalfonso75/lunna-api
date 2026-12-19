@@ -46,6 +46,9 @@ module Payloads
       fixed_expenses_pct: company.fixed_expenses_pct.to_f,
       # IA única do Lunna: a empresa só sabe se está disponível (chave e modelos ficam no Painel do Lunna)
       ai_configured: company.ai_configured?,
+      # marcas dos modelos em uso, para o logotipo ao lado dos botões de IA (19/12/2026): textos; imagens (gerar + conferir)
+      ai_brands: { text: Ai::Platform.brands(Ai::Platform.text_model, Ai::Platform.vision_model),
+                   image: Ai::Platform.brands(Ai::Platform.vision_model, Ai::Platform.image_model) },
       # ERP conectado à empresa (27/11/2026): a tela mostra o nome dele nos textos, em vez de um ERP fixo (multi-loja)
       erp: erp_payload(company)
     }
