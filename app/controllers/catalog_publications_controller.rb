@@ -349,6 +349,8 @@ class CatalogPublicationsController < ApplicationController
     Rails.cache.fetch([ "ml-flex-available", account.id ], expires_in: 6.hours) do
       client = Catalog::Publishing::MlClientFor.call(pub)
       Array(client&.flex_subscriptions(account.seller_id)).any? { |s| s["mode"].to_s.upcase == "FLEX" && s["status"] == "in" }
+    rescue Ml::Client::NotFound # conta sem assinatura do Flex: o ML responde 404 (antes a tela deixava marcar)
+      false
     end
   rescue StandardError
     nil
