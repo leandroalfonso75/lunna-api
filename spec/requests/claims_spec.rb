@@ -156,6 +156,22 @@ RSpec.describe "/api/claims", type: :request do
     end
   end
 
+  it "detalhe com os códigos do ML em português (21/12/2026)" do
+    c = claim(9, stage: "dispute", status_history: [ { "date" => 1.hour.ago.iso8601, "stage" => "dispute", "status" => "opened", "change_by" => "complainant" } ],
+                 actions_history: [ { "action_name" => "generate_replace", "player_role" => "complainant", "date_created" => 1.hour.ago.iso8601 } ],
+                 expected_resolutions: [ { "expected_resolution" => "change_product", "player_role" => "complainant", "status" => "accepted" } ],
+                 devolution: { "status" => "label_generated", "subtype" => "return_total", "orders" => [], "shipments" => [] },
+                 resolution: { "reason" => "timeout", "benefited" => [ "complainant" ], "closed_by" => "mediator" })
+    get "/api/claims/#{c.claim_id}", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(response).to have_http_status(:ok)
+    body = json["claim"] || json
+    expect(body["status_history"].first["text"]).to eq("Mediação aberta pelo comprador")
+    expect(body["actions_history"].first["text"]).to eq("Comprador pediu a troca do produto")
+    expect(body["expected_resolutions"].first).to include("label" => "Troca do produto", "by_label" => "pelo comprador", "status_label" => "aceita")
+    expect(body["devolution_summary"].first).to eq("label" => "Situação", "value" => "Etiqueta gerada: aguardando o comprador postar")
+    expect(body["resolution"]).to include("reason" => "Prazo encerrado", "benefited" => [ "Comprador" ], "closed_by" => "Mercado Livre")
+  end
+
   describe "A atender e responder" do
     let(:base) { "https://api.mercadolibre.com/post-purchase/v1/claims" }
     let(:seller_actions) { [ { "action" => "send_message_to_complainant", "due_date" => nil, "mandatory" => false }, { "action" => "refund", "mandatory" => false } ] }

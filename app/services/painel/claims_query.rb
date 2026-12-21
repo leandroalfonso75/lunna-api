@@ -20,7 +20,8 @@ module Painel
     # Ações do ML que habilitam a devolução mesmo antes de a devolução existir.
     RETURN_ACTIONS = %w[allow_return generate_return generate_return_async].freeze
     EXPECTED = { "return_product" => "Devolver o produto", "refund" => "Reembolso", "change_product" => "Troca do produto",
-                 "partial_refund" => "Reembolso parcial", "product" => "Receber o produto", "allow_return" => "Permitir devolução" }.freeze
+                 "partial_refund" => "Reembolso parcial", "product" => "Receber o produto", "allow_return" => "Permitir devolução",
+                 "partial_return" => "Devolver parte do produto", "partial_coverage" => "Cobertura parcial do Mercado Livre" }.freeze
 
     # Ações que o ML libera ao vendedor numa reclamação (players[respondent].available_actions).
     ACTIONS = {
@@ -136,8 +137,16 @@ module Painel
       row(claim, order).merge(
         detail: claim.detail, players: claim.players.map { |p| p.merge("role_label" => ROLES[p["role"]] || p["role"]) },
         messages: claim.messages.map { |m| message(m) }.sort_by { |m| m[:date].to_s },
-        status_history: claim.status_history, actions_history: claim.actions_history,
-        expected_resolutions: claim.expected_resolutions.map { |e| e.merge("label" => EXPECTED[e["expected_resolution"]] || e["expected_resolution"]) },
+        # códigos do ML em português (21/12/2026): o texto de cada linha vem pronto
+        status_history: claim.status_history.map { |h| h.merge("text" => ClaimLabels.history(h)) },
+        actions_history: claim.actions_history.map { |x| x.merge("text" => ClaimLabels.action(x)) },
+        expected_resolutions: claim.expected_resolutions.map do |e|
+          e.merge("label" => EXPECTED[e["expected_resolution"]] || ClaimLabels.humanize(e["expected_resolution"]),
+                  "by_label" => ClaimLabels.by(e["player_role"]), "status_label" => ClaimLabels.resolution_status(e["status"]))
+        end,
+        devolution_summary: ClaimLabels.devolution(claim.devolution),
+        evidences_text: Array(claim.evidences).map { |e| ClaimLabels.evidence(e) },
+        detail_errors_text: claim.detail_errors.to_h.keys.map { |k| ClaimLabels.part(k) },
         evidences: claim.evidences, changes: claim.changes_log, reputation: claim.reputation, devolution: claim.devolution,
         reason_info: claim.reason, resolution_raw: claim.resolution, related_entities: claim.related_entities,
         detail_errors: claim.detail_errors, raw: claim.raw
@@ -263,8 +272,9 @@ module Painel
         title: c.detail_title, action_responsible: c.action_responsible,
         action_responsible_label: c.action_responsible && (ROLES[c.action_responsible] || c.action_responsible), due_date: c.due_date,
         affects_reputation: c.affects_reputation, reputation_status: c.reputation_status, has_incentive: c.has_incentive,
-        resolution: c.resolution && { reason: c.resolution["reason"], benefited: Array(c.resolution["benefited"]),
-                                      closed_by: c.resolution["closed_by"], date: c.resolution["date_created"] },
+        resolution: c.resolution && { reason: ClaimLabels.close_reason(c.resolution["reason"]),
+                                      benefited: Array(c.resolution["benefited"]).map { |r| ClaimLabels.who(r) },
+                                      closed_by: ClaimLabels.who(c.resolution["closed_by"]), date: c.resolution["date_created"] },
         devolution_status: return_info(c),
         to_attend: self.class.to_attend?(c),
         deadline: c.due_date,
