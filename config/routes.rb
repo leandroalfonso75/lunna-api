@@ -164,6 +164,8 @@ Rails.application.routes.draw do
     get "attention", to: "attention#show"
     get "messages", to: "messages#index"
     post "messages/:pack_id/send", to: "messages#send_message"
+    post "messages/:pack_id/suggest", to: "messages#suggest"
+    post "messages/:pack_id/attachments", to: "messages#upload_attachment"
     delete "messages/:pack_id", to: "messages#destroy"
     get "questions", to: "questions#index"
     post "questions/:id/answer", to: "questions#answer"

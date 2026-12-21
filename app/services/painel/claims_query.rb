@@ -237,8 +237,9 @@ module Painel
       by_order = claims.filter_map(&:order_id)
       by_ship = claims.select { |c| c.resource == "shipment" }.map(&:resource_id)
       orders = @account.ml_orders.where(order_id: by_order).or(@account.ml_orders.where(shipping_id: by_ship))
-        .select(:order_id, :shipping_id, :buyer_nickname, :buyer_name, :total_amount, :paid_amount, :date_created, :status,
-                Arel.sql("payload->'payments' AS payments"), Arel.sql("shipment->>'logistic_type' AS logistic_type")).to_a
+        .select(:order_id, :shipping_id, :buyer_nickname, :buyer_name, :buyer_city, :buyer_state, :total_amount, :paid_amount, :date_created, :status,
+                Arel.sql("payload->'payments' AS payments"), Arel.sql("shipment->>'logistic_type' AS logistic_type"),
+                Arel.sql("shipment->>'destination_city' AS ship_city"), Arel.sql("shipment->>'destination_state' AS ship_state")).to_a
       items = MlOrderItem.where(order_id: orders.map(&:order_id)).group_by(&:order_id)
       thumbs = @account.ml_items.where(item_id: items.values.flatten.map(&:item_id).uniq).pluck(:item_id, :thumbnail).to_h
       by_id = orders.index_by(&:order_id)
@@ -247,6 +248,9 @@ module Painel
         o = (c.order_id && by_id[c.order_id]) || (c.resource == "shipment" && by_shipping[c.resource_id]) || nil
         line = o && items[o.order_id]&.first
         [ c.claim_id, o && { order_id: o.order_id, buyer_nickname: o.buyer_nickname, buyer_name: o.buyer_name,
+                             # cidade/UF do comprador (21/12/2026): do faturamento; sem ele, do envio
+                             buyer_city: [ o.buyer_city, o.buyer_state ].compact_blank.join("/").presence ||
+                                         [ o.attributes["ship_city"], o.attributes["ship_state"] ].compact_blank.join("/").presence,
                              total: o.total_amount&.to_f, date_created: o.date_created, status: o.status,
                              # tipo de envio da venda (Full, Agência, Flex, Coleta), pedido do usuário em 13/11/2026
                              logistic_type: o.attributes["logistic_type"], logistic: logistic_label(o.attributes["logistic_type"]),

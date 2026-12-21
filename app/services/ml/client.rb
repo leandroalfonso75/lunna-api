@@ -226,9 +226,29 @@ module Ml
 
     # Envia mensagem ao comprador (até 350 caracteres). Escrita: admin, com confirmação, registrada em ml_message_sends.
     # path: caminho da conversa quando não é a padrão (ex.: ".../conversations/ai-seller", conversa com o assistente do ML).
-    def send_pack_message(seller_id, pack_id, buyer_id, text, path: nil)
-      write(:post, path.present? ? "/messages#{path}" : "/messages/packs/#{pack_id}/sellers/#{seller_id}", { tag: "post_sale" },
-            { from: { user_id: seller_id.to_i }, to: { user_id: buyer_id.to_i }, text: text })
+    # attachments: ids devolvidos por upload_message_attachment (21/12/2026)
+    def send_pack_message(seller_id, pack_id, buyer_id, text, path: nil, attachments: [])
+      body = { from: { user_id: seller_id.to_i }, to: { user_id: buyer_id.to_i }, text: text }
+      body[:attachments] = attachments if attachments.present?
+      write(:post, path.present? ? "/messages#{path}" : "/messages/packs/#{pack_id}/sellers/#{seller_id}", { tag: "post_sale" }, body)
+    end
+
+    # Anexo de mensagem de pós-venda (multipart, campo "file") => { "id" => "..." }. Só guarda o arquivo no ML: nada vai
+    # ao comprador até a mensagem ser enviada com o id. Escrita: uma tentativa só.
+    def upload_message_attachment(bytes, filename:, mime:)
+      boundary = "LunnaBoundary#{SecureRandom.hex(12)}"
+      body = +""
+      body << "--#{boundary}\r\n"
+      body << "Content-Disposition: form-data; name=\"file\"; filename=\"#{filename.to_s.tr('"', '')}\"\r\n"
+      body << "Content-Type: #{mime}\r\n\r\n"
+      body.force_encoding(Encoding::BINARY)
+      body << bytes.b << "\r\n--#{boundary}--\r\n".b
+      response = connection.post("/messages/attachments?tag=post_sale&site_id=MLB", body, "Content-Type" => "multipart/form-data; boundary=#{boundary}")
+      return JSON.parse(response.body) if success?(response)
+
+      raise_for(response, "/messages/attachments", size: 2000)
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: "/messages/attachments", body: e.message)
     end
 
     # Sai de uma promoção do anúncio.
