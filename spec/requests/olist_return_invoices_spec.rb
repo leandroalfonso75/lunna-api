@@ -98,6 +98,8 @@ RSpec.describe "/api/claims/olist_return_invoices", type: :request do
 
     expect(v2).to have_received(:create_invoice).with(hash_including(
       tipo: "E", finalidade: 4, refNFe: sale_key, id_natureza_operacao: 339, numero_pedido_ecommerce: "7001", valor_desconto: 10.0,
+      obs: "Número da NF-e referenciada: 2947<br />Data de emissão da NF-e referenciada: 01/12/2026<br />" \
+           "Chave de acesso da NF-e referenciada: #{sale_key}<br />Venda no Mercado Livre nº 9001",
       cliente: hash_including(nome: "Ana Souza", cpf_cnpj: "123.456.789-09", uf: "PE", atualizar_cliente: "N"),
       itens: [ { item: hash_including(id_produto: 777, codigo: "SKU-1", quantidade: 1.0, valor_unitario: 100.0, tipo: "P") } ]))
     expect(olist).to have_received(:reverse_invoice_stock).with(61)

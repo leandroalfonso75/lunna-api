@@ -280,7 +280,7 @@ module Olist
         tipo: "E", finalidade: FINALIDADE_DEVOLUCAO, refNFe: sale[:key],
         data_emissao: Date.current.strftime("%d/%m/%Y"), frete_por_conta: "R",
         numero_pedido_ecommerce: (order.pack_id || order.order_id).to_s,
-        obs: "Devolução da venda #{order.order_id} (NF #{sale[:number]})".truncate(100),
+        obs: complementary_info(sale, order),
         cliente: {
           codigo: contact["codigo"].presence, nome: contact["nome"].to_s.truncate(50), tipo_pessoa: contact["tipoPessoa"].presence,
           cpf_cnpj: contact["cpfCnpj"].presence, ie: contact["inscricaoEstadual"].presence, endereco: addr["endereco"].presence,
@@ -293,6 +293,16 @@ module Olist
         end,
         valor_desconto: discount.positive? ? discount : nil
       }.merge(nature[:id] ? { id_natureza_operacao: nature[:id] } : { natureza_operacao: nature[:name] }).compact
+    end
+
+    # Informações complementares (pedido do usuário em 22/12/2026): o mesmo texto que o Olist põe nas devoluções feitas à
+    # mão (nº, data e chave da nota referenciada) mais o nº da venda no Mercado Livre. O texto enviado substitui o do Olist.
+    def complementary_info(sale, order)
+      date = (Date.parse(sale[:date].to_s).strftime("%d/%m/%Y") rescue sale[:date])
+      [ "Número da NF-e referenciada: #{sale[:number].to_s.sub(/\A0+(?=\d)/, '')}",
+        ("Data de emissão da NF-e referenciada: #{date}" if date.present?),
+        "Chave de acesso da NF-e referenciada: #{sale[:key]}",
+        "Venda no Mercado Livre nº #{order.order_id}" ].compact.join("<br />")
     end
 
     # Natureza de devolução: a das notas de devolução (finalidade 4) já feitas no Olist; sem nenhuma, "Devolução de venda".
