@@ -160,18 +160,37 @@ module Olist
         items: Array(detail["itens"]).map { |i| i.slice("idProduto", "codigo", "descricao", "unidade", "quantidade", "valorUnitario", "ncm", "cfop") } }
     end
 
-    # Itens da nota de venda que são desta venda (em carrinho, a nota tem os itens das outras vendas também).
+    # Itens da nota de venda que são desta venda. Venda sozinha: a nota é só dela, vão todos os itens (o SKU do anúncio
+    # pode ser um kit, e a nota traz os componentes: 22/12/2026, "LS-SC13-BIV-DIF" = secador + difusor). Em carrinho, a
+    # nota tem os itens das outras vendas também: vão os desta venda, pelo SKU ou, no kit, pelos SKUs dos componentes.
     def lines_for(sale, order)
-      skus = order.ml_order_items.to_a
       items = sale[:items]
-      picked = items.select { |i| skus.any? { |s| s.sku.present? && s.sku == i["codigo"] } }
-      picked = items if picked.empty? && items.size == 1 && skus.size == 1
-      picked.map do |i|
-        own = skus.find { |s| s.sku == i["codigo"] }
-        qty = [ own&.quantity.to_i.nonzero? || i["quantidade"].to_f, i["quantidade"].to_f ].min
+      picked = order.pack_id.present? ? pick_from_pack(items, order) : items.map { |i| [ i, i["quantidade"].to_f ] }
+      picked.map do |i, qty|
         { id_produto: i["idProduto"], codigo: i["codigo"], descricao: i["descricao"], unidade: i["unidade"].presence || "UN",
           quantidade: qty.to_f, valor_unitario: i["valorUnitario"].to_f.round(2), ncm: i["ncm"], cfop_venda: i["cfop"] }
       end
+    end
+
+    # => [ [item da nota, quantidade] ]
+    def pick_from_pack(items, order)
+      wanted = Hash.new(0.0)
+      order.ml_order_items.each do |it|
+        next if it.sku.blank?
+
+        kit = OlistProduct.where(company_id: @company.id, sku: it.sku, kind: "K").where.not(status: "E").first
+        if kit&.kit_components.present?
+          ids = kit.kit_components.filter_map { |c| c["id"] }
+          skus = OlistProduct.where(company_id: @company.id, olist_id: ids).pluck(:olist_id, :sku).to_h
+          kit.kit_components.each do |c|
+            sku = c["sku"].presence || skus[c["id"]]
+            wanted[sku] += c["quantity"].to_f * it.quantity.to_i if sku
+          end
+        else
+          wanted[it.sku] += it.quantity.to_i
+        end
+      end
+      items.filter_map { |i| wanted.key?(i["codigo"]) ? [ i, [ wanted[i["codigo"]], i["quantidade"].to_f ].min ] : nil }
     end
 
     # 5xxx (dentro do estado) → 1202; 6xxx (outro estado) → 2202.
@@ -280,7 +299,7 @@ module Olist
         tipo: "E", finalidade: FINALIDADE_DEVOLUCAO, refNFe: sale[:key],
         data_emissao: Date.current.strftime("%d/%m/%Y"), frete_por_conta: "R",
         numero_pedido_ecommerce: (order.pack_id || order.order_id).to_s,
-        obs: "Devolução da venda #{order.order_id} (NF #{sale[:number]})".truncate(100),
+        obs: complementary_info(sale, order),
         cliente: {
           codigo: contact["codigo"].presence, nome: contact["nome"].to_s.truncate(50), tipo_pessoa: contact["tipoPessoa"].presence,
           cpf_cnpj: contact["cpfCnpj"].presence, ie: contact["inscricaoEstadual"].presence, endereco: addr["endereco"].presence,
@@ -293,6 +312,16 @@ module Olist
         end,
         valor_desconto: discount.positive? ? discount : nil
       }.merge(nature[:id] ? { id_natureza_operacao: nature[:id] } : { natureza_operacao: nature[:name] }).compact
+    end
+
+    # Informações complementares (pedido do usuário em 22/12/2026): o mesmo texto que o Olist põe nas devoluções feitas à
+    # mão (nº, data e chave da nota referenciada) mais o nº da venda no Mercado Livre. O texto enviado substitui o do Olist.
+    def complementary_info(sale, order)
+      date = (Date.parse(sale[:date].to_s).strftime("%d/%m/%Y") rescue sale[:date])
+      [ "Número da NF-e referenciada: #{sale[:number].to_s.sub(/\A0+(?=\d)/, '')}",
+        ("Data de emissão da NF-e referenciada: #{date}" if date.present?),
+        "Chave de acesso da NF-e referenciada: #{sale[:key]}",
+        "Venda no Mercado Livre nº #{order.order_id}" ].compact.join("<br />")
     end
 
     # Natureza de devolução: a das notas de devolução (finalidade 4) já feitas no Olist; sem nenhuma, "Devolução de venda".
