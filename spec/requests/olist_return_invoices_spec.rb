@@ -158,4 +158,30 @@ RSpec.describe "/api/claims/olist_return_invoices", type: :request do
     expect(json["results"].first["message"]).to include("token da API v2")
     expect(ReturnInvoiceEmission.count).to eq(0)
   end
+
+  it "kit: venda sozinha leva todos os itens da nota; em carrinho, os componentes do kit desta venda" do
+    order(9001, sku: "KIT-SEC-DIF")                 # venda sozinha: a nota traz os componentes
+    order(9002, pack: 7002, sku: "KIT-SEC-DIF")     # carrinho com outra venda (escova)
+    claim(1, 9001)
+    claim(2, 9002)
+    create(:olist_product, company: company, sku: "SEC", olist_id: 801, kind: "S", status: "A")
+    create(:olist_product, company: company, sku: "KIT-SEC-DIF", olist_id: 900, kind: "K", status: "A",
+                           kit_components: [ { "id" => 801, "quantity" => 1 }, { "id" => 802, "sku" => "DIF", "quantity" => 1 } ])
+    kit_items = [ { "idProduto" => 801, "codigo" => "SEC", "descricao" => "Secador", "unidade" => "UN", "quantidade" => 1, "valorUnitario" => 90.0, "cfop" => "6108" },
+                  { "idProduto" => 802, "codigo" => "DIF", "descricao" => "Difusor", "unidade" => "UN", "quantidade" => 1, "valorUnitario" => 10.0, "cfop" => "6108" } ]
+    escova = { "idProduto" => 803, "codigo" => "ESC", "descricao" => "Escova", "unidade" => "UN", "quantidade" => 1, "valorUnitario" => 50.0, "cfop" => "6108" }
+    allow(olist).to receive(:invoices).and_return("itens" => [])
+    allow(olist).to receive(:invoices).with(tipo: "S", numeroPedidoEcommerce: "9001").and_return("itens" => [ { "id" => 41, "situacao" => "7" } ])
+    allow(olist).to receive(:invoices).with(tipo: "S", numeroPedidoEcommerce: "7002").and_return("itens" => [ { "id" => 42, "situacao" => "7" } ])
+    allow(olist).to receive(:invoice).with(41).and_return(sale_note(41, items: kit_items))
+    allow(olist).to receive(:invoice).with(42).and_return(sale_note(42, items: kit_items + [ escova ]))
+
+    post "/api/claims/olist_return_invoices/preview", params: { account_id: account.id, claim_ids: [ 1, 2 ] }, headers: auth_headers(admin)
+
+    sozinha, carrinho = json["claims"]
+    expect(sozinha).to include("ready" => true, "total" => 100.0, "cfop" => "2202")
+    expect(sozinha["items"].map { |i| i["codigo"] }).to eq(%w[SEC DIF])
+    expect(carrinho).to include("ready" => true, "total" => 100.0)
+    expect(carrinho["items"].map { |i| i["codigo"] }).to eq(%w[SEC DIF]) # a escova é da outra venda do carrinho
+  end
 end
