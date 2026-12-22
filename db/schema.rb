@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_18_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -661,6 +661,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_18_040000) do
     t.uuid "return_invoice_declared_by_id"
     t.datetime "return_invoice_confirmed_check_at"
     t.datetime "attended_at"
+    t.datetime "return_invoice_watch_at"
     t.index ["ml_account_id", "claim_id"], name: "index_ml_claims_on_ml_account_id_and_claim_id", unique: true
     t.index ["ml_account_id", "date_created"], name: "index_ml_claims_on_ml_account_id_and_date_created"
     t.index ["ml_account_id", "status"], name: "index_ml_claims_on_ml_account_id_and_status"

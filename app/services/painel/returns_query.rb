@@ -133,7 +133,9 @@ module Painel
     # e, no Full, o link para emitir no ML (Detalhe da venda › Ver detalhes da NF-e). Antes de voltar: aguardando a chegada.
     def invoice_info(c, status, logistic, order)
       inv = c.return_invoice
-      return { state: "com_nota", label: inv["label"], source: inv["source"], issued_at: inv["issued_at"] } if inv.present?
+      if inv.present?
+        return { state: "com_nota", label: inv["label"], number: inv["number"], source: inv["source"], issued_at: inv["issued_at"] }
+      end
       return { state: "nao_se_aplica", label: "—" } if EXPIRED.include?(status) || (status.blank? && c.status == "closed")
       return { state: "aguardando", label: "aguardando a chegada" } unless FINISHED.include?(status)
       # reclamação de venda que não está no Lunna (anterior à importação): não há como conferir a nota
@@ -146,7 +148,9 @@ module Painel
         return { state: "emitida", label: "nota de retorno emitida", declared_at: declared }
       end
 
+      watch = c.return_invoice_watch_at
       { state: "sem_nota", label: "SEM NOTA", checked_at: c.return_invoice_checked_at,
+        watching: watch.present? && watch > Ml::ReturnInvoiceWatchJob::WINDOW.ago, watch_at: watch,
         not_found_after_declared: declared.present?, declared_at: declared,
         emit_link: full && order ? "https://www.mercadolivre.com.br/vendas/#{order[:order_id]}/detalhe" : nil }
     end

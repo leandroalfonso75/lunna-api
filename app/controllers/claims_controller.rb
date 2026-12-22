@@ -60,6 +60,16 @@ class ClaimsController < ApplicationController
     render_errors([ "Reclamação não encontrada." ], status: :not_found)
   end
 
+  # Clique em "emitir nota" (22/12/2026): o Lunna confere a nota dessa devolução 1, 3, 5 e 10 minutos depois
+  # (Ml::ReturnInvoiceWatchJob); achada, ela sai de SEM NOTA sozinha. Só leitura no ML e no Olist.
+  def watch_return_invoice
+    claim = Current.account.ml_claims.find_by!(claim_id: params[:id].to_i)
+    Ml::ReturnInvoiceWatchJob.start(Current.account, claim)
+    render json: { ok: true, watch_at: claim.return_invoice_watch_at }
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Reclamação não encontrada." ], status: :not_found)
+  end
+
   def undeclare_return_invoice
     claim = Current.account.ml_claims.find_by!(claim_id: params[:id].to_i)
     claim.update_columns(return_invoice_declared_at: nil, return_invoice_declared_by_id: nil)

@@ -208,6 +208,7 @@ Rails.application.routes.draw do
     get "claims/:id/actions", to: "claims#actions"
     post "claims/:id/return_invoice_declared", to: "claims#declare_return_invoice"
     delete "claims/:id/return_invoice_declared", to: "claims#undeclare_return_invoice"
+    post "claims/:id/return_invoice_watch", to: "claims#watch_return_invoice"
     get "promotions", to: "promotions#index"
     get "promotions/export", to: "promotions#export"
     post "promotions/sync", to: "promotions#sync"
