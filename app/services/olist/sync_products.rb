@@ -38,6 +38,7 @@ module Olist
       stock = @client.all(:stock).index_by { |item| item["idProduto"] }
       now = Time.current
       rows = products.map { |item| row_for(item, stock[item["id"]], now) }
+      before = OlistProduct.where(company_id: @connection.company_id).pluck(:olist_id, :stock_available).to_h
 
       OlistProduct.transaction do
         OlistProduct.upsert_all(rows, unique_by: %i[company_id olist_id]) if rows.any?
@@ -46,6 +47,7 @@ module Olist
 
       link_variations
       sync_kits
+      push_stock_to_ml(before, rows)
 
       @run.update!(status: "success", products_count: rows.size, finished_at: Time.current, error: nil)
     rescue Olist::Client::Error, Olist::OAuth::Error => e
@@ -57,6 +59,21 @@ module Olist
     end
 
     private
+
+    # Estoque do ERP no anúncio do ML (22/12/2026): os SKUs cujo disponível mudou (e os kits do ERP que usam algum deles)
+    # vão para Stock::MlSyncJob, que atualiza os anúncios nas contas com o estoque do ERP ligado.
+    def push_stock_to_ml(before, rows)
+      company_id = @connection.company_id
+      return unless MlAccount.where(company_id: company_id, status: "active", stock_sync_enabled: true, stock_sync_erp: true).exists?
+
+      changed = rows.reject { |r| before.key?(r[:olist_id]) && before[r[:olist_id]].to_f == r[:stock_available].to_f }.map { |r| r[:olist_id] }.to_set
+      return if changed.empty?
+
+      products = OlistProduct.where(company_id: company_id).where.not(sku: [ nil, "" ])
+      skus = products.select { |p| changed.include?(p.olist_id) || (p.kind == "K" && Array(p.kit_components).any? { |c| changed.include?(c["id"].to_i) }) }
+                     .map(&:sku).uniq
+      Stock::MlSyncJob.perform_later(company_id, "mudança no estoque do ERP", nil, skus) if skus.any?
+    end
 
     # Liga cada variação ao seu produto pai. A listagem do Olist não diz quem é o pai;
     # quem sabe é o próprio pai (GET /produtos/{id} traz `variacoes`). Só relê o pai

@@ -11,8 +11,16 @@ module Stock
   # sincronização do ML (a cada 5 min), então alteração feita à mão no ML também é corrigida na conferência.
   # Só nas contas com "Atualizar o estoque no Mercado Livre" ligado. Cada gravação fica em ml_stock_syncs.
   # LUNNA_ML_STOCK_WRITES=off (o Lunna local): só registra o que faria, sem gravar no ML.
+  #
+  # Estoque do ERP (22/12/2026, pedido do dono): na conta com "Incluir os produtos do ERP" ligado (a conta que não tem a
+  # integração do próprio Olist), os SKUs do ERP também recebem o disponível do ERP: produto = disponível; kit do ERP =
+  # menor disponível dos componentes ÷ unidades. Desconta as vendas das contas com essa opção que ainda não têm nota de
+  # saída emitida no ERP pelo Lunna (a nota é que baixa o estoque do ERP; antes dela o ERP ainda conta a unidade vendida).
+  # Negativo vai como 0. Anúncio pausado por falta de estoque só recebe estoque (e o ML o reativa) com "Reativar
+  # anúncios pausados por falta de estoque" ligado; pausado à mão nunca é mexido nos SKUs do ERP.
   class MlSync
     Change = Struct.new(:item_id, :variation_id, :sku, :before, :after, :title, keyword_init: true)
+    PENDING_DAYS = 15 # vendas sem nota no ERP mais antigas que isso não são descontadas
     SIMULATED = "simulado: este ambiente não grava estoque no Mercado Livre (LUNNA_ML_STOCK_WRITES=off)".freeze
 
     def self.writes_blocked? = ENV["LUNNA_ML_STOCK_WRITES"].to_s.strip.downcase == "off"
@@ -39,22 +47,26 @@ module Stock
       skus.to_a
     end
 
-    def initialize(account, client: nil, skus: nil)
+    # erp:/reactivate: força as opções (prévia do que mudaria ao ligar); nil = o que está salvo na conta.
+    def initialize(account, client: nil, skus: nil, erp: nil, reactivate: nil)
       @account = account
+      @erp = erp.nil? ? account.stock_sync_erp : erp
+      @reactivate = reactivate.nil? ? account.stock_sync_reactivate : reactivate
       @client = client
       @deduction = Stock::SalesDeduction.new(account)
       @balances = {}
       @skus = skus&.to_set
     end
 
-    # Anúncios controlados pelo Lunna nesta conta: [{ item_id, title, sku, current, target, full }], com as variações.
+    # Anúncios cujo estoque o Lunna cuida nesta conta: [{ item_id, variation_id, title, sku, current, target, source,
+    # paused }], com as variações. source: "lunna" ou "erp".
     def targets
       items.flat_map do |item|
         if item.variations_count.to_i > 1
           variation_targets(item)
         else
-          target = available_for(item.sku)
-          target.nil? ? [] : [ { item_id: item.item_id, variation_id: nil, title: item.title, sku: item.sku, current: item.available_quantity.to_i, target: target } ]
+          target, source = target_for(item.sku, item)
+          target.nil? ? [] : [ row(item, nil, item.sku, item.available_quantity.to_i, target, source) ]
         end
       end
     end
@@ -87,14 +99,93 @@ module Stock
         sku = v["seller_custom_field"].presence || Array(v["attributes"]).find { |a| a["id"] == "SELLER_SKU" }&.dig("value_name")
         next if @skus && !@skus.include?(sku)
 
-        target = available_for(sku)
+        target, source = target_for(sku, item)
         next if target.nil?
 
-        { item_id: item.item_id, variation_id: v["id"], title: item.title, sku: sku, current: v["available_quantity"].to_i, target: target }
+        row(item, v["id"], sku, v["available_quantity"].to_i, target, source)
       end
     rescue Ml::Client::Error => e
       Rails.logger.warn("Stock::MlSync variações #{item.item_id}: #{e.message}")
       []
+    end
+
+    def row(item, variation_id, sku, current, target, source)
+      { item_id: item.item_id, variation_id: variation_id, title: item.title, sku: sku, current: current, target: target,
+        source: source, paused: item.status == "paused" }
+    end
+
+    # [número, "lunna" | "erp"], ou nil quando o Lunna não cuida do estoque deste anúncio.
+    def target_for(sku, item)
+      lunna = available_for(sku)
+      return [ lunna, "lunna" ] unless lunna.nil?
+      return nil unless @erp && erp_item?(item)
+
+      erp = erp_available(sku)
+      erp.nil? ? nil : [ erp, "erp" ]
+    end
+
+    # Ativo, ou pausado por falta de estoque com a opção de reativar ligada. Pausado à mão: nunca.
+    def erp_item?(item)
+      return true if item.status == "active"
+
+      @reactivate && Array(item.sub_status).include?("out_of_stock")
+    end
+
+    # Disponível do SKU no ERP, menos as vendas ainda sem nota; nil quando o SKU não está no ERP (ou é um pai de variações).
+    def erp_available(sku)
+      return nil if sku.blank?
+
+      product = erp_products[sku]
+      return nil if product.nil? || product.variation_kind == "P"
+
+      parts = erp_parts(product, 1)
+      return nil if parts.nil?
+
+      units = parts.map { |p, qty| (erp_free(p) / qty).floor }
+      [ units.min, 0 ].max
+    end
+
+    # [[produto do ERP, unidades]] — o próprio produto, ou os componentes do kit; nil se o kit não puder ser lido.
+    def erp_parts(product, qty)
+      return [ [ product, qty.to_f ] ] unless product.kind == "K"
+
+      comps = Array(product.kit_components)
+      return nil if comps.empty?
+
+      comps.map do |c|
+        part = erp_by_id[c["id"].to_i]
+        q = c["quantity"].to_f
+        return nil if part.nil? || q <= 0
+
+        [ part, q * qty ]
+      end
+    end
+
+    def erp_free(product) = product.stock_available.to_f - pending[product.olist_id].to_f
+
+    # SKU → produto do ERP; com SKU repetido, vale o que não está excluído.
+    def erp_products
+      @erp_products ||= OlistProduct.where(company_id: @account.company_id).where.not(sku: [ nil, "" ]).to_a
+                                    .group_by(&:sku).transform_values { |list| list.find { |p| p.status != "E" } || list.first }
+    end
+
+    def erp_by_id = @erp_by_id ||= OlistProduct.where(company_id: @account.company_id).index_by(&:olist_id)
+
+    # Unidades vendidas (por produto do ERP) nas contas com o estoque do ERP ligado, pagas nos últimos PENDING_DAYS dias,
+    # que ainda não têm a nota de saída emitida no ERP pelo Lunna.
+    def pending
+      @pending ||= begin
+        ids = @account.company.ml_accounts.where(stock_sync_erp: true).pluck(:id) | [ @account.id ]
+        done = ErpInvoice.where(ml_account_id: ids, status: "emitida").select(:order_id)
+        rows = MlOrderItem.joins(:ml_order).merge(MlOrder.where(ml_account_id: ids, status: "paid").where(date_created: PENDING_DAYS.days.ago..))
+                          .where.not(order_id: done).pluck(:sku, :quantity)
+        rows.each_with_object(Hash.new(0)) do |(sku, qty), sum|
+          product = sku.present? && erp_products[sku]
+          next unless product
+
+          Array(erp_parts(product, qty.to_i)).each { |part, units| sum[part.olist_id] += units }
+        end
+      end
     end
 
     # Saldo disponível do SKU pelo Lunna, ou nil quando o SKU não é do Lunna (ou alguma parte é do ERP).
