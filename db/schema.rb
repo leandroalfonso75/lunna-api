@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1386,6 +1386,40 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_050000) do
     t.index ["user_id"], name: "index_radar_searches_on_user_id"
   end
 
+  create_table "return_invoice_emissions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "ml_account_id", null: false
+    t.uuid "user_id"
+    t.bigint "claim_id", null: false
+    t.bigint "order_id"
+    t.string "status", default: "processando", null: false
+    t.boolean "restock", default: true, null: false
+    t.bigint "sale_invoice_id"
+    t.string "sale_number"
+    t.string "sale_serie"
+    t.string "sale_key"
+    t.string "cfop"
+    t.bigint "nature_id"
+    t.string "nature_name"
+    t.jsonb "items", default: [], null: false
+    t.decimal "amount", precision: 12, scale: 2
+    t.bigint "invoice_id"
+    t.string "number"
+    t.string "serie"
+    t.string "access_key"
+    t.string "sefaz_status"
+    t.string "link"
+    t.boolean "authorized", default: false, null: false
+    t.string "stock_status"
+    t.text "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_return_invoice_emissions_on_company_id"
+    t.index ["ml_account_id", "claim_id"], name: "index_return_invoice_emissions_on_ml_account_id_and_claim_id"
+    t.index ["ml_account_id"], name: "index_return_invoice_emissions_on_ml_account_id"
+    t.index ["user_id"], name: "index_return_invoice_emissions_on_user_id"
+  end
+
   create_table "sessions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "user_id", null: false
     t.string "token_digest", null: false
@@ -1754,6 +1788,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_050000) do
   add_foreign_key "radar_collections", "users", column: "requested_by_user_id", on_delete: :nullify
   add_foreign_key "radar_searches", "companies", on_delete: :cascade
   add_foreign_key "radar_searches", "users", on_delete: :nullify
+  add_foreign_key "return_invoice_emissions", "companies"
+  add_foreign_key "return_invoice_emissions", "ml_accounts"
+  add_foreign_key "return_invoice_emissions", "users"
   add_foreign_key "sessions", "users", on_delete: :cascade
   add_foreign_key "shopee_items", "shopee_shops", on_delete: :cascade
   add_foreign_key "shopee_oauth_states", "companies"

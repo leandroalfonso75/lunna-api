@@ -70,6 +70,23 @@ class ClaimsController < ApplicationController
     render_errors([ "Reclamação não encontrada." ], status: :not_found)
   end
 
+  # Nota de devolução pelo Olist (22/12/2026), vendas Agência/Flex: conferência (nota de venda, itens, CFOP, sugestão de
+  # estoque), emissão de uma ou várias (claims: [ { claim_id, restock } ], em fila) e o andamento delas.
+  def olist_return_preview
+    render json: olist_return_service.preview(claim_ids_param)
+  end
+
+  def olist_return_emit
+    choices = Array(params[:claims]).map { |c| c.respond_to?(:permit) ? c.permit(:claim_id, :restock).to_h.symbolize_keys : c.to_h.symbolize_keys }
+    return render_errors([ "Escolha as devoluções." ], status: :unprocessable_content) if choices.empty?
+
+    render json: { results: olist_return_service.enqueue(choices) }
+  end
+
+  def olist_return_status
+    render json: { emissions: Olist::ReturnInvoice.summaries(Current.account, claim_ids_param) }
+  end
+
   def undeclare_return_invoice
     claim = Current.account.ml_claims.find_by!(claim_id: params[:id].to_i)
     claim.update_columns(return_invoice_declared_at: nil, return_invoice_declared_by_id: nil)
@@ -160,4 +177,10 @@ class ClaimsController < ApplicationController
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Reclamação não encontrada." ], status: :not_found)
   end
+
+  private
+
+  def olist_return_service = Olist::ReturnInvoice.new(Current.account, user: Current.user)
+
+  def claim_ids_param = Array(params[:claim_ids]).map(&:to_i).select(&:positive?)
 end
