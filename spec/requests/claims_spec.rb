@@ -14,7 +14,7 @@ RSpec.describe "/api/claims", type: :request do
 
   it "lista as reclamações com a venda ligada (pelo pedido ou pelo envio) e o andamento da importação" do
     MlOrder.create!(order_id: 10, ml_account: account, status: "paid", date_created: 2.days.ago, total_amount: 50, shipping_id: 700,
-                    buyer_nickname: "COMPRA1", buyer_name: "Maria", shipment: { "logistic_type" => "fulfillment" })
+                    buyer_nickname: "COMPRA1", buyer_name: "Maria", shipment: { "logistic_type" => "fulfillment", "destination_city" => "Recife", "destination_state" => "PE" })
     MlOrderItem.create!(order_id: 10, item_id: "MLB1", sku: "SKU-1", title: "Batom", quantity: 1, unit_price: 50, sale_fee: 5)
     claim(1, resource: "order", resource_id: 10, order_id: 10, details_synced_at: Time.current, affects_reputation: true, action_responsible: "seller")
     claim(2, resource: "shipment", resource_id: 700, status: "closed", claim_type: "cancel_purchase", date_created: 2.days.ago)
@@ -28,7 +28,7 @@ RSpec.describe "/api/claims", type: :request do
     first = json["claims"].first
     expect(first).to include("type_label" => "Reclamação", "stage_label" => "Mediação", "status_label" => "Aberta",
                              "action_responsible_label" => "Você", "affects_reputation" => true, "detailed" => true)
-    expect(first["order"]).to include("order_id" => 10, "buyer_name" => "Maria", "logistic" => "Full")
+    expect(first["order"]).to include("order_id" => 10, "buyer_name" => "Maria", "logistic" => "Full", "buyer_city" => "Recife/PE")
     expect(first["order"]["item"]).to include("sku" => "SKU-1")
     expect(json["claims"][1]["order"]).to include("order_id" => 10) # pelo envio
     expect(json["claims"][2]["order"]).to be_nil # venda fora do Lunna
@@ -154,6 +154,22 @@ RSpec.describe "/api/claims", type: :request do
       get "/api/claims", params: { account_id: account.id, sort: "return_state", dir: "asc" }, headers: auth_headers(member)
       expect(json["claims"].first["claim_id"]).to eq(1)
     end
+  end
+
+  it "detalhe com os códigos do ML em português (21/12/2026)" do
+    c = claim(9, stage: "dispute", status_history: [ { "date" => 1.hour.ago.iso8601, "stage" => "dispute", "status" => "opened", "change_by" => "complainant" } ],
+                 actions_history: [ { "action_name" => "generate_replace", "player_role" => "complainant", "date_created" => 1.hour.ago.iso8601 } ],
+                 expected_resolutions: [ { "expected_resolution" => "change_product", "player_role" => "complainant", "status" => "accepted" } ],
+                 devolution: { "status" => "label_generated", "subtype" => "return_total", "orders" => [], "shipments" => [] },
+                 resolution: { "reason" => "timeout", "benefited" => [ "complainant" ], "closed_by" => "mediator" })
+    get "/api/claims/#{c.claim_id}", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(response).to have_http_status(:ok)
+    body = json["claim"] || json
+    expect(body["status_history"].first["text"]).to eq("Mediação aberta pelo comprador")
+    expect(body["actions_history"].first["text"]).to eq("Comprador pediu a troca do produto")
+    expect(body["expected_resolutions"].first).to include("label" => "Troca do produto", "by_label" => "pelo comprador", "status_label" => "aceita")
+    expect(body["devolution_summary"].first).to eq("label" => "Situação", "value" => "Etiqueta gerada: aguardando o comprador postar")
+    expect(body["resolution"]).to include("reason" => "Prazo encerrado", "benefited" => [ "Comprador" ], "closed_by" => "Mercado Livre")
   end
 
   describe "A atender e responder" do

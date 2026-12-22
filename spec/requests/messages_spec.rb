@@ -91,6 +91,68 @@ RSpec.describe "Mensagens (/api/messages)", type: :request do
     expect(account.ml_message_sends.sole).to have_attributes(ok: true)
   end
 
+  describe "IA, anexos e cidade (21/12/2026)" do
+    let!(:conv) do
+      account.ml_conversations.create!(pack_id: 10, buyer_id: 99, status: "active", messages_count: 2, last_from: "buyer", seller_max_length: 350,
+                                       messages: [ { "id" => "a", "from" => 99, "to" => 430, "text" => "Chegou sem o difusor", "date" => "2026-12-20T10:00:00Z" },
+                                                   { "id" => "b", "from" => 430, "to" => 99, "text" => "Oi! Vamos ver. Equipe Loja", "date" => "2026-12-20T11:00:00Z" },
+                                                   { "id" => "c", "from" => 99, "to" => 430, "text" => "E aí?", "date" => "2026-12-21T09:00:00Z",
+                                                     "attachments" => [ { "original_filename" => "foto.jpg" } ] } ])
+    end
+    let(:png) { "data:image/png;base64,#{Base64.strict_encode64('PNGDATA')}" }
+
+    before { MlOrder.find(10).update!(buyer_city: "Palhoça", buyer_state: "SC", buyer_name: "Ana") }
+
+    it "a IA recebe a conversa inteira (com o que a loja já mandou), a venda e o produto; nada é enviado" do
+      stub_request(:get, %r{#{ml}/items/MLB1}).to_return(status: 200, body: { id: "MLB1", attributes: [ { name: "Voltagem", value_name: "220V" } ] }.to_json)
+      stub_request(:get, %r{#{ml}/items/MLB1/description}).to_return(status: 200, body: { plain_text: "Acompanha difusor." }.to_json)
+      seen = nil
+      allow(Ai::JsonChat).to receive(:call) { |_, **kw| seen = kw; { "answer" => "Oi, Ana! Vou enviar o difusor hoje. Equipe Loja", "confidence" => "alta" } }
+      post "/api/messages/10/suggest", params: { account_id: account.id }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+      expect(json).to include("answer" => "Oi, Ana! Vou enviar o difusor hoje. Equipe Loja", "too_long" => false)
+      expect(seen[:user]).to include("Comprador: Chegou sem o difusor", "Loja: Oi! Vamos ver. Equipe Loja", "Comprador: E aí? [anexos: foto.jpg]",
+                                     "1× Secador (SKU S)", "Palhoça/SC", "Voltagem: 220V", "Acompanha difusor.")
+      expect(seen[:system]).to include("no máximo 350 caracteres")
+      expect(WebMock).not_to have_requested(:post, %r{#{ml}/messages})
+    end
+
+    it "anexo: só JPG, PNG ou PDF até 5 MB; sobe ao ML e vai junto da mensagem pelo id" do
+      post "/api/messages/10/attachments", params: { account_id: account.id, data: "data:text/plain;base64,eA==", name: "a.txt" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to include("JPG, PNG ou PDF")
+      big = "data:application/pdf;base64,#{Base64.strict_encode64('x' * (5.megabytes + 1))}"
+      post "/api/messages/10/attachments", params: { account_id: account.id, data: big, name: "a.pdf" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to include("5 MB")
+
+      up = stub_request(:post, "#{ml}/messages/attachments?tag=post_sale&site_id=MLB").with { |r| r.body.include?("PNGDATA") && r.body.include?('filename="nota fiscal.png"') }
+                                                                                       .to_return(status: 200, body: { id: "ATT-1" }.to_json)
+      post "/api/messages/10/attachments", params: { account_id: account.id, data: png, name: "nota fiscal.png" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:created)
+      expect(json).to include("id" => "ATT-1", "name" => "nota fiscal.png")
+      expect(up).to have_been_requested.once
+
+      sent = stub_request(:post, %r{#{ml}/messages/packs/10/sellers/430})
+        .with(body: { from: { user_id: 430 }, to: { user_id: 99 }, text: "Segue a nota.", attachments: [ "ATT-1" ] }.to_json).to_return(status: 200, body: "{}")
+      stub_pack(10, [])
+      post "/api/messages/10/send", params: { account_id: account.id, text: "Segue a nota.", confirm: true, attachments: [ { id: "ATT-1", name: "nota fiscal.png" } ] },
+                                    headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:ok)
+      expect(sent).to have_been_requested.once
+      expect(account.ml_message_sends.last.text).to include("[anexos: nota fiscal.png]")
+    end
+
+    it "anexo recusado pelo ML vira mensagem em português" do
+      stub_request(:post, %r{#{ml}/messages/attachments}).to_return(status: 400, body: { error: "invalid_extension", message: "bad" }.to_json)
+      post "/api/messages/10/attachments", params: { account_id: account.id, data: png, name: "x.png" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to eq("O Mercado Livre recusou o anexo: o tipo do arquivo não é aceito.")
+    end
+
+    it "a lista traz a cidade/UF do comprador" do
+      get "/api/messages", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(json["conversations"].first["buyer"]).to include("name" => "Ana", "city" => "Palhoça/SC")
+    end
+  end
+
   it "pontos do menu: reclamações, perguntas e mensagens a atender" do
     account.ml_conversations.create!(pack_id: 10, buyer_id: 99, status: "active", messages_count: 1, last_from: "buyer")
     account.ml_conversations.create!(pack_id: 11, buyer_id: 98, status: "blocked", messages_count: 1, last_from: "buyer")
