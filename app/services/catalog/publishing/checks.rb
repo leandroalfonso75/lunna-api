@@ -147,6 +147,8 @@ module Catalog
         axes = ctx.variations? ? Array(ctx.product.variation_axes) : []
         axes.each do |axis|
           add.("ficha", "Escolha o campo do Mercado Livre para a variação \"#{axis}\".") if pub.data.dig("variation_attributes", axis).blank?
+          wrong = VariationFields.problem(category, axis, pub.data.dig("variation_attributes", axis))
+          add.("ficha", wrong) if wrong
         end
       end
 
