@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1219,6 +1219,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
     t.datetime "updated_at", null: false
     t.string "costs_status"
     t.datetime "costs_checked_at"
+    t.text "api_v2_token"
+    t.string "api_v2_status"
+    t.string "api_v2_account"
+    t.datetime "api_v2_checked_at"
     t.index ["company_id"], name: "index_olist_connections_on_company_id", unique: true
     t.index ["connected_by_user_id"], name: "index_olist_connections_on_connected_by_user_id"
   end
