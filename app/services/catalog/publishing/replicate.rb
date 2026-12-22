@@ -209,7 +209,7 @@ module Catalog
 
         target_client = MlClientFor.call(pub) or return
         cat = Category.load(target_client, category_id)
-        pub.update!(data: pub.data.merge("category" => cat)) if cat["listing_allowed"]
+        pub.update!(data: VariationFields.fit(pub.data.merge("category" => cat), pub.catalog_product.variation_axes)) if cat["listing_allowed"]
       rescue StandardError => e
         @warnings << "A categoria do anúncio não pôde ser carregada (#{e.class.name.demodulize}); escolha no Anunciar."
       end

@@ -74,13 +74,8 @@ class CatalogPublicationsController < ApplicationController
     return render_errors([ "Esta categoria não aceita anúncios; escolha uma mais específica." ], status: :unprocessable_content) unless cat["listing_allowed"]
 
     data = @pub.data.merge("category" => cat)
-    # eixos das variações: o campo do ML com o mesmo nome (ou o palpite) quando a categoria tem
-    ids = cat["attributes"].map { |a| a["id"] }
-    data["variation_attributes"] = Array(@pub.catalog_product.variation_axes).to_h do |axis|
-      current = data.dig("variation_attributes", axis)
-      by_name = cat["attributes"].find { |a| Catalog::Publishing::MlPayload.norm(a["name"]) == Catalog::Publishing::MlPayload.norm(axis) }&.dig("id")
-      [ axis, ids.include?(current) ? current : (by_name || current) ]
-    end.compact
+    # eixos das variações: o campo que a categoria usa para variação (22/12/2026; ver VariationFields)
+    data = Catalog::Publishing::VariationFields.fit(data, @pub.catalog_product.variation_axes)
     @pub.update!(data: data)
     fill_specs(force: false) # a ficha do ML é preenchida pela IA ao escolher a categoria
     render json: payload(@pub)
