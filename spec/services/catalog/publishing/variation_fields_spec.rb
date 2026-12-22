@@ -22,6 +22,8 @@ RSpec.describe Catalog::Publishing::VariationFields do
   it "a conferência avisa quando o campo escolhido não serve para variação" do
     expect(described_class.problem(bases, "Tom", "COLOR")).to eq("O campo \"Cor\" não monta a escolha de variações nesta categoria: para a variação \"Tom\", use \"Tom\".")
     expect(described_class.problem(bases, "Tom", "FOUNDATION_TONE")).to be_nil
+    sem_cor = bases.merge("attributes" => bases["attributes"].reject { |a| a["id"] == "COLOR" })
+    expect(described_class.problem(sem_cor, "Tom", "COLOR")).to start_with("O campo \"Cor\" não monta")
     expect(described_class.problem({ "attributes" => [] }, "Tom", "COLOR")).to be_nil
   end
 end

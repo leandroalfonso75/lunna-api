@@ -7,6 +7,10 @@ module Catalog
       # campos que a categoria marca para variação, mas que não são eixos (identificação do produto)
       NOT_AXES = %w[GTIN SELLER_SKU EMPTY_GTIN_REASON AGID MPN PACKAGE_HEIGHT PACKAGE_WIDTH PACKAGE_LENGTH PACKAGE_WEIGHT PACKAGE_DATA_SOURCE].freeze
 
+      # nome do campo quando a categoria não o lista (para o aviso nunca mostrar o código)
+      KNOWN_NAMES = { "COLOR" => "Cor", "MAIN_COLOR" => "Cor principal", "SIZE" => "Tamanho", "VOLTAGE" => "Voltagem", "FLAVOR" => "Sabor",
+                      "FRAGRANCE" => "Fragrância", "MODEL" => "Modelo" }.freeze
+
       module_function
 
       def options(category) = Array(category.to_h["attributes"]).select { |a| a["variation"] && !NOT_AXES.include?(a["id"]) }
@@ -38,7 +42,7 @@ module Catalog
         opts = options(category)
         return nil if opts.empty? || current.blank? || opts.any? { |a| a["id"] == current }
 
-        chosen = Array(category.to_h["attributes"]).find { |a| a["id"] == current }&.dig("name") || current
+        chosen = Array(category.to_h["attributes"]).find { |a| a["id"] == current }&.dig("name") || KNOWN_NAMES[current] || current.to_s.tr("_", " ").capitalize
         "O campo \"#{chosen}\" não monta a escolha de variações nesta categoria: para a variação \"#{axis}\", use #{opts.map { |a| "\"#{a['name']}\"" }.join(' ou ')}."
       end
     end
