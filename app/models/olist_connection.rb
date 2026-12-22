@@ -6,7 +6,7 @@ class OlistConnection < ApplicationRecord
   belongs_to :company
   belongs_to :connected_by_user, class_name: "User", optional: true
 
-  encrypts :access_token, :refresh_token
+  encrypts :access_token, :refresh_token, :api_v2_token
 
   validates :status, inclusion: { in: STATUSES }
 

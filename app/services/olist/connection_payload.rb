@@ -17,6 +17,9 @@ module Olist
         refresh_expires_at: connection.refresh_expires_at,
         products_count: company.olist_products.count,
         costs: { status: connection.costs_status, checked_at: connection.costs_checked_at },
+        # token da API v2 (notas de devolução): nunca volta para a tela, só os 4 últimos caracteres
+        api_v2: { saved: connection.api_v2_token.present?, hint: connection.api_v2_token.to_s.last(4).presence,
+                  status: connection.api_v2_status, account: connection.api_v2_account, checked_at: connection.api_v2_checked_at },
         last_sync: (run = company.olist_sync_runs.recent.first) && run_payload(run)
       }
     end

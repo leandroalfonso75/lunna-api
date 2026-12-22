@@ -3,18 +3,22 @@
 #     o ML emite a nota "Devolução de mercadorias" (fiscal_data.transaction_type = "devolution") nesse envio.
 #   - Agência, Flex e demais: a nota de entrada no Olist (GET /notas?tipo=E), do mesmo comprador (CPF/CNPJ da venda ou,
 #     sem documento, o nome), emitida a partir da abertura da reclamação, de preferência com o SKU da venda.
-# Somente leitura. Cada devolução sem nota é conferida de novo a cada RECHECK; achada a nota, não é mais consultada.
+# Somente leitura. Cada devolução sem nota é conferida de novo a cada RECHECK (30 min nas reclamações dos últimos
+# RECENT_DAYS dias, desde 22/12/2026; 6 h nas mais antigas); achada a nota, não é mais consultada. Depois do clique em
+# "emitir nota", Ml::ReturnInvoiceWatchJob confere a devolução nos minutos seguintes (force: true).
 module Ml
   module Sync
     module ReturnInvoices
       BATCH = 40
-      RECHECK = 6.hours
+      RECHECK = 30.minutes
+      RECHECK_OLD = 6.hours
+      RECENT_DAYS = 90
       OLIST_PAGES = 10
       Result = Struct.new(:found, :checked, :notes, keyword_init: true)
 
-      def self.call(client, account, olist: nil, only: nil)
+      def self.call(client, account, olist: nil, only: nil, force: false)
         notes = []
-        scope = pending(account)
+        scope = force ? without_invoice(account) : pending(account)
         scope = scope.where(id: only) if only
         claims = scope.limit(only ? only.size : BATCH).to_a
         return Result.new(found: 0, checked: 0, notes: notes) if claims.empty?
@@ -39,11 +43,18 @@ module Ml
         Result.new(found: found, checked: claims.size, notes: notes)
       end
 
-      # Devoluções efetivadas (o produto voltou) ainda sem nota, conferidas há mais de RECHECK.
-      def self.pending(account)
+      # Devoluções efetivadas (o produto voltou) ainda sem nota.
+      def self.without_invoice(account)
         account.ml_claims.where("devolution->>'status' = ?", "delivered").where(return_invoice: nil)
-               .where("return_invoice_checked_at IS NULL OR return_invoice_checked_at < ?", RECHECK.ago)
-               .order(Arel.sql("return_invoice_checked_at NULLS FIRST"), date_created: :desc)
+      end
+
+      # As sem nota conferidas há mais de RECHECK (recentes) ou RECHECK_OLD (antigas).
+      def self.pending(account)
+        recent = RECENT_DAYS.days.ago
+        without_invoice(account)
+          .where("return_invoice_checked_at IS NULL OR (ml_claims.date_created >= :recent AND return_invoice_checked_at < :fast) " \
+                 "OR return_invoice_checked_at < :slow", recent: recent, fast: RECHECK.ago, slow: RECHECK_OLD.ago)
+          .order(Arel.sql("return_invoice_checked_at NULLS FIRST"), date_created: :desc)
       end
 
       def self.orders_for(account, claims)

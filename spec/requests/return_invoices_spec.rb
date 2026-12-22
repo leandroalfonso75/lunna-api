@@ -88,4 +88,49 @@ RSpec.describe Ml::Sync::ReturnInvoices, type: :request do
     delete "/api/claims/30/return_invoice_declared", params: { account_id: account.id }, headers: auth_headers(admin)
     expect(response).to have_http_status(:no_content)
   end
+  it "clique em emitir nota: confere 1, 3, 5 e 10 min depois e, achada a nota, a devolução sai de SEM NOTA sozinha" do
+    admin = create(:user, :admin, company: company)
+    order(40, "fulfillment", ship: 740)
+    claim(50, 40)
+    MlClaim.find_by(claim_id: 50).update_columns(return_invoice_checked_at: 2.minutes.ago)
+
+    expect do
+      post "/api/claims/50/return_invoice_watch", params: { account_id: account.id }, headers: auth_headers(admin)
+    end.to have_enqueued_job(Ml::ReturnInvoiceWatchJob).exactly(4).times
+    expect(response).to have_http_status(:ok)
+
+    get "/api/claims/returns", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(json["tabs"]["sem_nota"].first["return_invoice"]).to include("state" => "sem_nota", "watching" => true)
+
+    allow(Ml::OAuth).to receive(:refresh!)
+    stub = stub_request(:get, "#{ml}/users/430/invoices/shipments/740").to_return(status: 200, body: {
+      invoice_number: 26382, invoice_series: "1", issued_date: "2026-12-17T12:41:06Z",
+      fiscal_data: { transaction_type: "devolution" }, attributes: { invoice_key: "4226" }
+    }.to_json)
+    Ml::ReturnInvoiceWatchJob.perform_now(account.id, MlClaim.find_by(claim_id: 50).id) # conferida há 2 min: força
+    expect(stub).to have_been_requested.once
+    Ml::ReturnInvoiceWatchJob.perform_now(account.id, MlClaim.find_by(claim_id: 50).id) # já achada: não consulta de novo
+    expect(stub).to have_been_requested.once
+
+    get "/api/claims/returns", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(json["tabs"]["sem_nota"]).to eq([])
+    row = json["tabs"].except("sem_nota").values.flatten.find { |r| r["claim_id"] == 50 }
+    expect(row["return_invoice"]).to include("state" => "com_nota", "label" => "026382-1", "number" => "026382")
+
+    travel 12.minutes
+    MlClaim.find_by(claim_id: 50).update_columns(return_invoice: nil)
+    get "/api/claims/returns", params: { account_id: account.id }, headers: auth_headers(member)
+    expect(json["tabs"]["sem_nota"].first["return_invoice"]).to include("watching" => false)
+  end
+
+  it "confere de novo a cada 30 minutos as reclamações recentes e a cada 6 horas as antigas" do
+    order(60, "fulfillment", ship: 760)
+    order(61, "fulfillment", ship: 761)
+    claim(70, 60).update_columns(return_invoice_checked_at: 40.minutes.ago)
+    claim(71, 61).update_columns(return_invoice_checked_at: 40.minutes.ago, date_created: 120.days.ago)
+    expect(described_class.pending(account).pluck(:claim_id)).to eq([ 70 ])
+
+    MlClaim.find_by(claim_id: 71).update_columns(return_invoice_checked_at: 7.hours.ago)
+    expect(described_class.pending(account).pluck(:claim_id)).to match_array([ 70, 71 ])
+  end
 end

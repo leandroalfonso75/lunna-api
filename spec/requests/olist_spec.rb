@@ -189,4 +189,35 @@ RSpec.describe "Olist ERP", type: :request do
       expect(ids).not_to include(other.id)
     end
   end
+  describe "token da API v2 (notas de devolução)" do
+    let(:info) { "https://api.tiny.com.br/api2/info.php" }
+
+    before { create(:olist_connection, company: company) }
+
+    it "testa antes de gravar, grava cifrado e só mostra os 4 últimos caracteres" do
+      stub_request(:post, info).with(body: hash_including("token" => "errado")).to_return(status: 200, body: { retorno: { status: "Erro", erros: [ { erro: "token invalido" } ] } }.to_json)
+      stub_request(:post, info).with(body: hash_including("token" => "abcd1234wxyz")).to_return(status: 200, body: { retorno: { status: "OK", conta: { razao_social: "Loja Teste Ltda" } } }.to_json)
+
+      put "/api/olist/api_v2_token", params: { token: "errado" }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["errors"].first).to include("token invalido")
+      expect(company.olist_connection.reload.api_v2_token).to be_nil
+
+      put "/api/olist/api_v2_token", params: { token: "abcd1234wxyz" }, headers: auth_headers(member)
+      expect(response).to have_http_status(:forbidden)
+
+      put "/api/olist/api_v2_token", params: { token: " abcd1234wxyz " }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+      expect(json.dig("olist", "api_v2")).to include("saved" => true, "hint" => "wxyz", "status" => "ok", "account" => "Loja Teste Ltda")
+      expect(response.body).not_to include("abcd1234")
+      raw = ActiveRecord::Base.connection.select_value("SELECT api_v2_token FROM olist_connections")
+      expect(raw).not_to include("abcd1234") # cifrado no banco
+
+      post "/api/olist/api_v2_token/test", headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+
+      delete "/api/olist/api_v2_token", headers: auth_headers(admin)
+      expect(company.olist_connection.reload.api_v2_token).to be_nil
+    end
+  end
 end

@@ -46,6 +46,13 @@ module Olist
       get("/notas", params.merge(tipo: "E"))
     end
 
+    # Nota de devolução (22/12/2026): nota de venda pelo nº do pedido no marketplace, detalhe, contato e estoque da nota.
+    def invoices(params = {}) = get("/notas", params)
+    def invoice(id) = get("/notas/#{Integer(id)}")
+    def contact(id) = get("/contatos/#{Integer(id)}")
+    def launch_invoice_stock(id) = write(:post, "/notas/#{Integer(id)}/lancar-estoque", {})
+    def reverse_invoice_stock(id) = write(:post, "/notas/#{Integer(id)}/estornar-estoque", {})
+
     def products(params = {})
       get("/produtos", params)
     end
