@@ -4,6 +4,9 @@
 module Painel
   module PromotionSettings
     MODES = %w[margin price].freeze
+    # Onde os limites valem (22/12/2026, pedido do dono): escolhido na hora de salvar. item = só este anúncio; sku = todos
+    # os anúncios do mesmo SKU; variations = o SKU e as outras variações do produto (outros SKUs do mesmo pai no Olist).
+    SCOPES = %w[item sku variations].freeze
     FIELDS = %i[min_margin_pct max_margin_pct min_price max_price automation_enabled rules_note].freeze
     TEMP_FIELDS = %i[temp_limit_mode temp_min_margin_pct temp_max_margin_pct temp_min_price temp_max_price temp_until].freeze
 
@@ -15,9 +18,15 @@ module Painel
       bool = ActiveModel::Type::Boolean.new
       # "Limites do produto valem para as variações e o SKU" (Configurações › Promoções, ligado por padrão): sem marcar nada,
       # vale para todos; only_this: true grava só neste anúncio (exceção)
-      follow = account.company.promo_limits_follow_product && !bool.cast(attrs[:only_this])
-      apply_sku = (follow || bool.cast(attrs[:apply_to_sku])) && item.sku.present?
-      apply_variations = follow || bool.cast(attrs[:apply_to_variations]) || false
+      scope = attrs[:scope].to_s
+      if SCOPES.include?(scope)
+        apply_sku = scope != "item" && item.sku.present?
+        apply_variations = scope == "variations"
+      else # sem a escolha (chamadas antigas): como antes
+        follow = account.company.promo_limits_follow_product && !bool.cast(attrs[:only_this])
+        apply_sku = (follow || bool.cast(attrs[:apply_to_sku])) && item.sku.present?
+        apply_variations = follow || bool.cast(attrs[:apply_to_variations]) || false
+      end
       values = FIELDS.each_with_object({}) { |f, h| h[f] = blank_to_nil(attrs[f]) if attrs.key?(f) }
       values[:automation_enabled] = true if values.key?(:automation_enabled) && values[:automation_enabled].nil?
       values[:rules_note] = values[:rules_note].to_s.strip.first(2000).presence if values.key?(:rules_note)
@@ -30,10 +39,11 @@ module Painel
       targets += account.ml_items.where(sku: item.sku).where.not(item_id: item.item_id).pluck(:item_id) if apply_sku
       targets += variation_item_ids(account, item) if apply_variations
 
+      skus = account.ml_items.where(item_id: targets).pluck(:item_id, :sku).to_h # o SKU de cada anúncio, não o do que foi salvo
       MlPromotionSetting.transaction do
         targets.uniq.map do |id|
           setting = account.ml_promotion_settings.find_or_initialize_by(item_id: id)
-          setting.assign_attributes(values.merge(sku: item.sku, limit_mode: mode, apply_to_sku: apply_sku || false,
+          setting.assign_attributes(values.merge(sku: skus[id] || item.sku, limit_mode: mode, apply_to_sku: apply_sku || false,
                                                  apply_to_variations: apply_variations, updated_by: user))
           setting.save!
           setting
