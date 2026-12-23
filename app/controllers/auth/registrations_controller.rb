@@ -1,4 +1,5 @@
-# POST /auth/sign_up {company_name, document, phone, name, email, password, password_confirmation, cycle} → 201
+# POST /auth/sign_up {company_name, document, phone, name, email, password, password_confirmation, cycle, accept_terms} → 201
+# accept_terms (23/12/2026): obrigatório; o aceite fica em terms_acceptances (data, versões, usuário, IP, navegador).
 # {token, user, company, subscription, ml_accounts: []}
 #
 # "Criar conta" da tela de login: cria Company (com CPF/CNPJ e telefone) + usuário principal (administrador da conta)
@@ -21,6 +22,10 @@ module Auth
         return render_errors([ "A confirmação da senha não confere." ], status: :unprocessable_content)
       end
 
+      unless ActiveModel::Type::Boolean.new.cast(sign_up_params[:accept_terms]) == true
+        return render_errors([ "Para criar a conta, leia e aceite o Contrato de assinatura e a Política de Privacidade." ], status: :unprocessable_content)
+      end
+
       missing = { document: "CPF ou CNPJ", phone: "telefone" }.reject { |key, _| sign_up_params[key].present? }.values
       return render_errors([ "Informe #{missing.join(' e ')}." ], status: :unprocessable_content) if missing.any?
 
@@ -33,6 +38,9 @@ module Auth
         user = company.users.create!(name: sign_up_params[:name], email: sign_up_params[:email],
                                      password: sign_up_params[:password], role: "admin")
         company.update!(owner: user)
+        TermsAcceptance.create!(company: company, user: user, email: user.email, accepted_at: Time.current,
+                                terms_version: TermsAcceptance::TERMS_VERSION, privacy_version: TermsAcceptance::PRIVACY_VERSION,
+                                ip: request.remote_ip, user_agent: request.user_agent.to_s.first(300))
         company.create_subscription!(plan: plan, cycle: cycle, status: "trialing", price: plan.price_for(cycle),
                                      trial_ends_at: plan.trial_days.days.from_now)
         # créditos para imagens com IA no teste grátis (22/12/2026): mensal 5, anual 20 (Painel do Lunna)
@@ -54,7 +62,7 @@ module Auth
     private
 
     def sign_up_params
-      params.permit(:company_name, :document, :phone, :name, :email, :password, :password_confirmation, :cycle)
+      params.permit(:company_name, :document, :phone, :name, :email, :password, :password_confirmation, :cycle, :accept_terms)
     end
   end
 end

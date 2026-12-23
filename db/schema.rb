@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1758,6 +1758,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
     t.index ["provider_subscription_id"], name: "index_subscriptions_on_provider_subscription_id", unique: true, where: "(provider_subscription_id IS NOT NULL)"
   end
 
+  create_table "terms_acceptances", force: :cascade do |t|
+    t.uuid "company_id"
+    t.uuid "user_id"
+    t.string "email", null: false
+    t.string "terms_version", null: false
+    t.string "privacy_version", null: false
+    t.datetime "accepted_at", null: false
+    t.string "ip"
+    t.string "user_agent"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_terms_acceptances_on_company_id"
+    t.index ["user_id"], name: "index_terms_acceptances_on_user_id"
+  end
+
   create_table "users", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "company_id", null: false
     t.string "name", null: false
@@ -1885,5 +1900,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
   add_foreign_key "stock_movements", "users"
   add_foreign_key "subscriptions", "companies", on_delete: :cascade
   add_foreign_key "subscriptions", "plans"
+  add_foreign_key "terms_acceptances", "companies", on_delete: :nullify
+  add_foreign_key "terms_acceptances", "users", on_delete: :nullify
   add_foreign_key "users", "companies", on_delete: :cascade
 end
