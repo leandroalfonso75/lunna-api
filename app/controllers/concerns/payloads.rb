@@ -128,7 +128,7 @@ module Payloads
       last_payment_status: sub&.last_payment_status,
       last_payment_error: sub&.last_payment_error,
       # planos com limites (23/12/2026)
-      plan: sub&.plan && { key: sub.plan.key, name: sub.plan.name, sales_limit: sub.plan.sales_limit, text_limit: sub.plan.text_limit,
+      plan: sub&.plan && { key: sub.plan.key, name: sub.plan.name, sales_limit: sub.plan.sales_limit, text_limit: sub.plan.text_limit, ml_accounts_limit: sub.plan.ml_accounts_limit,
                            trial_text_limit: sub.plan.trial_text_limit },
       founder_until: sub&.founder_until,
       sales: sub && { last_month: sub.sales_last_month, over_months: sub.sales_over_months, notice: sub.sales_over_months >= 2 }
@@ -145,7 +145,7 @@ module Payloads
       annual_price: plan.annual_price&.to_f,
       annual_savings: plan.annual_savings.to_f,
       trial_days: plan.trial_days,
-      key: plan.key, sales_limit: plan.sales_limit, text_limit: plan.text_limit, trial_text_limit: plan.trial_text_limit
+      key: plan.key, sales_limit: plan.sales_limit, text_limit: plan.text_limit, trial_text_limit: plan.trial_text_limit, ml_accounts_limit: plan.ml_accounts_limit
     }
   end
 

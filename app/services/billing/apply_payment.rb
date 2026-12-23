@@ -9,6 +9,7 @@ module Billing
     PAID = %w[CONFIRMED RECEIVED RECEIVED_IN_CASH].freeze
     FAILED = %w[OVERDUE].freeze
     REVERSED = %w[REFUNDED CHARGEBACK_REQUESTED CHARGEBACK_DISPUTE AWAITING_CHARGEBACK_REVERSAL].freeze
+    BONUS_GRACE = 7.days
 
     module_function
 
@@ -45,6 +46,12 @@ module Billing
       annual = subscription.cycle == "annual"
       qty = annual ? settings.credit_annual : settings.credit_monthly
       return if payment["id"].blank? || qty.to_i <= 0
+
+      # primeira cobrança paga: o bônus entra 7 dias depois da assinatura (23/12/2026)
+      unless subscription.company.credit_lots.exists?(source: "assinatura")
+        Credits::SubscriptionBonusJob.set(wait: BONUS_GRACE).perform_later(subscription.id, payment["id"].to_s, qty.to_i, annual)
+        return
+      end
 
       Credits::Ledger.grant!(subscription.company, qty, source: "assinatura", reference: "asaas:#{payment['id']}",
                                                          description: "Assinatura #{annual ? 'anual' : 'mensal'}: #{qty} créditos #{annual ? 'do ano' : 'do mês'}")

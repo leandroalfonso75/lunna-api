@@ -14,6 +14,7 @@ class Plan < ApplicationRecord
 
   validates :sales_limit, :text_limit, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validates :trial_text_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validates :ml_accounts_limit, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
 
   scope :ordered, -> { order(:position, :id) }
 

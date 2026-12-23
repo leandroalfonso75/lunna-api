@@ -135,6 +135,10 @@ class MlAccountsController < ApplicationController
     if account.persisted? && account.company_id != company_id
       return oauth_error("outra_empresa", "Essa conta do Mercado Livre já está conectada a outra empresa.", status: :conflict)
     end
+    # limite de contas do plano (23/12/2026): só para conta nova; reconectar uma conta da empresa sempre pode
+    if account.new_record? && (msg = Billing::AccountLimit.blocked_message(Company.find(company_id)))
+      return oauth_error("limite_contas", msg, status: :unprocessable_content)
+    end
 
     # conta nova (15/12/2026): começa com as configurações da conta mais antiga da empresa (impostos, margens, despesas,
     # Anúncios, Ads, Promoções); sem outra conta, com as da empresa. Dá para trocar em Configurações › "Copiar de outra conta".

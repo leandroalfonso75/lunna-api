@@ -40,4 +40,33 @@ RSpec.describe Billing::ApplyPayment do
 
     expect(sub.reload.status).to eq("courtesy")
   end
+  describe "créditos da assinatura (23/12/2026)" do
+    include ActiveJob::TestHelper
+    before { PlatformSetting.current.update!(credit_monthly: 20, credit_annual: 240) }
+
+    it "primeira cobrança paga: o bônus só entra 7 dias depois; a renovação credita na hora" do
+      paid = { "id" => "pay_1", "status" => "CONFIRMED", "dueDate" => "2026-12-15", "creditCard" => card }
+      expect { described_class.call(sub, paid, next_due_date: "2027-01-15") }
+        .to have_enqueued_job(Credits::SubscriptionBonusJob).with(sub.id, "pay_1", 20, false)
+      expect(company.credit_lots.count).to eq(0)
+
+      perform_enqueued_jobs
+      expect(company.credit_lots.sum(:credits)).to eq(20)
+
+      described_class.call(sub, paid.merge("id" => "pay_2"), next_due_date: "2027-02-15")
+      expect(company.credit_lots.sum(:credits)).to eq(40)
+    end
+
+    it "anual: os 240 entram depois da carência; cancelada antes, não entra" do
+      sub.update!(cycle: "annual")
+      described_class.call(sub, { "id" => "pay_a", "status" => "CONFIRMED", "dueDate" => "2026-12-15", "creditCard" => card }, next_due_date: "2027-12-15")
+      sub.update!(status: "canceled")
+      perform_enqueued_jobs
+      expect(company.credit_lots.count).to eq(0)
+
+      sub.update!(status: "active")
+      Credits::SubscriptionBonusJob.perform_now(sub.id, "pay_a", 240, true)
+      expect(company.credit_lots.sum(:credits)).to eq(240)
+    end
+  end
 end

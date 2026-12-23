@@ -179,6 +179,24 @@ RSpec.describe "/api/ml_accounts", type: :request do
       expect(existing.access_token).to eq("tok-antigo")
     end
 
+    it "limite de contas do plano: conta nova acima do limite é recusada; cortesia não tem limite (23/12/2026)" do
+      plan = Plan.create!(key: "teste-limite", name: "Início", monthly_price: 147, annual_price: 1470, trial_days: 15, trial_text_limit: 150, ml_accounts_limit: 1)
+      Subscription.create!(company: company, status: "active", cycle: "monthly", plan: plan)
+      create(:ml_account, company: company, seller_id: 1)
+      stub_token_exchange
+      stub_users_me
+
+      post "/api/ml_accounts/connect", params: { code: "abc", state: state.state }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["code"]).to eq("limite_contas")
+      expect(json["errors"].first).to include("O plano Início permite 1 conta do Mercado Livre")
+      expect(MlAccount.find_by(seller_id: 430_014_725)).to be_nil
+
+      company.subscription.update!(status: "courtesy")
+      post "/api/ml_accounts/connect", params: { code: "abc", state: create(:ml_oauth_state, company: company, user: admin).state }, headers: auth_headers(admin)
+      expect(json["code"]).to eq("conectada")
+    end
+
     it "sucesso: cria a conta, enfileira Ml::SyncJob e consome o state" do
       target_state = state
       stub_token_exchange

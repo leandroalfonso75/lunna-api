@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1392,6 +1392,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_040000) do
     t.integer "trial_text_limit", default: 150, null: false
     t.decimal "implementation_fee", precision: 10, scale: 2, default: "497.0", null: false
     t.decimal "founder_annual_price", precision: 10, scale: 2
+    t.integer "ml_accounts_limit", default: 1
     t.index ["key"], name: "index_plans_on_key", unique: true, where: "(key IS NOT NULL)"
   end
 
@@ -1440,7 +1441,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_040000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
