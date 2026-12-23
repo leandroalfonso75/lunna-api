@@ -69,6 +69,20 @@ class CreateImageCredits < ActiveRecord::Migration[8.1]
           UPDATE companies SET images_free = TRUE
           WHERE id IN (SELECT company_id FROM subscriptions WHERE status = 'courtesy')
         SQL
+        # contas que já estão em teste grátis ganham os créditos do teste, como as novas (mensal 5, anual 20)
+        execute <<~SQL
+          WITH t AS (
+            SELECT s.company_id, CASE WHEN s.cycle = 'annual' THEN 20 ELSE 5 END AS qty
+            FROM subscriptions s WHERE s.status = 'trialing'
+          ), lots AS (
+            INSERT INTO credit_lots (id, company_id, source, credits, remaining, expires_at, reference, created_at, updated_at)
+            SELECT gen_random_uuid(), company_id, 'teste', qty, qty, NOW() + INTERVAL '12 months', 'teste', NOW(), NOW() FROM t
+            RETURNING id, company_id, credits
+          )
+          INSERT INTO credit_entries (company_id, kind, credits, lots, description, ref_type, ref_id, created_at, updated_at)
+          SELECT company_id, 'entrada', credits, jsonb_build_array(jsonb_build_object('id', id, 'qty', credits)),
+                 'Teste grátis: ' || credits || ' créditos', 'CreditLot', id::text, NOW(), NOW() FROM lots
+        SQL
       end
     end
   end
