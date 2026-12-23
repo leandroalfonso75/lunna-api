@@ -28,6 +28,11 @@ module Webhooks
 
     def handle_event(record, payload)
       payment = payload["payment"]
+      # compra de créditos para imagens com IA (22/12/2026): cobrança avulsa, sem assinatura
+      if payment.is_a?(Hash) && (purchase = CreditPurchase.find_by(provider_payment_id: payment["id"].to_s))
+        Credits::Purchase.apply(purchase, payment)
+        return record.update!(processed_at: Time.current)
+      end
       remote_subscription = payload["subscription"]
       subscription_id = payment.is_a?(Hash) ? payment["subscription"] : (remote_subscription.is_a?(Hash) ? remote_subscription["id"] : nil)
       subscription = subscription_id.present? && Subscription.find_by(provider_subscription_id: subscription_id)

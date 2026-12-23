@@ -5,6 +5,10 @@ class Company < ApplicationRecord
 
   has_many :users
   has_one :subscription, dependent: :destroy
+  # créditos para imagens com IA (22/12/2026)
+  has_many :credit_entries, dependent: :delete_all
+  has_many :credit_lots, dependent: :delete_all
+  has_many :credit_purchases, dependent: :delete_all
   belongs_to :owner, class_name: "User", foreign_key: :owner_user_id, optional: true
   has_many :ml_accounts
   has_many :shopee_shops, dependent: :destroy

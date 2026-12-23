@@ -35,6 +35,10 @@ module Auth
         company.update!(owner: user)
         company.create_subscription!(plan: plan, cycle: cycle, status: "trialing", price: plan.price_for(cycle),
                                      trial_ends_at: plan.trial_days.days.from_now)
+        # créditos para imagens com IA no teste grátis (22/12/2026): mensal 5, anual 20 (Painel do Lunna)
+        settings = PlatformSetting.current
+        trial = cycle == "annual" ? settings.credit_trial_annual : settings.credit_trial_monthly
+        Credits::Ledger.grant!(company, trial, source: "teste", reference: "teste", description: "Teste grátis: #{trial} créditos")
         _session, token = Session.start!(user, request)
       end
 

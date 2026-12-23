@@ -38,6 +38,14 @@ module Asaas
 
     def subscription(id) = request(:get, "subscriptions/#{id}")
 
+    # Cobrança avulsa (créditos para imagens com IA, 22/12/2026): Pix ou cartão (o cliente paga na página do Asaas).
+    def create_payment(attrs) = request(:post, "payments", attrs)
+
+    def payment(id) = request(:get, "payments/#{id}")
+
+    # QR Code do Pix da cobrança: { encodedImage (png em base64), payload (copia e cola), expirationDate }
+    def pix_qr_code(id) = request(:get, "payments/#{id}/pixQrCode")
+
     def subscription_payments(id) = Array(request(:get, "subscriptions/#{id}/payments", limit: 20)["data"])
 
     def cancel_subscription(id)

@@ -25,7 +25,15 @@ module Catalog
         { images: images, cost_usd: usd.round(2), cost_max_usd: max.round(2), usd_brl: rate,
           cost_brl: rate && (usd * rate).round(2), cost_max_brl: rate && (max * rate).round(2),
           remaining_today: @config.remaining_today, daily_limit: @config.daily_limit, fits_today: [ fits, images ].min,
-          minutes: (images * attempts * 30 / 60.0).ceil }
+          minutes: (images * attempts * 30 / 60.0).ceil, credits: credits(images) }
+      end
+
+      # Créditos para imagens com IA (22/12/2026): 1 por imagem gerada, inclusive as refeitas pela conferência (até
+      # MAX_ATTEMPTS por imagem); o esperado segue as tentativas reais do modelo.
+      def credits(images)
+        company = @config.company
+        { min: images, expected: (images * attempts).ceil, max: images * MAX_ATTEMPTS,
+          balance: Credits::Ledger.balance(company), free: Credits::Ledger.free?(company) }
       end
 
       private

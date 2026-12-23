@@ -28,6 +28,7 @@ module Billing
         subscription.status = "active"
         subscription.last_payment_error = nil
         subscription.current_period_ends_at = period_end(subscription, payment, next_due_date)
+        grant_credits(subscription, payment)
       elsif event == "PAYMENT_CREDIT_CARD_CAPTURE_REFUSED" || FAILED.include?(status) || REVERSED.include?(status)
         subscription.last_payment_error = event == "PAYMENT_CREDIT_CARD_CAPTURE_REFUSED" || status == "OVERDUE" ?
           "O cartão foi recusado ou a cobrança venceu sem pagamento. Cadastre outro cartão." : "O pagamento foi estornado."
@@ -35,6 +36,18 @@ module Billing
       end
       subscription.save!
       subscription
+    end
+
+    # Créditos para imagens com IA que vêm com a assinatura (22/12/2026): a cada mês pago (mensal) ou ano pago (anual),
+    # uma vez por cobrança do Asaas.
+    def grant_credits(subscription, payment)
+      settings = PlatformSetting.current
+      annual = subscription.cycle == "annual"
+      qty = annual ? settings.credit_annual : settings.credit_monthly
+      return if payment["id"].blank? || qty.to_i <= 0
+
+      Credits::Ledger.grant!(subscription.company, qty, source: "assinatura", reference: "asaas:#{payment['id']}",
+                                                         description: "Assinatura #{annual ? 'anual' : 'mensal'}: #{qty} créditos #{annual ? 'do ano' : 'do mês'}")
     end
 
     # Até quando está pago: o próximo vencimento da assinatura no Asaas, ou o vencimento desta cobrança + 1 ciclo.

@@ -9,7 +9,7 @@ module Ai
 
       Ai::PhotoGenerator.call(job)
       job.update!(status: "pronto", error: nil)
-    rescue Ai::PhotoGenerator::Error => e
+    rescue Ai::PhotoGenerator::Error, Credits::Insufficient => e
       job&.update!(status: job.generated.any? ? "pronto" : "erro", error: e.message)
     rescue StandardError => e
       Rails.logger.error("Ai::PhotoGenerationJob: #{e.class}: #{e.message.to_s.first(200)}")
