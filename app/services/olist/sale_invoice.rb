@@ -10,6 +10,9 @@ module Olist
   # parou (não cria outro pedido nem outra nota). Endereço e documento do comprador são lidos do Mercado Livre na hora e
   # não ficam guardados no Lunna.
   class SaleInvoice
+    # contato do comprador inativo ou excluído no Olist: a mensagem vai inteira para a tela
+    class ContactUnusable < StandardError; end
+
     MODES = %w[venda custo outro].freeze
     MAX = 50
     NATURE_CACHE = 6.hours
@@ -201,6 +204,9 @@ module Olist
                        nature_id: nature&.dig(:id), nature_name: nature&.dig(:name))
       end
       run_steps(record, order, preview, nature)
+    rescue ContactUnusable => e
+      record&.update!(status: "erro", error: e.message.truncate(500))
+      result(order, false, e.message, record)
     rescue Olist::Client::Error => e
       record&.update!(status: "erro", error: e.message.truncate(500))
       result(order, false, "O ERP recusou: #{e.message.truncate(300)}", record)
@@ -249,10 +255,13 @@ module Olist
       false
     end
 
+    # Cliente no Olist (23/12/2026): a busca por CPF/CNPJ do Olist só acha o documento com pontuação; procura com e sem.
+    # Se o Olist responder 409 ("já existe") ao criar, reaproveita o contato existente que ele aponta. O cadastro do
+    # contato existente não é sobrescrito. Contato inativo ou excluído no Olist: mensagem clara, sem criar outro.
     def contact_for(buyer)
-      doc = buyer[:doc]
-      found = Array(olist_client.contacts(cpfCnpj: doc)["itens"]).first
-      return found["id"] if found
+      doc = buyer[:doc].to_s.gsub(/\D/, "")
+      found = [ formatted_doc(doc), doc ].uniq.lazy.map { |d| Array(olist_client.contacts(cpfCnpj: d)["itens"]).first }.find(&:itself)
+      return usable_contact!(found, doc) if found
 
       a = buyer[:address]
       olist_client.create_contact({
@@ -260,6 +269,38 @@ module Olist
         endereco: { endereco: a[:street], numero: a[:number], complemento: a[:complement], bairro: a[:district],
                     municipio: a[:city], cep: a[:cep], uf: a[:uf], pais: "Brasil" }.compact
       })["id"]
+    rescue Olist::Client::Error => e
+      existing = e.status.to_i == 409 && existing_contact_id(e.body)
+      raise unless existing
+
+      usable_contact!((olist_client.contact(existing) rescue { "id" => existing }), doc)
+    end
+
+    def formatted_doc(doc)
+      case doc.size
+      when 11 then "#{doc[0, 3]}.#{doc[3, 3]}.#{doc[6, 3]}-#{doc[9, 2]}"
+      when 14 then "#{doc[0, 2]}.#{doc[2, 3]}.#{doc[5, 3]}/#{doc[8, 4]}-#{doc[12, 2]}"
+      else doc
+      end
+    end
+
+    # 409 do Olist: {"detalhes": [{"campo": "idContatoExistente", "mensagem": "898160957"}]}
+    def existing_contact_id(body)
+      data = body.is_a?(Hash) ? body : (JSON.parse(body.to_s) rescue nil)
+      item = Array(data&.dig("detalhes")).find { |d| d["campo"] == "idContatoExistente" }
+      id = item && item["mensagem"].to_s[/\d+/]
+      id&.to_i
+    end
+
+    CONTACT_UNUSABLE = { "I" => "inativo", "E" => "excluído" }.freeze
+
+    def usable_contact!(contact, doc)
+      if (state = CONTACT_UNUSABLE[contact["situacao"].to_s])
+        kind = doc.size == 14 ? "CNPJ" : "CPF"
+        raise ContactUnusable, "O cliente deste #{kind} já está cadastrado no Olist como #{state} (contato nº #{contact['id']}). " \
+                               "Reative o contato no Olist e emita a nota de novo."
+      end
+      contact["id"]
     end
 
     def order_body(order, preview, contact_id, nature)

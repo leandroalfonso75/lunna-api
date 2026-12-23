@@ -84,6 +84,54 @@ RSpec.describe "/api/sales/erp_invoices", type: :request do
     expect(row["erp_invoice"]).to include("number" => 321, "status" => "emitida")
   end
 
+  describe "cliente que já existe no Olist (23/12/2026)" do
+    before do
+      allow(olist).to receive(:create_order).and_return({ "id" => 41, "numeroPedido" => "1500" })
+      allow(olist).to receive(:generate_invoice).and_return({ "id" => 51, "numero" => 321, "serie" => 1 })
+      allow(olist).to receive(:authorize_invoice).and_return({ "situacao" => 6, "chaveAcesso" => "3526" })
+      allow(olist).to receive(:invoice_link).and_return({ "link" => "https://danfe" })
+      allow(olist).to receive(:add_order_markers)
+      allow(olist).to receive(:update_order_status)
+    end
+
+    it "acha o contato pelo CPF com pontuação, sem criar outro nem mexer no cadastro" do
+      allow(olist).to receive(:contacts) { |p| p[:cpfCnpj] == "123.456.789-09" ? { "itens" => [ { "id" => 77, "situacao" => "A" } ] } : { "itens" => [] } }
+      allow(olist).to receive(:create_contact)
+      post "/api/sales/erp_invoices", params: { account_id: account.id, order_ids: [ 9001 ] }, headers: auth_headers(admin)
+      expect(json["results"].first).to include("ok" => true)
+      expect(olist).not_to have_received(:create_contact)
+      expect(olist).to have_received(:create_order).with(hash_including(idContato: 77))
+    end
+
+    it "409 \"já existe\" ao criar: reaproveita o idContatoExistente e emite" do
+      allow(olist).to receive(:contacts).and_return({ "itens" => [] })
+      body = { mensagem: "Contato com CPF já existe", detalhes: [ { campo: "cpfCnpj", mensagem: "já existe" }, { campo: "idContatoExistente", mensagem: "898160957" } ] }.to_json
+      allow(olist).to receive(:create_contact).and_raise(Olist::Client::Error.new(status: 409, path: "/contatos", body: body))
+      allow(olist).to receive(:contact).with(898160957).and_return({ "id" => 898160957, "situacao" => "A" })
+      post "/api/sales/erp_invoices", params: { account_id: account.id, order_ids: [ 9001 ] }, headers: auth_headers(admin)
+      expect(json["results"].first).to include("ok" => true)
+      expect(olist).to have_received(:create_order).with(hash_including(idContato: 898160957))
+    end
+
+    it "contato existente inativo: não emite e explica o que fazer, também para CNPJ" do
+      billing["billing_info"]["doc_number"] = "11222333000181"
+      allow(olist).to receive(:contacts) { |p| p[:cpfCnpj] == "11.222.333/0001-81" ? { "itens" => [ { "id" => 88, "situacao" => "I" } ] } : { "itens" => [] } }
+      post "/api/sales/erp_invoices", params: { account_id: account.id, order_ids: [ 9001 ] }, headers: auth_headers(admin)
+      res = json["results"].first
+      expect(res).to include("ok" => false)
+      expect(res["message"]).to eq("O cliente deste CNPJ já está cadastrado no Olist como inativo (contato nº 88). Reative o contato no Olist e emita a nota de novo.")
+      expect(olist).not_to have_received(:create_order)
+    end
+
+    it "409 sem o id do contato existente continua como erro do ERP" do
+      allow(olist).to receive(:contacts).and_return({ "itens" => [] })
+      allow(olist).to receive(:create_contact).and_raise(Olist::Client::Error.new(status: 409, path: "/contatos", body: "{}"))
+      post "/api/sales/erp_invoices", params: { account_id: account.id, order_ids: [ 9001 ] }, headers: auth_headers(admin)
+      expect(json["results"].first["message"]).to include("O ERP recusou")
+      expect(olist).not_to have_received(:create_order)
+    end
+  end
+
   it "erro do ERP fica na venda; a nova tentativa continua sem criar outro pedido" do
     allow(olist).to receive(:contacts).and_return({ "itens" => [ { "id" => 31 } ] })
     allow(olist).to receive(:create_order).and_return({ "id" => 41, "numeroPedido" => "1500" })
