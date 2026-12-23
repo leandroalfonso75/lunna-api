@@ -2,6 +2,7 @@ require "rails_helper"
 
 # Créditos para imagens com IA (22/12/2026): compra pelo Asaas (Pix e cartão), webhook, assinatura e teste.
 RSpec.describe "/api/credits", type: :request do
+  include ActiveJob::TestHelper
   let(:asaas) { "https://api-sandbox.asaas.com/v3" }
   let(:company) { create(:company, :pays_images, name: "Loja", document: "52998224725") }
   let!(:owner) { create(:user, :admin, company: company) }
@@ -56,9 +57,11 @@ RSpec.describe "/api/credits", type: :request do
     expect(json["balance"]).to eq(10)
   end
 
-  it "cada mês pago da assinatura mensal dá 20 créditos (uma vez por cobrança)" do
+  it "cada mês pago da assinatura mensal dá 20 créditos (uma vez por cobrança; o 1º mês 7 dias depois)" do
     webhook("evt_s1", { id: "pay_s1", subscription: "sub_1", status: "CONFIRMED", dueDate: "2026-12-15" })
     webhook("evt_s2", { id: "pay_s1", subscription: "sub_1", status: "RECEIVED", dueDate: "2026-12-15" })
+    expect(Credits::Ledger.balance(company)).to eq(0)
+    perform_enqueued_jobs(only: Credits::SubscriptionBonusJob)
     expect(Credits::Ledger.balance(company)).to eq(20)
     expect(company.credit_lots.first).to have_attributes(source: "assinatura")
   end
