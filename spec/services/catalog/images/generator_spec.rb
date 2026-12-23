@@ -71,6 +71,25 @@ RSpec.describe Catalog::Images::Generator do
     expect(gens.first).to have_attributes(company_id: company.id, user_id: user.id, key_source: "platform", model: Ai::Platform.image_model)
   end
 
+  describe "créditos para imagens com IA (22/12/2026)" do
+    before { company.update!(images_free: false) }
+
+    it "cada imagem gerada gasta 1 crédito, inclusive a reprovada e refeita; o recorte não gasta" do
+      Credits::Ledger.grant!(company, 10, source: "compra", description: "pacote")
+      run({ "white" => true, "scenes" => %w[uso] }, verdicts: [ false, true ])
+      expect(Credits::Ledger.balance(company)).to eq(8)
+      expect(company.credit_entries.where(kind: "uso").pluck(:description)).to all(include("Imagem com IA: Escova Rotativa"))
+    end
+
+    it "sem créditos, para antes da imagem da IA e avisa; o que não é IA sai" do
+      Credits::Ledger.grant!(company, 1, source: "compra", description: "pacote")
+      run({ "white" => true, "scenes" => %w[uso ambiente] })
+      expect(product.assets.where(kind: "foto").pluck(:scene)).to contain_exactly("uso", "capa")
+      expect(product.reload.images_job["warnings"].join).to include("créditos para imagens com IA acabaram")
+      expect(Credits::Ledger.balance(company)).to eq(0)
+    end
+  end
+
   it "reprovada na conferência é refeita uma vez; se reprovar de novo, fica com o aviso para o usuário decidir" do
     run({ "white" => false, "scenes" => %w[uso] }, verdicts: [ false, false ])
 

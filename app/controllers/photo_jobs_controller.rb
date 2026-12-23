@@ -27,6 +27,8 @@ class PhotoJobsController < ApplicationController
   end
 
   def create
+    return render_no_image_credits unless image_credits?
+
     job = Current.account.ml_photo_jobs.new(
       item_id: params[:item_id], user: Current.user, count: params[:count].to_i, instructions: params[:instructions].to_s.strip.presence,
       reference_urls: Array(params[:reference_urls]).map(&:to_s).select { |u| u.start_with?("https://", "http://") },
@@ -83,6 +85,8 @@ class PhotoJobsController < ApplicationController
   # "Adicionar foto" (pedido do usuário em 25/11/2026): mais uma imagem no mesmo pedido, com as mesmas referências e
   # instruções e a próxima cena da lista. Reprovadas contam no limite (já foram geradas e pagas).
   def add_photo
+    return render_no_image_credits unless image_credits?
+
     job = Current.account.ml_photo_jobs.find(params[:id])
     return render_errors([ "As fotos ainda estão sendo geradas." ], status: :unprocessable_content) if job.status == "gerando"
     return render_errors([ "Este pedido já foi publicado; faça um novo pedido." ], status: :unprocessable_content) if job.status == "publicado"
@@ -100,6 +104,8 @@ class PhotoJobsController < ApplicationController
 
   # "Excluir e gerar nova" (14/12/2026): tira esta imagem e pede outra no mesmo pedido, que foge da proposta dela
   def replace
+    return render_no_image_credits unless image_credits?
+
     photo = photo_scope.where(kind: "gerada").find(params[:id])
     job = photo.ml_photo_job
     return render_errors([ "Esta imagem já foi publicada no Mercado Livre." ], status: :unprocessable_content) if photo.ml_picture_id.present? && job.status == "publicado"

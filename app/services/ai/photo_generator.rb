@@ -34,7 +34,10 @@ module Ai
 
       start = @job.generated.size
       (start...@job.count).each do |i|
-        bytes, mime, cost = generate_one(refs, i)
+        # créditos para imagens com IA (22/12/2026): 1 por imagem gerada; falha técnica devolve; sem créditos, para aqui
+        bytes, mime, cost = Credits::Ledger.charge(@company, description: "Imagem com IA: anúncio #{@job.item_id} (foto #{i + 1})", ref: @job, user: @job.user) do
+          generate_one(refs, i)
+        end
         @job.photos.create!(kind: "gerada", position: i, mime: mime, data: bytes, cost_usd: cost, model: model)
       end
     end

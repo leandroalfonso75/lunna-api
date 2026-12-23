@@ -28,6 +28,10 @@ production: &default
   cleanup:
     class: CleanupJob
     schedule: every day at 4am
+  # Créditos para imagens com IA: lotes vencidos saem do saldo (22/12/2026)
+  credits_expire:
+    class: Credits::ExpireJob
+    schedule: "10 0 * * * America/Sao_Paulo"
   # Recomendações de reposição do Full (seção Estoque)
   full_replenishment:
     class: Ml::FullReplenishmentJob

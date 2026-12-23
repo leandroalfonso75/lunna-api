@@ -46,6 +46,8 @@ module Payloads
       fixed_expenses_pct: company.fixed_expenses_pct.to_f,
       # IA única do Lunna: a empresa só sabe se está disponível (chave e modelos ficam no Painel do Lunna)
       ai_configured: company.ai_configured?,
+      # créditos para imagens com IA (22/12/2026): saldo e se a empresa não paga por imagens
+      image_credits: Credits::Ledger.summary(company).slice(:balance, :free),
       # marcas dos modelos em uso, para o logotipo ao lado dos botões de IA (19/12/2026): textos; imagens (gerar + conferir)
       ai_brands: { text: Ai::Platform.brands(Ai::Platform.text_model, Ai::Platform.vision_model),
                    image: Ai::Platform.brands(Ai::Platform.vision_model, Ai::Platform.image_model) },

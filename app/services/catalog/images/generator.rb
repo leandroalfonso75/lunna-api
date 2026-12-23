@@ -14,6 +14,9 @@ module Catalog
   module Images
     class Generator
       MAX_REFS = 6 # todas as fotos de uma variação (antes 3, 18/12/2026)
+      # tarefas que pedem imagem à IA (gastam créditos; 22/12/2026). A arte no molde do Lunna (art3) só gasta quando é a
+      # de pessoa e a foto da pessoa é gerada (paid_image dentro de person_photo).
+      PAID_KINDS = %i[scene art_ai].freeze
 
       # foto usada como referência (anexada, da ficha do componente ou a montagem do kit)
       RefImage = Struct.new(:id, :data, :mime) do
@@ -43,6 +46,10 @@ module Catalog
 
         progress(total: tasks.size)
         tasks.each_with_index do |t, i|
+          if PAID_KINDS.include?(t[:kind]) && !credits_left?
+            warn!("Os créditos para imagens com IA acabaram: faltaram #{tasks.size - i} imagens. Compre créditos e use \"Gerar o que falta\".")
+            break
+          end
           if (t[:kind] == :scene || (t[:kind] == :art_ai && opts["plan"])) && @config.remaining_today <= 0
             falta = opts["plan"] ? " Faltaram #{tasks.size - i} imagens: use \"Gerar o que falta\", que o que já está pronto não é refeito." : ""
             warn!("Limite diário de cenas desta conta atingido; continue amanhã.#{falta}")
@@ -53,6 +60,9 @@ module Catalog
           send(t[:kind], t)
           progress(done: i + 1)
         end
+        progress(state: "done", finished_at: Time.current.iso8601)
+      rescue Credits::Insufficient => e
+        warn!(e.message)
         progress(state: "done", finished_at: Time.current.iso8601)
       rescue Config::Error, Tools::Error, OpenRouter::Error => e
         progress(state: "failed", message: e.message, finished_at: Time.current.iso8601)
@@ -446,7 +456,7 @@ module Catalog
           refs = with_product ? t[:src].refs.first(MAX_REFS).map(&:data_url) : []
           gen = record("cena", { key: t[:key], scene: "arte_pessoa" }, i + 1, model: @config.image_model)
           bytes, mime, cost = begin
-            router.image(@config.image_model, prompt, refs)
+            paid_image(gen, t) { router.image(@config.image_model, prompt, refs) }
           rescue OpenRouter::Error => e
             gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
             next
@@ -500,7 +510,7 @@ module Catalog
           prompt = ArtAi.prompt(@product, page, approach, kit: t[:src].kit, note: note, person: person)
           gen = record("cena", t, attempt, model: @config.image_model)
           bytes, mime, cost = begin
-            router.image(@config.image_model, prompt, refs.map(&:data_url))
+            paid_image(gen, t) { router.image(@config.image_model, prompt, refs.map(&:data_url)) }
           rescue OpenRouter::Error => e
             gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
             next
@@ -602,7 +612,7 @@ module Catalog
           attempt = i + 1
           gen = record("cena", t, attempt, model: @config.image_model)
           bytes, mime, cost = begin
-            router.image(@config.image_model, "#{prompt}#{wrong}", refs.map(&:data_url))
+            paid_image(gen, t) { router.image(@config.image_model, "#{prompt}#{wrong}", refs.map(&:data_url)) }
           rescue OpenRouter::Error => e
             gen.update!(status: "falhou", error: e.message.first(250), cost_usd: e.cost)
             raise if attempt == 2
@@ -640,6 +650,15 @@ module Catalog
                                        purpose: purpose, scene: t[:scene], model: model, key_source: @config.key_source,
                                        status: status, attempt: attempt, cost_usd: cost)
       end
+
+      # Créditos para imagens com IA (22/12/2026): cada imagem gerada gasta 1 crédito, inclusive a reprovada pela conferência
+      # e a refeita; falha técnica (a IA não devolveu imagem) devolve. Empresa sem cobrança de créditos não gasta.
+      def paid_image(gen, t, &)
+        what = [ @product.name.to_s.first(60), task_label(t) ].join(" · ")
+        Credits::Ledger.charge(@product.company, description: "Imagem com IA: #{what}", ref: gen, user: @user, &)
+      end
+
+      def credits_left? = Credits::Ledger.free?(@product.company) || Credits::Ledger.balance(@product.company).positive?
 
       def add_cost(cost)
         return unless cost

@@ -19,6 +19,10 @@ Rails.application.routes.draw do
   scope :api do
     get "me", to: "me#show"
     get "subscription", to: "subscription#show"
+    # créditos para imagens com IA (22/12/2026)
+    get "credits", to: "credits#show"
+    post "credits/purchases", to: "credits#purchase"
+    post "credits/purchases/:id/refresh", to: "credits#refresh"
     post "subscription/card", to: "subscription#card"
     post "subscription/refresh", to: "subscription#refresh"
     post "subscription/cancel", to: "subscription#cancel"
@@ -33,6 +37,10 @@ Rails.application.routes.draw do
       get "shopee", to: "shopee#show"
       patch "shopee", to: "shopee#update"
       patch "ai", to: "ai#update"
+      get "credits", to: "credits#show"
+      patch "credits", to: "credits#update"
+      patch "credits/companies/:id", to: "credits#update_company"
+      post "credits/companies/:id/grant", to: "credits#grant"
     end
     resource :company, only: [ :show, :update, :destroy ], controller: "company"
     resources :users, only: [ :index, :create, :update, :destroy ]

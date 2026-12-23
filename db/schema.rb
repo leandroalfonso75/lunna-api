@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -261,7 +261,66 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_200000) do
     t.boolean "promo_limits_follow_product", default: true, null: false
     t.boolean "promo_renew_own_discount", default: true, null: false
     t.decimal "promo_max_discount_pct", precision: 5, scale: 2
+    t.boolean "images_free", default: false, null: false
     t.index ["document"], name: "index_companies_on_document", unique: true, where: "(document IS NOT NULL)"
+  end
+
+  create_table "credit_entries", force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.string "kind", null: false
+    t.integer "credits", null: false
+    t.jsonb "lots", default: [], null: false
+    t.string "description"
+    t.string "ref_type"
+    t.string "ref_id"
+    t.bigint "refund_of_id"
+    t.uuid "user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id", "created_at"], name: "index_credit_entries_on_company_id_and_created_at"
+    t.index ["company_id"], name: "index_credit_entries_on_company_id"
+    t.index ["user_id"], name: "index_credit_entries_on_user_id"
+  end
+
+  create_table "credit_lots", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.string "source", null: false
+    t.integer "credits", null: false
+    t.integer "remaining", null: false
+    t.datetime "expires_at", null: false
+    t.uuid "credit_purchase_id"
+    t.string "reference"
+    t.string "note"
+    t.uuid "created_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id", "expires_at"], name: "index_credit_lots_on_company_id_and_expires_at"
+    t.index ["company_id", "reference"], name: "index_credit_lots_on_company_id_and_reference", unique: true, where: "(reference IS NOT NULL)"
+    t.index ["company_id"], name: "index_credit_lots_on_company_id"
+    t.index ["created_by_id"], name: "index_credit_lots_on_created_by_id"
+    t.index ["credit_purchase_id"], name: "index_credit_lots_on_credit_purchase_id"
+  end
+
+  create_table "credit_purchases", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "user_id"
+    t.integer "credits", null: false
+    t.decimal "amount", precision: 10, scale: 2, null: false
+    t.string "billing_type", null: false
+    t.string "status", default: "pendente", null: false
+    t.string "provider_payment_id"
+    t.string "invoice_url"
+    t.text "pix_payload"
+    t.text "pix_image"
+    t.datetime "pix_expires_at"
+    t.date "due_date"
+    t.datetime "paid_at"
+    t.string "last_status"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_credit_purchases_on_company_id"
+    t.index ["provider_payment_id"], name: "index_credit_purchases_on_provider_payment_id", unique: true, where: "(provider_payment_id IS NOT NULL)"
+    t.index ["user_id"], name: "index_credit_purchases_on_user_id"
   end
 
   create_table "erp_invoices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1342,6 +1401,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_200000) do
     t.string "shopee_partner_id"
     t.text "shopee_partner_key"
     t.string "shopee_env", default: "sandbox", null: false
+    t.jsonb "credit_packages", default: [{"price" => 17.0, "credits" => 10}, {"price" => 48.0, "credits" => 30}, {"price" => 75.0, "credits" => 50}, {"price" => 145.0, "credits" => 100}], null: false
+    t.integer "credit_monthly", default: 20, null: false
+    t.integer "credit_annual", default: 240, null: false
+    t.integer "credit_trial_monthly", default: 5, null: false
+    t.integer "credit_trial_annual", default: 20, null: false
+    t.integer "credit_validity_months", default: 12, null: false
   end
 
   create_table "question_templates", force: :cascade do |t|
@@ -1721,6 +1786,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_200000) do
   add_foreign_key "catalog_publications", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "catalog_publications", "users", column: "published_by_id", on_delete: :nullify
   add_foreign_key "companies", "users", column: "owner_user_id", on_delete: :nullify
+  add_foreign_key "credit_entries", "companies", on_delete: :cascade
+  add_foreign_key "credit_entries", "users", on_delete: :nullify
+  add_foreign_key "credit_lots", "companies", on_delete: :cascade
+  add_foreign_key "credit_lots", "credit_purchases", on_delete: :nullify
+  add_foreign_key "credit_lots", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "credit_purchases", "companies", on_delete: :cascade
+  add_foreign_key "credit_purchases", "users", on_delete: :nullify
   add_foreign_key "erp_invoices", "companies"
   add_foreign_key "erp_invoices", "ml_accounts"
   add_foreign_key "erp_invoices", "users"

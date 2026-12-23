@@ -4,4 +4,5 @@ class ApplicationController < ActionController::API
   include SubscriptionGate
   include SectionAuthorization
   include Payloads
+  include ImageCredits
 end

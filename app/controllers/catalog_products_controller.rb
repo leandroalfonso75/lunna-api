@@ -369,6 +369,8 @@ class CatalogProductsController < ApplicationController
     avoid = ActiveModel::Type::Boolean.new.cast(params[:avoid]) == true
     a.update!(review_status: "reprovada") if avoid
     # orientação do usuário para a nova (o que ficou ruim, o que quer) — vai junto com o "evitar"
+    return render_no_image_credits unless image_credits?
+
     start_images_job(a.catalog_product, { "asset_id" => a.id, "avoid" => avoid, "note" => params[:note].to_s.squish.first(500).presence })
     render json: detail(a.catalog_product.reload), status: :accepted
   rescue ActiveRecord::RecordNotFound
@@ -466,6 +468,8 @@ class CatalogProductsController < ApplicationController
     if params[:confirmed_images].to_i != count
       return render_errors([ "O total mudou para #{count} imagens. Confira o resumo e confirme de novo." ], status: :unprocessable_content)
     end
+
+    return render_no_image_credits unless image_credits?
 
     start_images_job(@product, { "plan" => true, "sample_key" => sample }.compact)
     render json: detail(@product.reload), status: :accepted
