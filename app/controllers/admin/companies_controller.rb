@@ -9,7 +9,7 @@
 # Senhas nunca são mostradas (só o digest fica no banco): o administrador do Lunna só define uma nova.
 module Admin
   class CompaniesController < BaseController
-    before_action :set_company, only: [ :show, :update, :owner_password, :destroy ]
+    before_action :set_company, only: [ :show, :update, :owner_password, :destroy, :implementation ]
 
     def index
       companies = Company.includes(:subscription, :owner).order(created_at: :desc)
@@ -57,6 +57,13 @@ module Admin
       head :no_content
     end
 
+    def implementation
+      Billing::ImplementationCharge.new(@company).call
+      render json: { company: admin_company_payload(@company.reload) }
+    rescue Billing::ImplementationCharge::Error => e
+      render_errors([ e.message ], status: :unprocessable_content)
+    end
+
     def destroy
       Accounts::DeleteCompany.by_platform_admin(@company, admin: Current.user, password: params[:password], confirm_name: params[:confirm_name])
       head :no_content
@@ -83,15 +90,40 @@ module Admin
     end
 
     def update_subscription
-      attrs = params.fetch(:subscription, {}).permit(:status, :cycle, :trial_ends_at, :notes)
-      return if attrs.empty?
+      raw = params.fetch(:subscription, {})
+      attrs = raw.permit(:status, :cycle, :trial_ends_at, :notes)
+      return if attrs.empty? && !raw.key?(:plan_id) && !raw.key?(:founder)
 
       subscription = @company.subscription || @company.build_subscription(plan: Plan.current)
       subscription.assign_attributes(attrs)
+      apply_plan(subscription, raw)
       subscription.canceled_at = subscription.status == "canceled" ? (subscription.canceled_at || Time.current) : nil
       # Cancelar ou dar cortesia encerra a cobrança no Asaas.
       Billing::Cancel.call(subscription) if %w[canceled courtesy].include?(subscription.status)
       subscription.save!
+    end
+
+    # Plano e preço de fundador (23/12/2026). Fundador: anual pelo preço de fundador do plano, só nos primeiros 12 meses
+    # (founder_until); a renovação segue o preço anual normal. A assinatura que já está no Asaas mantém o valor de lá:
+    # ajuste também no Asaas.
+    def apply_plan(subscription, raw)
+      bool = ActiveModel::Type::Boolean.new
+      subscription.plan = Plan.find(raw[:plan_id]) if raw[:plan_id].present?
+      plan = subscription.plan
+      return unless plan
+
+      if raw.key?(:founder)
+        if bool.cast(raw[:founder])
+          subscription.cycle = "annual"
+          subscription.price = plan.founder_annual_price || plan.annual_price
+          subscription.founder_until ||= 12.months.from_now
+        else
+          subscription.founder_until = nil
+          subscription.price = plan.price_for(subscription.cycle)
+        end
+      elsif raw[:plan_id].present? || raw.key?(:cycle)
+        subscription.price = subscription.founder_until.present? ? (plan.founder_annual_price || plan.annual_price) : plan.price_for(subscription.cycle)
+      end
     end
 
     def summary

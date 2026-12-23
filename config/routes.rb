@@ -30,9 +30,12 @@ Rails.application.routes.draw do
     namespace :admin do
       resources :companies, only: [ :index, :show, :update, :destroy ] do
         post :owner_password, on: :member
+        post :implementation, on: :member # cobrança avulsa da implantação (23/12/2026)
       end
       get "plan", to: "plans#show"
       patch "plan", to: "plans#update"
+      get "plans", to: "plans#index"
+      patch "plans/:id", to: "plans#update"
       get "ai", to: "ai#show"
       get "shopee", to: "shopee#show"
       patch "shopee", to: "shopee#update"

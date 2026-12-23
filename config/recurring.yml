@@ -29,6 +29,10 @@ production: &default
     class: CleanupJob
     schedule: every day at 4am
   # Créditos para imagens com IA: lotes vencidos saem do saldo (22/12/2026)
+  # Limite de vendas do plano: só avisa depois de 2 meses seguidos acima (contrato 3.3; 23/12/2026)
+  sales_limit_check:
+    class: Billing::SalesLimitJob
+    schedule: "0 6 1 * * America/Sao_Paulo"
   credits_expire:
     class: Credits::ExpireJob
     schedule: "10 0 * * * America/Sao_Paulo"

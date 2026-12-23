@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1385,6 +1385,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_030000) do
     t.boolean "active", default: true, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "key"
+    t.integer "position", default: 0, null: false
+    t.integer "sales_limit"
+    t.integer "text_limit"
+    t.integer "trial_text_limit", default: 150, null: false
+    t.decimal "implementation_fee", precision: 10, scale: 2, default: "497.0", null: false
+    t.decimal "founder_annual_price", precision: 10, scale: 2
+    t.index ["key"], name: "index_plans_on_key", unique: true, where: "(key IS NOT NULL)"
   end
 
   create_table "platform_settings", force: :cascade do |t|
@@ -1753,6 +1761,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_030000) do
     t.string "last_payment_status"
     t.string "last_payment_error"
     t.datetime "last_payment_at"
+    t.datetime "founder_until"
+    t.integer "sales_last_month"
+    t.integer "sales_over_months", default: 0, null: false
+    t.date "sales_checked_month"
+    t.string "implementation_payment_id"
+    t.string "implementation_invoice_url"
+    t.string "implementation_status"
     t.index ["company_id"], name: "index_subscriptions_on_company_id", unique: true
     t.index ["plan_id"], name: "index_subscriptions_on_plan_id"
     t.index ["provider_subscription_id"], name: "index_subscriptions_on_provider_subscription_id", unique: true, where: "(provider_subscription_id IS NOT NULL)"

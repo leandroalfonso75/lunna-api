@@ -21,6 +21,7 @@ module Ai
     end
 
     def call
+      TextQuota.check!(@company) # limite de gerações de texto do plano (23/12/2026)
       key = Platform.key!
       model = @images.any? ? Platform.vision_model : Platform.text_model
       response = @http.post(URL) do |req|

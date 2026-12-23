@@ -33,6 +33,11 @@ module Webhooks
         Credits::Purchase.apply(purchase, payment)
         return record.update!(processed_at: Time.current)
       end
+      # implantação cobrada à parte pelo Painel do Lunna (23/12/2026)
+      if payment.is_a?(Hash) && (impl = Subscription.find_by(implementation_payment_id: payment["id"].to_s))
+        impl.update!(implementation_status: payment["status"].to_s)
+        return record.update!(processed_at: Time.current, subscription_id: impl.id)
+      end
       remote_subscription = payload["subscription"]
       subscription_id = payment.is_a?(Hash) ? payment["subscription"] : (remote_subscription.is_a?(Hash) ? remote_subscription["id"] : nil)
       subscription = subscription_id.present? && Subscription.find_by(provider_subscription_id: subscription_id)

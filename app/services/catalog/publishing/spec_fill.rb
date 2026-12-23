@@ -68,6 +68,11 @@ module Catalog
       end
 
       def call
+        begin
+          Ai::TextQuota.check!(@pub.company) # limite de gerações de texto do plano (23/12/2026)
+        rescue Ai::TextQuota::Exceeded => e
+          raise Error, e.message
+        end
         current = @pub.data["ml_attributes"].to_h
         user_ids = current.reject { |_, v| %w[ia ficha].include?(v["source"].to_s) }.keys # o que o usuário digitou fica
         list = fields

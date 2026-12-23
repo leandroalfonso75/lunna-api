@@ -55,6 +55,11 @@ module Catalog
       # não devolveu títulos. Agora: raciocínio desligado, motivo da recusa volta para a IA, título curto é completado pelo
       # código e, em último caso, entram os melhores que houver, com aviso. Só fica vazio se não houver nada aproveitável.
       def call
+        begin
+          Ai::TextQuota.check!(@pub.company) # limite de gerações de texto do plano (23/12/2026)
+        rescue Ai::TextQuota::Exceeded => e
+          raise Error, e.message
+        end
         listings = @pub.listings
         # "Só os vazios" inclui os que passam do limite de caracteres da categoria (ex.: título replicado de outra conta)
         targets = @only_empty ? listings.select { |l| l["title"].to_s.strip.blank? || l["title"].to_s.squish.length > max_length } : listings

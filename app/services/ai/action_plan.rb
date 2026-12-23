@@ -27,6 +27,11 @@ module Ai
 
     def call(&block)
       raise Error, Platform::UNAVAILABLE unless Platform.configured?
+      begin
+        TextQuota.check!(@company) # limite de gerações de texto do plano (23/12/2026)
+      rescue TextQuota::Exceeded => e
+        raise Error, e.message
+      end
       @model = Platform.text_model
 
       status = nil

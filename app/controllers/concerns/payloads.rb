@@ -48,6 +48,8 @@ module Payloads
       ai_configured: company.ai_configured?,
       # créditos para imagens com IA (22/12/2026): saldo e se a empresa não paga por imagens
       image_credits: Credits::Ledger.summary(company).slice(:balance, :free),
+      # gerações de texto por IA no mês, pelo limite do plano (23/12/2026): aviso em 80%, bloqueio em 100%
+      ai_text_usage: Ai::TextQuota.status(company),
       # marcas dos modelos em uso, para o logotipo ao lado dos botões de IA (19/12/2026): textos; imagens (gerar + conferir)
       ai_brands: { text: Ai::Platform.brands(Ai::Platform.text_model, Ai::Platform.vision_model),
                    image: Ai::Platform.brands(Ai::Platform.vision_model, Ai::Platform.image_model) },
@@ -124,7 +126,12 @@ module Payloads
       card: sub&.card_last4 ? { brand: sub.card_brand, last4: sub.card_last4 } : nil,
       payment_method_registered: sub&.provider_subscription_id.present?,
       last_payment_status: sub&.last_payment_status,
-      last_payment_error: sub&.last_payment_error
+      last_payment_error: sub&.last_payment_error,
+      # planos com limites (23/12/2026)
+      plan: sub&.plan && { key: sub.plan.key, name: sub.plan.name, sales_limit: sub.plan.sales_limit, text_limit: sub.plan.text_limit,
+                           trial_text_limit: sub.plan.trial_text_limit },
+      founder_until: sub&.founder_until,
+      sales: sub && { last_month: sub.sales_last_month, over_months: sub.sales_over_months, notice: sub.sales_over_months >= 2 }
     }
   end
 
@@ -137,7 +144,8 @@ module Payloads
       monthly_price: plan.monthly_price&.to_f,
       annual_price: plan.annual_price&.to_f,
       annual_savings: plan.annual_savings.to_f,
-      trial_days: plan.trial_days
+      trial_days: plan.trial_days,
+      key: plan.key, sales_limit: plan.sales_limit, text_limit: plan.text_limit, trial_text_limit: plan.trial_text_limit
     }
   end
 
@@ -155,7 +163,10 @@ module Payloads
       users_count: company.users.size,
       ml_accounts_count: company.ml_accounts.size,
       blocked_at: company.blocked_at,
-      subscription: subscription_payload(company).merge(notes: company.subscription&.notes)
+      subscription: subscription_payload(company).merge(notes: company.subscription&.notes, plan_id: company.subscription&.plan_id,
+                                                        implementation: company.subscription&.implementation_payment_id && {
+                                                          status: company.subscription.implementation_status, url: company.subscription.implementation_invoice_url }),
+      ai_text_usage: Ai::TextQuota.status(company)
     }
   end
 

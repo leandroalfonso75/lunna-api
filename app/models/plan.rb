@@ -1,5 +1,6 @@
-# Plano do Lunna (por ora um só, sem limites). Preços mensal e anual definidos pelo administrador do Lunna em /admin;
-# enquanto faltar preço o cadastro de novas contas fica fechado.
+# Planos do Lunna (23/12/2026: Início, Crescimento e Escala, com as mesmas funções; muda o volume). Preços, limites,
+# implantação e preço de fundador definidos pelo administrador do Lunna em /admin; enquanto faltar preço o cadastro de
+# novas contas fica fechado. O primeiro plano ativo (position) é o do Criar conta.
 class Plan < ApplicationRecord
   has_many :subscriptions
 
@@ -11,7 +12,12 @@ class Plan < ApplicationRecord
     allow_nil: true
   validates :trial_days, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 90 }
 
-  def self.current = where(active: true).order(:id).first
+  validates :sales_limit, :text_limit, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
+  validates :trial_text_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+
+  scope :ordered, -> { order(:position, :id) }
+
+  def self.current = where(active: true).ordered.first
 
   def open_for_signup? = monthly_price.present? && annual_price.present?
 
