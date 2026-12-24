@@ -334,4 +334,3 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
     expect(job.reload).to have_attributes(count: 2, status: "gerando")
   end
 end
-
