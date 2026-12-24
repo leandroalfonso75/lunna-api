@@ -6,7 +6,8 @@ RSpec.describe Catalog::Images::Gallery do
 
   it "pede cena nova, com direção sorteada, e leva o que evitar" do
     txt = described_class.prompt(product, "uso", avoid: "Em uso; luz de janela", seed: 3)
-    expect(txt).to include("INÉDITA", "NÃO copie das fotos anexadas o cenário", "Direção desta imagem:", "EVITE a proposta desta imagem reprovada", "luz de janela")
+    expect(txt).to start_with("REGRA Nº 1")
+    expect(txt).to include("cena nova", "LEMBRE-SE (regra nº 1)", "NÃO copie das fotos anexadas o cenário", "Direção desta imagem:", "EVITE a proposta desta imagem reprovada", "luz de janela")
     expect(described_class.prompt(product, "uso", seed: 1)).not_to include("EVITE")
   end
 

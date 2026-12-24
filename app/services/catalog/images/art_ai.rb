@@ -43,7 +43,7 @@ module Catalog
 
       def prompt(product, page, approach, kit: false, note: nil, person: nil)
         lines = texts(page)
-        <<~TXT
+        Fidelity::HEAD + <<~TXT + Fidelity::TAIL
           Crie UMA arte quadrada (1:1) para anúncio de marketplace, com aparência de peça de agência de design editorial —
           nada de modelo pronto de apresentação. Produto: #{product.name}.#{kit ? " É um kit: mostre as peças nas quantidades das fotos." : ''}
           As fotos anexadas são só a referência do produto: ele tem de ficar IDÊNTICO (formato, cores, peças, quantidades),

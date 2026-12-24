@@ -15,6 +15,42 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
       .to_return(status: 200, body: { id: "MLB1", pictures: pictures }.to_json)
   end
 
+  describe "fidelidade ao produto (24/12/2026)" do
+    let(:gen_body) { { choices: [ { message: { images: [ { image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(png)}" } } ] } } ], usage: { cost: 0.14 } }.to_json }
+    let(:job) { MlPhotoJob.create!(ml_account: account, item_id: "MLB1", count: 1, reference_urls: [ "https://http2.mlstatic.com/D_111.jpg", "https://http2.mlstatic.com/D_222.jpg" ], user: admin) }
+
+    def verdict(ok) = { choices: [ { message: { content: { aprovada: ok, diferencas: ok ? [] : [ "difusor com outro formato" ], motivo: ok ? "igual" : "difusor diferente" }.to_json } } ], usage: { cost: 0.01 } }.to_json
+
+    it "reprovada por infidelidade refaz com o motivo no pedido e entrega a fiel" do
+      prompts = []
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].present? }
+        .to_return { |r| prompts << JSON.parse(r.body)["messages"][0]["content"][0]["text"]; { status: 200, body: gen_body } }
+      checks = [ verdict(false), verdict(true) ]
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].nil? }
+        .to_return { |r| expect(JSON.parse(r.body)["messages"][0]["content"].size).to eq(4); { status: 200, body: checks.shift } }
+
+      Ai::PhotoGenerator.call(job)
+
+      photo = job.reload.generated.first
+      expect(photo.attempts).to eq(2)
+      expect(photo.cost_usd.to_f).to eq(0.3)
+      expect(prompts.first).to start_with("REGRA Nº 1")
+      expect(prompts.first).to include("LEMBRE-SE (regra nº 1)")
+      expect(prompts.last).to include("A TENTATIVA ANTERIOR FOI REPROVADA porque o produto ficou diferente da foto real: difusor diferente")
+    end
+
+    it "sem imagem fiel em 3 tentativas: não entrega e devolve o crédito" do
+      company.update!(images_free: false)
+      Credits::Ledger.grant!(company, 5, source: "compra", description: "teste")
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].present? }.to_return(status: 200, body: gen_body)
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].nil? }.to_return(status: 200, body: verdict(false))
+
+      expect { Ai::PhotoGenerator.call(job) }.to raise_error(Ai::PhotoGenerator::Error, /não conseguiu manter o produto idêntico.*crédito voltou/)
+      expect(job.reload.generated).to be_empty
+      expect(Credits::Ledger.balance(company)).to eq(5)
+    end
+  end
+
   it "lista as fotos do anúncio e cria o pedido (só admin), gerando pela OpenRouter com as fotos de referência" do
     get "/api/items/MLB1/photos", params: { account_id: account.id }, headers: auth_headers(member)
     expect(json["pictures"]).to eq([ { "id" => "111-MLB", "url" => "https://http2.mlstatic.com/D_111.jpg" } ])
@@ -34,12 +70,18 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
       .with { |req| JSON.parse(req.body).then { |b| b["modalities"] == %w[image text] && b["messages"][0]["content"].size == 3 } }
       .to_return(status: 200, body: { choices: [ { message: { images: [ { image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(png)}" } } ] } } ],
                                       usage: { cost: 0.134 } }.to_json)
+    # conferência de fidelidade (24/12/2026): o modelo de ler fotos compara a gerada com as referências
+    check = stub_request(:post, "https://openrouter.ai/api/v1/chat/completions")
+      .with { |req| JSON.parse(req.body)["modalities"].nil? }
+      .to_return(status: 200, body: { choices: [ { message: { content: { aprovada: true, diferencas: [], motivo: "igual" }.to_json } } ], usage: { cost: 0.01 } }.to_json)
     perform_enqueued_jobs
 
     expect(openrouter).to have_been_requested.twice
+    expect(check).to have_been_requested.twice
     expect(job.reload).to have_attributes(status: "pronto", error: nil)
     expect(job.generated.size).to eq(2)
-    expect(job.generated.map(&:cost_usd)).to all(eq(0.134))
+    expect(job.generated.map(&:cost_usd)).to all(eq(0.144))
+    expect(job.generated.map(&:attempts)).to all(eq(1))
 
     get "/api/photo_images/#{job.generated.first.id}", params: { account_id: account.id }, headers: auth_headers(member)
     expect(response.body.b).to eq(png)

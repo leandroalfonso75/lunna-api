@@ -5,7 +5,13 @@ module Ai
   class PhotoGenerator
     URL = "https://openrouter.ai/api/v1/chat/completions"
     CONFIG_ERROR = Ai::Platform::UNAVAILABLE
-    MAX_REFERENCES = 6
+    MAX_REFERENCES = 10
+    # 24/12/2026 (pedido do dono): cada imagem passa pela conferência de fidelidade; reprovada, refaz até 2 vezes com o
+    # motivo; sem uma imagem fiel, a imagem não é entregue e o crédito volta.
+    ATTEMPTS = 3
+    CHECK_REFS = 4
+
+    class Unfaithful < StandardError; end
     VARIATIONS = [
       "foto principal em fundo branco puro, produto inteiro e centralizado, iluminação de estúdio suave",
       "produto em uso, num ambiente real e bonito que combine com quem compra este produto",
@@ -33,13 +39,23 @@ module Ai
       raise Error, "Escolha ao menos uma foto de referência (do anúncio ou anexada)." if refs.empty?
 
       start = @job.generated.size
+      failed = 0
       (start...@job.count).each do |i|
-        # créditos para imagens com IA (22/12/2026): 1 por imagem gerada; falha técnica devolve; sem créditos, para aqui
-        bytes, mime, cost = Credits::Ledger.charge(@company, description: "Imagem com IA: anúncio #{@job.item_id} (foto #{i + 1})", ref: @job, user: @job.user) do
-          generate_one(refs, i)
+        # créditos para imagens com IA (22/12/2026): 1 por imagem gerada; falha técnica devolve; sem créditos, para aqui.
+        # Sem imagem fiel depois das tentativas (24/12/2026), o crédito também volta.
+        bytes, mime, cost, check, attempts = Credits::Ledger.charge(@company, description: "Imagem com IA: anúncio #{@job.item_id} (foto #{i + 1})", ref: @job, user: @job.user) do
+          faithful_one(refs, i)
         end
-        @job.photos.create!(kind: "gerada", position: i, mime: mime, data: bytes, cost_usd: cost, model: model)
+        @job.photos.create!(kind: "gerada", position: i, mime: mime, data: bytes, cost_usd: cost, model: model, check: check, attempts: attempts)
+      rescue Unfaithful => e
+        failed += 1
+        Rails.logger.warn("Ai::PhotoGenerator #{@job.item_id}: sem imagem fiel (#{e.message.to_s.first(200)})")
       end
+      return if failed.zero?
+
+      raise Error, "#{failed == 1 ? 'Uma imagem não foi entregue' : "#{failed} imagens não foram entregues"}: a IA não conseguiu manter o produto " \
+                   "idêntico às fotos de referência em #{ATTEMPTS} tentativas, e o crédito voltou. Tente outras fotos de referência " \
+                   "(produto inteiro, de frente e com os acessórios) ou uma orientação mais simples."
     end
 
     private
@@ -52,19 +68,40 @@ module Ai
       (Array(@job.reference_urls) + @job.uploaded_references.map(&:data_url)).first(MAX_REFERENCES)
     end
 
+    RefImage = Struct.new(:data_url, :data)
+
+    # gera, confere e refaz com o motivo da reprovação; devolve a primeira imagem fiel (custo somado das tentativas)
+    def faithful_one(refs, index)
+      total = 0.0
+      reason = nil
+      ATTEMPTS.times do |attempt|
+        bytes, mime, cost = generate_one(refs, index, reason)
+        total += cost.to_f
+        result = checker.call(RefImage.new(refs.first, nil), bytes, mime, extra_refs: refs[1, CHECK_REFS - 1], check_copy: false)
+        total += result.cost.to_f
+        return [ bytes, mime, total.round(6), result.check.merge("tentativa" => attempt + 1), attempt + 1 ] if result.approved
+
+        reason = result.check["motivo"].presence || "o produto ficou diferente da foto real"
+      end
+      raise Unfaithful, "#{reason} (custo US$ #{total.round(4)})"
+    end
+
+    def checker
+      @checker ||= Catalog::Images::Checker.new(Catalog::Images::OpenRouter.new(Platform.key!, http: @http), Platform.vision_model)
+    end
+
     # 14/12/2026 (pedido do dono): imagens inéditas — as anexadas são só a referência do produto; cada imagem sorteia
     # ângulo, luz e composição; imagens excluídas viram "evite" para as novas (cena e direção delas).
-    def prompt(index)
+    def prompt(index, retry_reason = nil)
       rejected = @job.generated.select(&:rejected_at).map { |p| VARIATIONS[p.position % VARIATIONS.size] }
       scene = (VARIATIONS.rotate(index % VARIATIONS.size) - rejected).first || VARIATIONS[index % VARIATIONS.size]
       v = Catalog::Images::Gallery.variety
-      extra = @job.instructions.present? ? "\nPedido do vendedor: #{@job.instructions}" : ""
+      extra = @job.instructions.present? ? "\nPedido do vendedor (siga sem mudar o produto): #{@job.instructions}" : ""
       avoid = rejected.any? ? "\nEVITE estas propostas, que o vendedor excluiu (faça algo claramente diferente): #{rejected.uniq.join(' | ')}" : ""
-      <<~TXT
-        Crie UMA foto de produto INÉDITA para um anúncio do Mercado Livre (imagem #{index + 1} de #{@job.count}).
-        As imagens anexadas são só a referência do produto real: mantenha o produto IDÊNTICO (formato, cores, marca,
-        rótulos, peças, quantidades e proporções); não invente acessórios nem mude o modelo. NÃO copie das imagens
-        anexadas o cenário, o fundo, a pessoa, o penteado, a pose, o enquadramento nem a composição: crie uma cena nova.
+      refs = reference_urls.size
+      Catalog::Images::Fidelity::HEAD + Catalog::Images::Fidelity.references_note(refs) + Catalog::Images::Fidelity.retry_note(retry_reason) + <<~TXT + Catalog::Images::Fidelity::TAIL
+        Crie UMA foto de produto para um anúncio do Mercado Livre (imagem #{index + 1} de #{@job.count}), com cenário
+        novo: não copie das imagens anexadas o fundo, a pessoa, a pose nem a composição (só o produto é copiado, fiel).
         Cena desta imagem: #{scene}.
         Direção: #{v[:angle]}; #{v[:light]}; #{v[:composition]}.#{avoid}
         Regras do Mercado Livre: sem textos, sem logotipos extras, sem marcas d'água, sem bordas, sem preço; formato
@@ -72,8 +109,8 @@ module Ai
       TXT
     end
 
-    def generate_one(refs, index)
-      content = [ { type: "text", text: prompt(index) } ] + refs.map { |u| { type: "image_url", image_url: { url: u } } }
+    def generate_one(refs, index, retry_reason = nil)
+      content = [ { type: "text", text: prompt(index, retry_reason) } ] + refs.map { |u| { type: "image_url", image_url: { url: u } } }
       # usage.include: a OpenRouter devolve o custo da chamada (US$), guardado em cada imagem
       body = { model: model, modalities: %w[image text], messages: [ { role: "user", content: content } ], usage: { include: true } }
       response = http.post(URL) do |req|

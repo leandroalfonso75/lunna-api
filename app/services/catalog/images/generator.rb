@@ -452,7 +452,7 @@ module Catalog
         router
         attempts = pr["shows_product"] ? [ true, false ] : [ false ] # 1 tentativa com o produto; reprovada, cena sem ele + produto real
         attempts.each_with_index do |with_product, i|
-          prompt = person_prompt(pr, with_product) + guidance_line
+          prompt = (with_product ? Fidelity::HEAD : "") + person_prompt(pr, with_product) + guidance_line + (with_product ? "\n#{Fidelity::TAIL}" : "")
           refs = with_product ? t[:src].refs.first(MAX_REFS).map(&:data_url) : []
           gen = record("cena", { key: t[:key], scene: "arte_pessoa" }, i + 1, model: @config.image_model)
           bytes, mime, cost = begin

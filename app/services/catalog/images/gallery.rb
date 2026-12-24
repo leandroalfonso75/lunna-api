@@ -92,8 +92,8 @@ module Catalog
         facts = { "produto" => product.name, "marca" => product.brand, "categoria" => product.category }.compact_blank
         facts["variação"] = variation["attrs"].to_h.map { |k, v| "#{k} #{v}" }.join(", ") if variation
         v = variety(seed)
-        <<~TXT
-          Crie UMA fotografia publicitária quadrada (1:1), fotorrealista, INÉDITA, para anúncio de marketplace.
+        Fidelity::HEAD + <<~TXT + Fidelity::TAIL
+          Crie UMA fotografia publicitária quadrada (1:1), fotorrealista, para anúncio de marketplace, com cena nova.
           As fotos anexadas são só a referência do produto REAL#{facts.any? ? " (#{facts.map { |k, val| "#{k}: #{val}" }.join('; ')})" : ''}.#{kit ? KIT_NOTE : ''}
           O produto deve ficar IDÊNTICO ao das fotos: mesmo formato, mesmas cores e tonalidade, mesmos textos, rótulos e
           logotipos (letra por letra), mesmas peças, quantidades e proporções. Não invente botões, peças, textos nem acessórios.
