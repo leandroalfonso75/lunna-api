@@ -106,20 +106,38 @@ module Ai
 
       cost = 0.0
       2.times do
-        bg, _mime, c1 = router.image(model, background_prompt(index), [])
+        bg, bg_mime, c1 = router.image(model, background_prompt(index), [])
         cost += c1.to_f
-        jpg = tools.scene(cut, bg)
+        spot, c3 = router.json(Platform.vision_model, SPOT_PROMPT, [ "data:#{bg_mime};base64,#{Base64.strict_encode64(bg)}" ])
+        cost += c3.to_f
+        jpg = tools.scene(cut, bg, base_y: spot["apoio_y"].presence || 0.84, cx: spot["centro_x"].presence || 0.5)
         data, c2 = router.json(Platform.vision_model, NATURAL_PROMPT, [ refs.first, "data:image/jpeg;base64,#{Base64.strict_encode64(jpg)}" ])
         cost += c2.to_f
         next unless data["natural"] == true && data["produto_igual"] != false
 
         return [ jpg, "image/jpeg", cost, { "aprovada" => true, "recorte_real" => true, "motivo" => "recorte da foto real sobre cenário gerado (#{reason})", "composicao" => data["motivo"] } ]
       end
-      [ nil, nil, cost, nil ]
+      # a montagem não ficou natural (ex.: foto real com peças "no ar", de estúdio): produto real em fundo claro de
+      # estúdio, que não depende de apoio na cena
+      [ tools.white(cut), "image/jpeg", cost, { "aprovada" => true, "recorte_real" => true, "motivo" => "recorte da foto real em fundo de estúdio (#{reason}); a montagem no cenário não ficou natural" } ]
     rescue Catalog::Images::Tools::Error, Catalog::Images::OpenRouter::Error, Faraday::Error => e
       Rails.logger.warn("Ai::PhotoGenerator recorte #{@job.item_id}: #{e.message.to_s.first(200)}")
-      [ nil, nil, cost.to_f, nil ]
+      return [ nil, nil, cost.to_f, nil ] unless cut
+
+      begin
+        [ tools.white(cut), "image/jpeg", cost.to_f, { "aprovada" => true, "recorte_real" => true, "motivo" => "recorte da foto real em fundo de estúdio (#{reason})" } ]
+      rescue Catalog::Images::Tools::Error
+        [ nil, nil, cost.to_f, nil ]
+      end
     end
+
+    # onde o produto toca a superfície no cenário (frações de 0 a 1 da imagem)
+    SPOT_PROMPT = <<~TXT.freeze
+      Esta é a foto de um cenário vazio. Um produto vai ser apoiado em pé na superfície principal (mesa, bancada ou piso),
+      perto do centro. Diga a altura (0 = topo, 1 = base da imagem) da linha onde a base do produto tocaria essa superfície,
+      num ponto bem dentro dela (nem na borda da frente nem no fundo), e a posição horizontal do centro do produto.
+      Responda só JSON: {"apoio_y":0.8,"centro_x":0.5}
+    TXT
 
     NATURAL_PROMPT = <<~TXT.freeze
       Imagem 1 = foto real do produto. Imagem 2 = o mesmo produto recortado da foto real e colocado num cenário. Responda

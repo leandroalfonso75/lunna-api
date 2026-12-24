@@ -18,11 +18,11 @@ module Catalog
       def white(png) = run("white", input: png, input_ext: "png", ext: "jpg")
 
       # recorte real sobre cenário gerado, com sombra (24/12/2026) => jpg 1200x1200
-      def scene(png, background)
+      def scene(png, background, base_y: 0.84, cx: 0.5)
         Dir.mktmpdir do |dir|
           File.binwrite(File.join(dir, "p.png"), png)
           File.binwrite(File.join(dir, "bg.img"), background)
-          exec!("scene", File.join(dir, "p.png"), File.join(dir, "bg.img"), File.join(dir, "out.jpg"))
+          exec!("scene", File.join(dir, "p.png"), File.join(dir, "bg.img"), File.join(dir, "out.jpg"), "1200", base_y.to_f.to_s, cx.to_f.to_s)
           File.binread(File.join(dir, "out.jpg"))
         end
       end

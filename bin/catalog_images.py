@@ -57,7 +57,7 @@ def cmd_white(src, dst, size="1200"):
     canvas.convert("RGB").save(dst, "JPEG", quality=90, optimize=True)
 
 
-def cmd_scene(src, bg, dst, size="1200"):
+def cmd_scene(src, bg, dst, size="1200", base_y="0.84", cx="0.5"):
     """Recorte da foto real sobre o cenário: o produto é a própria foto (fiel por construção). Ajusta só o brilho geral
     do recorte ao do cenário (leve), apoia o produto no terço de baixo e desenha sombra de contato + sombra suave."""
     size = int(size)
@@ -66,7 +66,8 @@ def cmd_scene(src, bg, dst, size="1200"):
     side = min(w, h)
     back = back.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2)).resize((size, size), Image.LANCZOS)
     prod = Image.open(src).convert("RGBA")
-    scale = size * 0.68 / max(prod.size)
+    # cabe em 62% da altura e 70% da largura do quadro
+    scale = min(size * 0.62 / prod.height, size * 0.70 / prod.width)
     prod = prod.resize((max(1, int(prod.width * scale)), max(1, int(prod.height * scale))), Image.LANCZOS)
     # luz: aproxima de leve o brilho médio do produto ao do cenário (no máximo 12%)
     from PIL import ImageStat, ImageEnhance
@@ -76,22 +77,28 @@ def cmd_scene(src, bg, dst, size="1200"):
     factor = max(0.88, min(1.12, 1 + (bg_l - pr_l) / 255 * 0.25))
     rgb = ImageEnhance.Brightness(rgb).enhance(factor)
     prod = Image.merge("RGBA", (*rgb.split(), alpha))
-    x = (size - prod.width) // 2
-    base = int(size * 0.86)
-    y = base - prod.height
+    base = int(size * min(0.95, max(0.6, float(base_y))))
+    x = int(size * float(cx)) - prod.width // 2
+    x = max(10, min(size - prod.width - 10, x))
+    y = max(10, base - prod.height)
     canvas = back.convert("RGBA")
     # sombra suave projetada (o próprio contorno, deslocado e desfocado)
     soft = Image.new("L", (size, size), 0)
-    soft.paste(alpha.point(lambda v: int(v * 0.35)), (x + int(prod.width * 0.04), y + int(prod.height * 0.05)))
+    # sombra projetada: o contorno achatado e deitado atrás do produto, como luz vinda da frente e do alto
+    flat = alpha.resize((prod.width, max(1, prod.height // 5))).point(lambda v: int(v * 0.55))
+    soft.paste(flat, (x + int(prod.width * 0.06), base - flat.height + int(prod.height * 0.02)))
     soft = soft.filter(ImageFilter.GaussianBlur(max(10, prod.width // 18)))
     # sombra de contato: elipse escura e curta na base
     contact = Image.new("L", (size, size), 0)
     d = ImageDraw.Draw(contact)
-    cx, spread = x + prod.width // 2, int(prod.width * 0.78)
-    d.ellipse([cx - spread // 2, base - int(prod.height * 0.025), cx + spread // 2, base + int(prod.height * 0.03)], fill=120)
+    # pontos de apoio: a sombra de contato segue a largura do que toca a superfície (linha de baixo do recorte)
+    bottom = alpha.crop((0, int(prod.height * 0.9), prod.width, prod.height)).getbbox()
+    left, right = (x + bottom[0], x + bottom[2]) if bottom else (x + int(prod.width * 0.15), x + int(prod.width * 0.85))
+    pad = int((right - left) * 0.12) + 6
+    d.ellipse([left - pad, base - int(prod.height * 0.018), right + pad, base + int(prod.height * 0.022)], fill=200)
     contact = contact.filter(ImageFilter.GaussianBlur(max(6, prod.width // 30)))
     shadow = Image.composite(contact, soft, contact.point(lambda v: 255 if v > 0 else 0))
-    canvas = Image.composite(Image.new("RGBA", (size, size), (25, 25, 30, 255)), canvas, shadow)
+    canvas = Image.composite(Image.new("RGBA", (size, size), (18, 16, 14, 255)), canvas, shadow.point(lambda v: int(v * 0.85)))
     canvas.alpha_composite(prod, (x, y))
     canvas.convert("RGB").save(dst, "JPEG", quality=90, optimize=True)
 
