@@ -39,7 +39,30 @@ RSpec.describe "Curva ABC > Fotos", type: :request do
       expect(prompts.last).to include("A TENTATIVA ANTERIOR FOI REPROVADA porque o produto ficou diferente da foto real: difusor diferente")
     end
 
+    it "texto impresso que a IA não acerta: usa o recorte da foto real sobre um cenário gerado" do
+      job.update!(count: 2) # a 2ª imagem é uma cena (a 1ª seria fundo branco)
+      job.photos.create!(kind: "gerada", position: 0, mime: "image/png", data: png)
+      stub_request(:get, "https://http2.mlstatic.com/D_111.jpg").to_return(status: 200, body: "real")
+      allow(Catalog::Images::Tools).to receive(:cutout).with("real").and_return("recorte")
+      allow(Catalog::Images::Tools).to receive(:scene).with("recorte", png).and_return("montada")
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].present? }.to_return(status: 200, body: gen_body)
+      texto = { choices: [ { message: { content: { aprovada: false, textos_iguais: false, motivo: "texto do motor errado" }.to_json } } ], usage: { cost: 0.01 } }.to_json
+      natural = { choices: [ { message: { content: { natural: true, produto_igual: true, motivo: "apoiado na mesa" }.to_json } } ], usage: { cost: 0.01 } }.to_json
+      answers = [ texto, natural ]
+      stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].nil? }.to_return { { status: 200, body: answers.shift } }
+
+      Ai::PhotoGenerator.call(job)
+
+      photo = job.reload.generated.last
+      expect(photo.data).to eq("montada")
+      expect(photo.check).to include("recorte_real" => true)
+      expect(photo.attempts).to eq(1) # parou na 1ª reprovação por texto, sem gastar outras tentativas
+      expect(photo.cost_usd.to_f).to eq(0.3) # geração + conferência + cenário + conferência da montagem
+    end
+
     it "sem imagem fiel em 3 tentativas: não entrega e devolve o crédito" do
+      allow(Catalog::Images::Tools).to receive(:cutout).and_raise(Catalog::Images::Tools::Error, "sem recorte")
+      stub_request(:get, "https://http2.mlstatic.com/D_111.jpg").to_return(status: 200, body: "real")
       company.update!(images_free: false)
       Credits::Ledger.grant!(company, 5, source: "compra", description: "teste")
       stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").with { |r| JSON.parse(r.body)["modalities"].present? }.to_return(status: 200, body: gen_body)

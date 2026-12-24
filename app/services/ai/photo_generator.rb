@@ -70,24 +70,93 @@ module Ai
 
     RefImage = Struct.new(:data_url, :data)
 
-    # gera, confere e refaz com o motivo da reprovação; devolve a primeira imagem fiel (custo somado das tentativas)
+    # gera, confere e refaz com o motivo da reprovação; devolve a primeira imagem fiel (custo somado das tentativas).
+    # Sem imagem fiel, ou com texto impresso que a IA não reproduz (24/12/2026), usa o recorte da foto real sobre um
+    # cenário gerado: o produto é a própria foto.
     def faithful_one(refs, index)
       total = 0.0
       reason = nil
+      tries = 0
       ATTEMPTS.times do |attempt|
+        tries = attempt + 1
         bytes, mime, cost = generate_one(refs, index, reason)
         total += cost.to_f
         result = checker.call(RefImage.new(refs.first, nil), bytes, mime, extra_refs: refs[1, CHECK_REFS - 1], check_copy: false)
         total += result.cost.to_f
-        return [ bytes, mime, total.round(6), result.check.merge("tentativa" => attempt + 1), attempt + 1 ] if result.approved
+        return [ bytes, mime, total.round(6), result.check.merge("tentativa" => tries), tries ] if result.approved
 
         reason = result.check["motivo"].presence || "o produto ficou diferente da foto real"
+        break if result.check["textos_iguais"] == false # texto impresso: a IA não acerta as letras; vai para o recorte
       end
+      bytes, mime, cost, check = real_cutout_scene(refs, index, reason)
+      total += cost.to_f
+      return [ bytes, mime, total.round(6), check, tries ] if bytes
+
       raise Unfaithful, "#{reason} (custo US$ #{total.round(4)})"
     end
 
+    # Recorte da foto real (rembg, sem custo) sobre cenário gerado sem produto, com sombra de contato; a conferência
+    # confirma que a composição ficou natural (2 cenários no máximo). Na cena de fundo branco não há IA: só o recorte.
+    def real_cutout_scene(refs, index, reason)
+      cut = tools.cutout(reference_bytes(refs.first))
+      if index % VARIATIONS.size == 0
+        jpg = tools.white(cut)
+        return [ jpg, "image/jpeg", 0.0, { "aprovada" => true, "recorte_real" => true, "motivo" => "recorte da foto real em fundo branco (#{reason})" } ]
+      end
+
+      cost = 0.0
+      2.times do
+        bg, _mime, c1 = router.image(model, background_prompt(index), [])
+        cost += c1.to_f
+        jpg = tools.scene(cut, bg)
+        data, c2 = router.json(Platform.vision_model, NATURAL_PROMPT, [ refs.first, "data:image/jpeg;base64,#{Base64.strict_encode64(jpg)}" ])
+        cost += c2.to_f
+        next unless data["natural"] == true && data["produto_igual"] != false
+
+        return [ jpg, "image/jpeg", cost, { "aprovada" => true, "recorte_real" => true, "motivo" => "recorte da foto real sobre cenário gerado (#{reason})", "composicao" => data["motivo"] } ]
+      end
+      [ nil, nil, cost, nil ]
+    rescue Catalog::Images::Tools::Error, Catalog::Images::OpenRouter::Error, Faraday::Error => e
+      Rails.logger.warn("Ai::PhotoGenerator recorte #{@job.item_id}: #{e.message.to_s.first(200)}")
+      [ nil, nil, cost.to_f, nil ]
+    end
+
+    NATURAL_PROMPT = <<~TXT.freeze
+      Imagem 1 = foto real do produto. Imagem 2 = o mesmo produto recortado da foto real e colocado num cenário. Responda
+      se a imagem 2 parece uma foto natural de anúncio: o produto apoiado de forma plausível (não flutuando), tamanho e
+      perspectiva coerentes com o cenário, sombra de contato coerente, sem bordas ou recorte mal feito. Confirme também
+      que o produto da imagem 2 é o mesmo da imagem 1. Responda só JSON:
+      {"natural":true,"produto_igual":true,"motivo":"frase curta em português"}
+    TXT
+
+    def background_prompt(index)
+      scene = VARIATIONS[index % VARIATIONS.size].sub(/produto (inteiro|em uso|em destaque)?/, "")
+      title = MlItem.find_by(ml_account_id: @job.ml_account_id, item_id: @job.item_id)&.title
+      <<~TXT
+        Fotografia fotorrealista quadrada (1:1) de um CENÁRIO VAZIO para foto de produto#{title ? " (o produto será: #{title})" : ''}.
+        Ambiente: #{scene}. Uma superfície (mesa, bancada ou piso) em primeiro plano, livre e em foco, no terço de baixo,
+        onde o produto será apoiado depois no centro; câmera na altura da superfície, ângulo frontal; luz suave e natural.
+        NÃO coloque nenhum produto, objeto em destaque, pessoa, mão, texto, logotipo ou marca d'água. Fundo levemente
+        desfocado.
+      TXT
+    end
+
+    def reference_bytes(url)
+      if (m = url.to_s.match(%r{\Adata:image/[a-z+]+;base64,(.+)\z}m))
+        Base64.decode64(m[1])
+      else
+        res = http.get(url)
+        raise Catalog::Images::Tools::Error, "não consegui baixar a foto de referência (status #{res.status})" unless res.success?
+
+        res.body
+      end
+    end
+
+    def tools = Catalog::Images::Tools
+    def router = @router ||= Catalog::Images::OpenRouter.new(Platform.key!, http: @http)
+
     def checker
-      @checker ||= Catalog::Images::Checker.new(Catalog::Images::OpenRouter.new(Platform.key!, http: @http), Platform.vision_model)
+      @checker ||= Catalog::Images::Checker.new(router, Platform.vision_model)
     end
 
     # 14/12/2026 (pedido do dono): imagens inéditas — as anexadas são só a referência do produto; cada imagem sorteia

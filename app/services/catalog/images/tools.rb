@@ -17,6 +17,16 @@ module Catalog
       # recorte (PNG) => JPG 1200×1200 em fundo branco puro com sombra suave
       def white(png) = run("white", input: png, input_ext: "png", ext: "jpg")
 
+      # recorte real sobre cenário gerado, com sombra (24/12/2026) => jpg 1200x1200
+      def scene(png, background)
+        Dir.mktmpdir do |dir|
+          File.binwrite(File.join(dir, "p.png"), png)
+          File.binwrite(File.join(dir, "bg.img"), background)
+          exec!("scene", File.join(dir, "p.png"), File.join(dir, "bg.img"), File.join(dir, "out.jpg"))
+          File.binread(File.join(dir, "out.jpg"))
+        end
+      end
+
       # => { "delta_e" => Float, ... } diferença de cor média do produto entre a foto real e a gerada
       def color(ref_bytes, gen_bytes)
         Dir.mktmpdir do |dir|
