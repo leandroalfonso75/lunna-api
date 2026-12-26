@@ -75,3 +75,27 @@ Seção criada em 14/11/2026 a pedido do usuário, logo abaixo de Produtos no me
 - **Aba Depósito**: com alguma conta no Lunna (ou produto com controle único), uma coluna de estoque por conta e o selo
   "Controle único"; produtos do Lunna fora do ERP também aparecem.
 - Anunciar: o estoque do anúncio vem do razão da conta onde vai publicar; o estoque informado ali vira um Balanço.
+
+## Montar envio Full: o que está a caminho (26/12/2026, pedido do dono)
+- A sugestão do "Montar envio Full" (`Painel::FullPlan`) agora desconta o que já foi mandado ao Full e ainda não chegou:
+  **Sugestão = mín(máx(ritmo × dias de cobertura − No Full − A caminho, 0), estoque disponível)**. Coluna "A caminho" no
+  passo 1 (por grupo) e no passo 2 (por variação, selo "N a caminho").
+- A API pública do ML **não lista os envios (inbounds) do vendedor** (testado em 26/12/2026: `/marketplace/fbm/inbounds`
+  só aceita POST de criação; buscas e leitura por id dão 404/403). `/inventories/{id}/stock/fulfillment` também não traz o
+  que está a caminho: o status `transfer` de `not_available_detail` é transferência entre centros do ML (unidades que já
+  estão no Full e contam em "No Full"/total), não envio do vendedor.
+- Por isso o envio é **registrado no Lunna** (`ml_full_inbounds`): no passo 2, "Registrar envio a caminho" grava as
+  quantidades da coluna "Enviar", com nº do envio no ML (opcional) e data. Envios já criados no ML antes disso podem ser
+  registrados do mesmo jeito (escolher os anúncios, ajustar "Enviar" para o que foi mandado e registrar).
+- **Chegada automática** (`Ml::Sync::FullInbounds`, na sincronização a cada 5 min, conferida a cada 30 min por conta, ou
+  "Conferir chegada no Mercado Livre"): lê `GET /stock/fulfillment/operations/search` de cada inventory_id e soma as
+  operações `INBOUND_RECEPTION` desde a data do envio (disponíveis + as que entraram indisponíveis); os recebimentos vão
+  para os envios do mais antigo ao mais novo. Envio todo recebido vira "recebido"; com mais de 60 dias, "expirado"; dá para
+  marcar "já chegou" ou "cancelar" à mão. A cota dessa API é curta (429 `over_quota`): no máximo 40 estoques por rodada.
+- Limite conhecido: um recebimento de envio não registrado no Lunna, ocorrido depois da data de um envio registrado do mesmo
+  anúncio, é contado para o registrado.
+- O card "Unidades sugeridas" e a lista "Full e reposição" mostram a recomendação do próprio ML (API de reposição); o Lunna
+  não recalcula esse número.
+- Arquivos: `app/models/ml_full_inbound.rb`, `app/controllers/full_inbounds_controller.rb`,
+  `app/services/ml/sync/full_inbounds.rb`, `app/services/painel/full_plan.rb`, `spec/requests/full_inbounds_spec.rb`;
+  front `app/components/estoque/FullPlanPanel.vue`.

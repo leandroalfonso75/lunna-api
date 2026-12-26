@@ -48,6 +48,21 @@ RSpec.describe "POST /api/full_plan", type: :request do
     expect(rows).to include("S-C" => 0, "S-A" => 5) # 0,3/dia × 15 = 4,5 -> 5
   end
 
+  it "desconta o que está a caminho do Full (envios registrados e ainda não recebidos)" do
+    account.ml_full_inbounds.create!(sent_at: 2.days.ago, lines: [ { "item_id" => "MLB1", "quantity" => 5, "received" => 1 },
+                                                                   { "item_id" => "MLB4", "quantity" => 10, "received" => 0 } ])
+    account.ml_full_inbounds.create!(sent_at: 9.days.ago, status: "recebido", lines: [ { "item_id" => "MLB2", "quantity" => 6, "received" => 6 } ])
+    post "/api/full_plan", params: { account_id: account.id, item_ids: [ "MLB1" ] }, headers: auth_headers(admin), as: :json
+    rows = json["rows"].to_h { |r| [ r["sku"], r.slice("send", "missing", "in_transit", "tags") ] }
+    expect(rows["S-A"]).to include("in_transit" => 4, "send" => 5) # meta 9 − 4 a caminho
+    expect(rows["S-A"]["tags"]).to include("a_caminho")
+    expect(rows["S-D"]).to include("in_transit" => 10, "send" => 0, "missing" => 0) # 9 − 5 no Full − 10 a caminho: nada
+    expect(rows["S-B"]).to include("in_transit" => 0, "send" => 2) # envio recebido não conta
+
+    get "/api/full_plan/candidates", params: { account_id: account.id }, headers: auth_headers(admin)
+    expect(json["candidates"].first).to include("in_transit" => 14, "suggested" => 7) # mesma família: a caminho 4 + 10; enviar S-A 5 + S-B 2
+  end
+
   it "planilhas: o envio com as quantidades ajustadas e a lista de compra" do
     rows = [ { item_id: "MLB1", sku: "S-A", title: "Stick A", send: 3, missing: 0, unit_cost: 10 }, { item_id: "MLB2", sku: "S-B", title: "Stick B", send: 0, missing: 4, unit_cost: 10 } ]
     post "/api/full_plan/sheet", params: { account_id: account.id, kind: "envio", rows: rows }, headers: auth_headers(admin), as: :json

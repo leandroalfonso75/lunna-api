@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -765,6 +765,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_010000) do
     t.index ["company_id"], name: "index_ml_costs_on_company_id"
   end
 
+  create_table "ml_full_inbounds", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "ml_account_id", null: false
+    t.uuid "user_id"
+    t.string "reference"
+    t.string "status", default: "a_caminho", null: false
+    t.datetime "sent_at", null: false
+    t.jsonb "lines", default: [], null: false
+    t.datetime "checked_at"
+    t.datetime "closed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ml_account_id", "status"], name: "index_ml_full_inbounds_on_ml_account_id_and_status"
+    t.index ["ml_account_id"], name: "index_ml_full_inbounds_on_ml_account_id"
+    t.index ["user_id"], name: "index_ml_full_inbounds_on_user_id"
+  end
+
   create_table "ml_full_replenishments", force: :cascade do |t|
     t.uuid "ml_account_id", null: false
     t.string "user_product_id", null: false
@@ -1443,7 +1459,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_010000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY ((ARRAY['requested'::character varying, 'collecting'::character varying])::text[]))"
+    t.index ["company_id", "category_path"], name: "index_radar_collections_one_active_per_category", unique: true, where: "((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('collecting'::character varying)::text]))"
     t.index ["company_id"], name: "index_radar_collections_on_company_id"
     t.index ["requested_by_user_id"], name: "index_radar_collections_on_requested_by_user_id"
   end
@@ -1854,6 +1870,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_010000) do
   add_foreign_key "ml_claim_replies", "users", on_delete: :nullify
   add_foreign_key "ml_claims", "ml_accounts", on_delete: :cascade
   add_foreign_key "ml_costs", "companies", on_delete: :cascade
+  add_foreign_key "ml_full_inbounds", "ml_accounts", on_delete: :cascade
+  add_foreign_key "ml_full_inbounds", "users", on_delete: :nullify
   add_foreign_key "ml_full_replenishments", "ml_accounts", on_delete: :cascade
   add_foreign_key "ml_full_stocks", "ml_accounts", on_delete: :cascade
   add_foreign_key "ml_generated_photos", "ml_photo_jobs", on_delete: :cascade

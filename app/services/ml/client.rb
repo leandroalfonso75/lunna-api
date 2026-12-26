@@ -89,6 +89,14 @@ module Ml
       get("/inventories/#{inventory_id}/stock/fulfillment")
     end
 
+    # Operações de estoque do Full de um inventory_id (vendas, transferências, recebimentos de envio = INBOUND_RECEPTION).
+    # Cota curta no ML (429 "over_quota"): usar só para os envios a caminho.
+    def fulfillment_operations(seller_id, inventory_id, date_from:, date_to:, scroll: nil)
+      params = { seller_id: seller_id, inventory_id: inventory_id, date_from: date_from.to_date.iso8601, date_to: date_to.to_date.iso8601 }
+      params[:scroll] = scroll if scroll.present?
+      get("/stock/fulfillment/operations/search", params)
+    end
+
     def item_visits(item_id)
       get("/items/#{item_id}/visits/time_window", last: 60, unit: "day")
     end
