@@ -204,6 +204,7 @@ Rails.application.routes.draw do
     get "full_inbounds", to: "full_inbounds#index"
     post "full_inbounds", to: "full_inbounds#create"
     post "full_inbounds/refresh", to: "full_inbounds#refresh"
+    post "full_inbounds/parse", to: "full_inbounds#parse"
     patch "full_inbounds/:id", to: "full_inbounds#update"
     get "finance/fixed_expenses", to: "fixed_expenses#index"
     post "finance/fixed_expenses", to: "fixed_expenses#create"

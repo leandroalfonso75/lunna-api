@@ -771,6 +771,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
     t.string "reference"
     t.string "status", default: "a_caminho", null: false
     t.datetime "sent_at", null: false
+    t.date "expected_at"
     t.jsonb "lines", default: [], null: false
     t.datetime "checked_at"
     t.datetime "closed_at"

@@ -27,6 +27,9 @@ gem "faraday"
 
 gem "rails-i18n"
 
+# Texto de PDF (importar o envio ao Full do Mercado Livre, "preparation-instructions.pdf")
+gem "pdf-reader"
+
 # Use Rack CORS for handling Cross-Origin Resource Sharing (CORS), making cross-origin Ajax possible
 gem "rack-cors"
 
@@ -49,4 +52,5 @@ end
 
 group :test do
   gem "webmock"
+  gem "prawn", "~> 2.5", require: false # gera o PDF de exemplo do envio ao Full nos specs
 end

@@ -31,6 +31,37 @@ RSpec.describe "Envios ao Full a caminho", type: :request do
     expect(response).to have_http_status(:unprocessable_entity)
   end
 
+  it "importa o PDF do envio do ML: prévia (reconhecidos e não reconhecidos), grava com número e entrada prevista, não repete" do
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB50", title: "Kit Secador SC-13", sku: "MONDSC13", status: "active", price: 1,
+                   logistic_type: "fulfillment", inventory_refs: [ { "sku" => "MONDSC13", "inventory_id" => "DMDQ80149" } ])
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB51", title: "Stick BR30", sku: "LS-STICK-BR30", status: "active", price: 1)
+    file = Rack::Test::UploadedFile.new(StringIO.new(full_inbound_pdf), "application/pdf", original_filename: "Inbound-85194775-preparation-instructions.pdf")
+    post "/api/full_inbounds/parse", params: { account_id: account.id, files: [ file ] }, headers: auth_headers(admin)
+    expect(response).to have_http_status(:ok)
+    prev = json["files"].first
+    expect(prev).to include("name" => "Inbound-85194775-preparation-instructions.pdf", "reference" => "85194775", "total" => 285, "sum" => 285, "total_ok" => true, "already" => nil)
+    expect(prev["lines"].size).to eq(24)
+    sc13 = prev["lines"].find { |l| l["inventory_id"] == "DMDQ80149" }
+    expect(sc13).to include("sku" => "LS-SC13-BIV-DIF", "quantity" => 60, "item_id" => "MLB50") # pelo Código ML (SKU do anúncio é outro)
+    expect(prev["lines"].find { |l| l["sku"] == "LS-STICK-BR30" }).to include("quantity" => 2, "item_id" => "MLB51") # pelo SKU
+    expect(prev["lines"].count { |l| l["item_id"].nil? }).to eq(22)
+
+    lines = prev["lines"].select { |l| l["item_id"] }.map { |l| l.slice("item_id", "inventory_id", "quantity") }
+    post "/api/full_inbounds", params: { account_id: account.id, reference: "85194775", expected_at: "2027-01-04", lines: lines }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:created)
+    expect(json).to include("reference" => "85194775", "expected_at" => "2027-01-04", "units" => 62)
+    expect(json["lines"].find { |l| l["item_id"] == "MLB50" }["inventory_id"]).to eq("DMDQ80149")
+    expect(MlFullInbound.in_transit(account)).to eq("MLB50" => 60, "MLB51" => 2)
+
+    post "/api/full_inbounds/parse", params: { account_id: account.id, files: [ file.tap(&:rewind) ] }, headers: auth_headers(admin)
+    expect(json["files"].first["already"]).to include("reference" => "85194775")
+    post "/api/full_inbounds", params: { account_id: account.id, reference: "85194775", lines: lines }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:conflict)
+
+    post "/api/full_inbounds/parse", params: { account_id: account.id, files: [ Rack::Test::UploadedFile.new(StringIO.new("nada"), "application/pdf", original_filename: "x.pdf") ] }, headers: auth_headers(admin)
+    expect(json["files"].first["error"]).to be_present
+  end
+
   describe Ml::Sync::FullInbounds do
     let(:client) { instance_double(Ml::Client) }
     let(:now) { Time.zone.parse("2026-12-26 15:00") }

@@ -25,7 +25,7 @@ class MlFullInbound < ApplicationRecord
   def in_transit_units = units - received_units
 
   def as_json(*)
-    { id: id, reference: reference, status: status, sent_at: sent_at, checked_at: checked_at, closed_at: closed_at,
+    { id: id, reference: reference, status: status, sent_at: sent_at, expected_at: expected_at, checked_at: checked_at, closed_at: closed_at,
       units: units, received: received_units, in_transit: status == "a_caminho" ? in_transit_units : 0,
       lines: lines.map { |l| l.slice("item_id", "sku", "title", "inventory_id", "quantity", "received") } }
   end
