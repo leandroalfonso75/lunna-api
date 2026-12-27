@@ -18,10 +18,10 @@ Campanhas e anúncios de publicidade (**Product Ads**) do Mercado Livre dos últ
   completa sem erro fica `removed` ("Removida no ML") e sai do orçamento ativo (caso "11.11", 02/11/2026).
   Ao clicar abre a configuração (metas, orçamento, datas), o resultado (vendas diretas, indiretas e orgânicas) e um
   gráfico por dia, com o atalho "Ver os anúncios ativos desta campanha" (abre a aba Anúncios já filtrada pela campanha e
-  por "Ativos").
-- **Aba Anúncios:** os anúncios em campanha, com foto, campanha, investimento, vendas, ACOS, ROAS, unidades, cliques e
-  impressões. Filtros por campanha, situação (ativo/pausado), desempenho e busca por título/código; ordenação por qualquer
-  coluna; totais do filtro no rodapé.
+  por "Ativos"). Abaixo dos três cards fica a **Evolução semanal** (ver abaixo).
+- **Aba Anúncios:** os anúncios em campanha, **agrupados pelo anúncio pai** (ver abaixo), com foto, campanha,
+  investimento, vendas, ACOS, ROAS, unidades, cliques e impressões. Filtros por campanha, situação (ativo/pausado),
+  desempenho e busca por título, código ou SKU; ordenação por qualquer coluna; totais do filtro no rodapé.
 - **Sinais por anúncio:** "Gastou e não vendeu" (investimento ≥ R$ 10 e nenhuma unidade), "ACOS acima da meta" (mais de
   20% acima da meta da campanha) e "Dentro da meta".
 
@@ -43,6 +43,37 @@ Vendas) e **Ads por venda real** (investimento ÷ vendas reais, o mesmo rateio d
 do ML passou a se chamar **Vendas atribuídas (ML)**, com a explicação na tela: o ML credita ao anúncio patrocinado vendas
 que podem ser de outro anúncio da mesma família (no caso, o de 220V), pedidos cancelados e compras indiretas de outros
 produtos. A regra de Custo Ads por venda de Vendas (confirmada em 11/11) não mudou.
+
+## Agrupamento pelo anúncio pai (27/12/2026, pedido do usuário)
+No Mercado Livre não dá para pôr só algumas variações numa campanha: entra o anúncio pai inteiro, com todas as variações.
+Cada variação é um anúncio MLB próprio e o pai é a família (`ml_ad_items.family_id`; ex.: a Base Stick com 50 tons).
+- A lista de anúncios (`GET /api/ads/items`, `Painel::AdsQuery#items`) traz **uma linha por pai e campanha**
+  (`group: true`, `key` = `família:campanha`, `variations_count`, `variations`) com as métricas somadas das variações; ACOS,
+  ROAS, CTR, CPC, conversão e Ads por venda real são recalculados sobre as somas, nunca somados. O título é o
+  `family_name` (ou o da variação), a situação é "Ativo" se alguma variação está ativa, senão "Pausado".
+- A campanha faz parte da chave porque o anúncio de catálogo da mesma família pode estar em outra campanha.
+- Anúncio sem família ou com uma variação só (na campanha) continua linha simples (`group: false`, `variations: []`).
+- Ordenação, filtros (situação, desempenho), busca, paginação, totais e contadores valem por pai (`total` = linhas;
+  `ads_total` = anúncios dentro delas). A busca por MLB, SKU (`Painel::ItemSkus`) ou título de uma variação encontra o
+  pai, devolve as variações encontradas em `matched_item_ids` (primeiro na lista) e a tela já abre o pai nelas; o nome
+  ou o código da família encontra o pai inteiro. As métricas do pai são sempre as de todas as variações.
+
+## Evolução semanal da campanha (27/12/2026, pedido do usuário)
+`GET /api/ads/campaigns/:id/weekly` (`Painel::AdsWeekly`), lido só quando a campanha é aberta na tela; em "Todas as
+contas" usa a conta dona da campanha.
+- **Semanas fixas**, independentes do período do topo: 4 semanas de 7 dias terminando hoje ("28 / 21 dias", "21 / 14
+  dias", "14 / 7 dias", "7 / 0 dias", com as datas) e o **Total 28 dias**.
+- Em cada célula: investimento, vendas por Ads, ACOS, ROAS e **TACOS**, e a seta ↑/↓ do investimento contra a semana
+  anterior (a 1ª semana compara com a semana antes dela). O fundo vai do azul claro ao forte conforme o investimento.
+- **Primeira linha: a campanha inteira** (`ml_ad_daily_metrics`, as mesmas linhas da lista de campanhas). Abaixo, uma
+  linha por anúncio da campanha agrupada pelo pai (expande para as variações), com foto, MLB, SKU, título e conta. Os
+  anúncios usam `ml_ad_item_dailies` com o `campaign_id` da campanha (só o gasto feito nela); a soma dos anúncios pode
+  diferir alguns reais da linha da campanha quando o próprio ML devolve números diferentes nas duas leituras.
+- **TACOS** = investimento ÷ faturamento total dos anúncios na semana (Ads + orgânico), pelas vendas reais da seção
+  Vendas (pedidos não cancelados, quantidade × preço unitário). Um anúncio só conta numa semana em que esteve na
+  campanha (teve gasto nela, ou não teve gasto em nenhuma campanha e está nela hoje). Sem faturamento na semana, ou sem
+  nenhum pedido lido nas 4 semanas (`tacos_available: false`), o TACOS fica "—".
+- `days_missing`: dias das 4 semanas cujo gasto por anúncio ainda não foi lido; a tela avisa.
 
 ## Análise (aba "Análise", `Painel::AdsAnalysis`, `GET /api/ads/analysis`)
 Ferramenta de decisão baseada no plugin "Agente ads ml" (referência, não cópia). **Só recomenda**: nunca altera campanha;
@@ -148,13 +179,13 @@ a execução é no Seller Center. Decisões do usuário (30/10): só recomendar;
 - Anúncio que sai das campanhas é removido na leitura seguinte; anúncio cuja campanha não aparece mais mostra "Campanha encerrada".
 
 ## Arquivos
-**Front (`lunna-web-radar`)**
-- `app/pages/ads.vue`, `app/components/ads/` (`AdsSummary`, `CampaignsTable`, `AdsItemsTable`)
+**Front (`lunna-web`)**
+- `app/pages/ads.vue`, `app/components/ads/` (`AdsSummary`, `CampaignsTable`, `AdsItemsTable`, `AdsWeeklyEvolution`)
 - `app/composables/useAds.ts`, `app/lib/adsClient.ts`, `app/types/ads.ts`
 
 **API (`lunna-api`)**
-- `app/controllers/ads_controller.rb` (`GET /api/ads`, `GET /api/ads/items`, `POST /api/ads/sync`)
-- `app/services/painel/ads_query.rb`; `app/services/ml/sync/ads.rb`; `app/jobs/ml/ads_sync_job.rb`; métodos `ads_*` em `app/services/ml/client.rb`
+- `app/controllers/ads_controller.rb` (`GET /api/ads`, `GET /api/ads/items`, `GET /api/ads/campaigns/:id/weekly`, `POST /api/ads/sync`)
+- `app/services/painel/ads_query.rb`; `app/services/painel/ads_weekly.rb`; `app/services/ml/sync/ads.rb`; `app/jobs/ml/ads_sync_job.rb`; métodos `ads_*` em `app/services/ml/client.rb`
 - Modelos `ml_ad_campaign`, `ml_ad_item`, `ml_ad_daily_metric`; migration `20261018100001_create_ml_ads.rb`
 
 ## Pendências

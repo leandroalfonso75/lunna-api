@@ -80,20 +80,24 @@ module Painel
       campaigns = @account.ml_ad_campaigns.index_by(&:campaign_id)
       scope = @account.ml_ad_items
       scope = scope.where(campaign_id: @params[:campaign_id]) if @params[:campaign_id].present?
-      scope = scope.where(status: @params[:status]) if %w[active paused].include?(@params[:status].to_s)
-      scope = apply_search(scope)
+      ads = scope.to_a
+      skus = Painel::ItemSkus.for(@account, ads.map(&:item_id))
 
-      rows = scope.to_a.map do |item|
+      children = ads.map do |item|
         raw = live ? (live_metrics&.dig(item.item_id) || {}) : (item.metrics[stored_key] || {})
         raw = raw.merge(daily[item.item_id] || DAILY_ZERO) if daily
-        item_payload(item, raw, campaigns, real_units: real[item.item_id].to_i)
+        item_payload(item, raw, campaigns, real_units: real[item.item_id].to_i, skus: skus[item.item_id] || [])
       end
+      rows = group_by_parent(ads.zip(children), campaigns)
+      rows = rows.select { |r| r[:status] == @params[:status].to_s } if %w[active paused].include?(@params[:status].to_s)
+      rows = apply_search(rows)
       rows = rows.select { |r| r[:flag] && r[:flag][:key] == @params[:flag].to_s } if @params[:flag].present?
       sorted = sort_items(rows)
       page, per = paging
 
       {
         window: stored_key || "custom", live: live, live_error: live && live_metrics.nil?, daily: !daily.nil?, items: sorted.slice((page - 1) * per, per) || [], total: sorted.size, page: page, per_page: per,
+        ads_total: rows.sum { |r| r[:variations_count] },
         sort: item_sort, dir: item_dir,
         totals: totals_with_real(rows),
         flags: rows.filter_map { |r| r[:flag]&.dig(:key) }.tally
@@ -250,12 +254,50 @@ module Painel
     end
 
     def totals_with_real(rows)
-      totals = derive(sum_hashes(rows.map { |r| r[:metrics] }))
-      real = rows.sum { |r| r[:metrics][:real_units].to_i }
+      sum_metrics(rows.map { |r| r[:metrics] })
+    end
+
+    # Soma as métricas de vários anúncios (pai ou rodapé) e recalcula as derivadas sobre as somas, nunca somando ACOS/ROAS.
+    def sum_metrics(list)
+      totals = derive(sum_hashes(list))
+      real = list.sum { |m| m[:real_units].to_i }
       totals.merge(real_units: real, cost_per_real_sale: real.positive? ? (totals[:cost] / real).round(2) : nil)
     end
 
-    def item_payload(item, raw, campaigns, real_units: 0)
+    # Agrupamento pelo anúncio pai (27/12/2026, pedido do usuário): no ML não dá para pôr só algumas variações numa
+    # campanha, entra o anúncio pai inteiro (a família, `family_id`), com todas as variações (cada uma é um MLB próprio).
+    # Uma linha por pai e campanha, com as métricas somadas das variações; sem família ou com uma variação só, linha simples.
+    # A chave inclui a campanha porque o anúncio de catálogo da mesma família pode estar em outra campanha.
+    def group_by_parent(pairs, campaigns)
+      pairs.group_by { |item, _| item.family_id.present? ? [ item.family_id, item.campaign_id ] : [ :item, item.item_id ] }.map do |_, list|
+        payloads = list.map(&:last)
+        next payloads.first.merge(key: payloads.first[:item_id], group: false, variations_count: 1, variations: []) if list.size == 1
+
+        parent_payload(list, campaigns)
+      end
+    end
+
+    def parent_payload(list, campaigns)
+      first = list.first.first
+      variations = list.map(&:last).sort_by { |v| [ -v[:metrics][:cost], v[:item_id] ] }
+      metrics = sum_metrics(variations.map { |v| v[:metrics] })
+      statuses = variations.map { |v| v[:status] }
+      status = %w[active paused].find { |s| statuses.include?(s) } || statuses.first
+      campaign = campaigns[first.campaign_id]
+      prices = variations.filter_map { |v| v[:price] }
+      lead = variations.find { |v| v[:thumbnail].present? } || variations.first
+      {
+        key: "#{first.family_id}:#{first.campaign_id}", group: true, family_id: first.family_id, item_id: nil,
+        title: first.family_name.presence || lead[:title], thumbnail: lead[:thumbnail], permalink: lead[:permalink],
+        price: prices.min, price_max: prices.max, status: status, status_label: STATUS_LABELS.fetch(status, status),
+        campaign: lead[:campaign], skus: variations.flat_map { |v| v[:skus] }.uniq,
+        metrics: metrics, flag: item_flag(metrics, campaign), variations_count: variations.size, variations: variations
+      }
+    end
+
+    STATUS_LABELS = { "active" => "Ativo", "paused" => "Pausado" }.freeze
+
+    def item_payload(item, raw, campaigns, real_units: 0, skus: [])
       metrics = derive(
         clicks: raw["clicks"].to_i, prints: raw["prints"].to_i, cost: raw["cost"].to_f, total_amount: raw["total_amount"].to_f,
         direct_amount: raw["direct_amount"].to_f, indirect_amount: raw["indirect_amount"].to_f, units: raw["units_quantity"].to_i,
@@ -266,7 +308,7 @@ module Painel
       campaign = campaigns[item.campaign_id]
       {
         item_id: item.item_id, title: item.title, thumbnail: item.thumbnail, permalink: item.permalink, price: item.price&.to_f,
-        status: item.status, status_label: { "active" => "Ativo", "paused" => "Pausado" }.fetch(item.status, item.status),
+        status: item.status, status_label: STATUS_LABELS.fetch(item.status, item.status), family_id: item.family_id, skus: skus,
         campaign: { id: item.campaign_id, name: campaign&.name || "Campanha encerrada", status: campaign&.status },
         listing_type: item.listing_type_id, logistic_type: item.logistic_type, catalog: item.catalog_listing,
         buy_box_winner: item.buy_box_winner, recommended: item.recommended, has_discount: item.has_discount,
@@ -287,12 +329,29 @@ module Painel
       { key: "bom", label: "Dentro da meta", tone: "ok" } if metrics[:acos] <= target
     end
 
-    def apply_search(scope)
-      q = @params[:q].to_s.strip
-      return scope if q.empty?
+    # Busca por pai (27/12/2026): MLB, SKU ou título de uma variação encontra o pai e marca as variações encontradas
+    # (`matched_item_ids`, a tela já abre o pai nelas); nome ou código da família encontra o pai inteiro.
+    def apply_search(rows)
+      q = @params[:q].to_s.strip.downcase
+      return rows if q.empty?
 
-      like = "%#{ActiveRecord::Base.sanitize_sql_like(q)}%"
-      scope.where("title ILIKE :like OR item_id ILIKE :like", like: like)
+      rows.filter_map do |row|
+        if row[:group]
+          hits = row[:variations].select { |v| item_matches?(v, q) }
+          family_hit = row[:title].to_s.downcase.include?(q) || row[:family_id].to_s.include?(q)
+          next nil if hits.empty? && !family_hit
+
+          ids = hits.map { |v| v[:item_id] }
+          row.merge(matched_item_ids: ids, variations: row[:variations].sort_by { |v| ids.include?(v[:item_id]) ? 0 : 1 })
+        elsif item_matches?(row, q)
+          row
+        end
+      end
+    end
+
+    def item_matches?(item, q)
+      item[:item_id].to_s.downcase.include?(q) || item[:title].to_s.downcase.include?(q) ||
+        Array(item[:skus]).any? { |sku| sku.to_s.downcase.include?(q) }
     end
 
     def item_sort = ITEM_SORTS.include?(@params[:sort].to_s) ? @params[:sort].to_s : "cost"

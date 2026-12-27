@@ -1,10 +1,11 @@
 # GET /api/ads?account_id= → resumo, série diária e campanhas de Product Ads (últimos 3 meses).
 # GET /api/ads/items?account_id= → anúncios em campanha, com filtros, ordenação e paginação.
+# GET /api/ads/campaigns/:id/weekly?account_id= → evolução semanal da campanha (4 semanas de 7 dias até hoje).
 # GET /api/ads/analysis?account_id= → análise e fila de decisões (regras em docs/secoes/ads.md).
 # POST /api/ads/sync?account_id= (admin) → lê de novo as campanhas e métricas do Mercado Livre.
 class AdsController < ApplicationController
   include CurrentAccount
-  allow_all_accounts only: %i[index] # "Todas as contas" nas seções gerais (15/12/2026)
+  allow_all_accounts only: %i[index weekly] # "Todas as contas" nas seções gerais (15/12/2026)
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
@@ -14,6 +15,17 @@ class AdsController < ApplicationController
 
   def items
     render json: Painel::AdsQuery.items(Current.account, params)
+  end
+
+  # Evolução semanal de uma campanha, lida só quando a campanha é aberta na tela. Em "Todas as contas" usa a conta
+  # dona da campanha.
+  def weekly
+    account = Current.account
+    account = account.accounts.find { |a| a.ml_ad_campaigns.exists?(campaign_id: params[:id]) } if account.is_a?(AccountGroup)
+    result = account && Painel::AdsWeekly.call(account, params[:id])
+    return render_errors([ "Campanha não encontrada." ], status: :not_found) unless result
+
+    render json: result
   end
 
   # Aba Análise: saúde da conta, famílias com sinais, leilão por campanha e a fila de decisões (só recomenda).
