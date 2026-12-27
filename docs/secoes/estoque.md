@@ -109,3 +109,16 @@ Seção criada em 14/11/2026 a pedido do usuário, logo abaixo de Produtos no me
 - Arquivos: `app/models/ml_full_inbound.rb`, `app/controllers/full_inbounds_controller.rb`,
   `app/services/ml/sync/full_inbounds.rb`, `app/services/ml/full_inbound_pdf.rb`, `spec/support/full_inbound_pdf_helper.rb`, `app/services/painel/full_plan.rb`, `spec/requests/full_inbounds_spec.rb`;
   front `app/components/estoque/FullPlanPanel.vue`.
+
+## Montar envio Full: selos do Full, tradicional + catálogo e catálogo perdido (27/12/2026, pedido do dono)
+- **Uma linha por estoque do Full:** anúncios que dividem o mesmo estoque (mesmo inventory_id; sem ele, mesmo produto do
+  vendedor), como o tradicional e o de catálogo do mesmo produto, são uma linha só: vendas somadas, "No Full" e "A caminho"
+  contados uma vez. Antes o estoque do Full contava duas vezes e cada anúncio tinha sugestão própria (ex.: Escova Gama
+  Eleganza Plus, MLB7813625234 + MLB5509622865, aparecia com "2 variações", No Full 22 em vez de 11). O envio sai pelo
+  anúncio que está no Full, de preferência o tradicional; a linha mostra "tradicional + catálogo".
+- **Selo do Full ao lado do título:** ícone do Full se algum anúncio do grupo está no Full ("No Full hoje") ou já esteve
+  (tem o Código ML/inventory_id, que o ML cria ao entrar no Full e mantém; "Já teve envio, hoje fora do Full"); senão
+  "Sem envio Full" em vermelho.
+- **Catálogo:** "Ganhando catálogo" ou "Perdendo catálogo · preço para ganhar R$ X" (dado de `Ml::Sync::CatalogStatus`,
+  a cada 30 min). Catálogo perdendo: o ritmo de vendas desse anúncio é o menor entre o do período e o dos últimos 7 dias
+  (sem venda em 7 dias, zero); o tradicional do mesmo produto segue normal. O Lunna não guarda desde quando perde.

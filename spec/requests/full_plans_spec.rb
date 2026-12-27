@@ -63,6 +63,47 @@ RSpec.describe "POST /api/full_plan", type: :request do
     expect(json["candidates"].first).to include("in_transit" => 14, "suggested" => 7) # mesma família: a caminho 4 + 10; enviar S-A 5 + S-B 2
   end
 
+  it "tradicional + catálogo do mesmo estoque do Full numa linha; catálogo perdendo usa o ritmo de 7 dias; situação do Full" do
+    refs = [ { "sku" => "ESC", "inventory_id" => "INVX" } ]
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB70", title: "Escova tradicional", sku: "ESC", family_id: "FX", family_name: "Escova",
+                   logistic_type: "fulfillment", available_quantity: 11, status: "active", price: 329.8, user_product_id: "UP1", inventory_refs: refs, sold_quantity: 6)
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB71", title: "Escova catálogo", sku: "ESC", family_id: "FX", family_name: "Escova",
+                   logistic_type: "fulfillment", available_quantity: 11, status: "active", price: 329.8, user_product_id: "UP1", inventory_refs: refs, sold_quantity: 32,
+                   catalog_listing: true, catalog_status: "competing", catalog_price_to_win: 248, catalog_winner_price: 251.9)
+    MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB72", title: "Saiu do Full", sku: "OLD", status: "active", price: 1,
+                   logistic_type: "xd_drop_off", inventory_refs: [ { "sku" => "OLD", "inventory_id" => "INVO" } ])
+    sale(70, "MLB70", "ESC", 6, 10)
+    sale(71, "MLB71", "ESC", 24, 20) # catálogo: 24 há 20 dias + 3 nos últimos 7 = 27 em 30 dias
+    sale(72, "MLB71", "ESC", 3, 2)
+    sale(73, "MLB72", "OLD", 3, 5)
+    erp("ESC", 100); erp("OLD", 10)
+
+    post "/api/full_plan", params: { account_id: account.id, item_ids: [ "MLB71", "MLB72" ] }, headers: auth_headers(admin), as: :json
+    rows = json["rows"].index_by { |r| r["sku"] }
+    esc = rows["ESC"]
+    expect(json["rows"].count { |r| r["sku"] == "ESC" }).to eq(1)
+    expect(esc).to include("item_id" => "MLB70", "sales_30d" => 33, "full_stock" => 11, "full_status" => "full", "inventory_id" => "INVX")
+    expect(esc["listings"].map { |l| [ l["item_id"], l["catalog"] ] }).to eq([ [ "MLB70", false ], [ "MLB71", true ] ])
+    expect(esc["catalog"]).to include("status" => "perdendo", "price_to_win" => 248.0, "winner_price" => 251.9)
+    # ritmo: tradicional 6/30 = 0,2 + catálogo perdendo min(27/30, 3/7) = 0,4286 → 0,63 × 30 = 19 − 11 no Full = 8
+    expect(esc["per_day"]).to eq(0.63)
+    expect(esc["send"]).to eq(8)
+    expect(esc["tags"]).to include("catalogo_perdendo")
+    expect(rows["OLD"]["full_status"]).to eq("ja_esteve")
+    expect(rows["S-A"]).to be_nil
+
+    MlItem.find_by(item_id: "MLB71").update!(catalog_status: "winning")
+    post "/api/full_plan", params: { account_id: account.id, item_ids: [ "MLB70" ] }, headers: auth_headers(admin), as: :json
+    esc = json["rows"].find { |r| r["sku"] == "ESC" }
+    expect(esc["catalog"]["status"]).to eq("ganhando")
+    expect(esc["send"]).to eq(22) # (6 + 27) − 11
+
+    get "/api/full_plan/candidates", params: { account_id: account.id }, headers: auth_headers(admin)
+    c = json["candidates"].find { |x| x["family_id"] == "FX" }
+    expect(c).to include("variations" => 1, "full_status" => "full", "catalog_and_traditional" => true)
+    expect(json["candidates"].find { |x| x["family_id"] == "FAM1" }["full_status"]).to eq("full") # MLB4 está no Full
+  end
+
   it "planilhas: o envio com as quantidades ajustadas e a lista de compra" do
     rows = [ { item_id: "MLB1", sku: "S-A", title: "Stick A", send: 3, missing: 0, unit_cost: 10 }, { item_id: "MLB2", sku: "S-B", title: "Stick B", send: 0, missing: 4, unit_cost: 10 } ]
     post "/api/full_plan/sheet", params: { account_id: account.id, kind: "envio", rows: rows }, headers: auth_headers(admin), as: :json
