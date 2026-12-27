@@ -60,6 +60,7 @@ module Ml
         # Cada etapa isolada (02/12/2026: uma falha de conexão no meio derrubava a rodada antes de ler as promoções).
         step(:promocoes) { sync_promotions(client) }
         step(:full) { sync_full_stock(client) }
+        step(:envios_full) { @notes.concat(Ml::Sync::FullInbounds.call(client, @account).notes) }
         step(:visitas) { sync_visits(client) }
         orders_result = step(:pedidos) { sync_orders(client) }
         step(:envios) { sync_shipments(client) }

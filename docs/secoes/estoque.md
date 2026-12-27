@@ -75,3 +75,37 @@ Seção criada em 14/11/2026 a pedido do usuário, logo abaixo de Produtos no me
 - **Aba Depósito**: com alguma conta no Lunna (ou produto com controle único), uma coluna de estoque por conta e o selo
   "Controle único"; produtos do Lunna fora do ERP também aparecem.
 - Anunciar: o estoque do anúncio vem do razão da conta onde vai publicar; o estoque informado ali vira um Balanço.
+
+## Montar envio Full: o que está a caminho (26/12/2026, pedido do dono)
+- A sugestão do "Montar envio Full" (`Painel::FullPlan`) agora desconta o que já foi mandado ao Full e ainda não chegou:
+  **Sugestão = mín(máx(ritmo × dias de cobertura − No Full − A caminho, 0), estoque disponível)**. Coluna "A caminho" no
+  passo 1 (por grupo) e no passo 2 (por variação, selo "N a caminho").
+- A API pública do ML **não lista os envios (inbounds) do vendedor** (testado em 26/12/2026: `/marketplace/fbm/inbounds`
+  só aceita POST de criação; buscas e leitura por id dão 404/403). `/inventories/{id}/stock/fulfillment` também não traz o
+  que está a caminho: o status `transfer` de `not_available_detail` é transferência entre centros do ML (unidades que já
+  estão no Full e contam em "No Full"/total), não envio do vendedor.
+- Por isso o envio é **registrado no Lunna** (`ml_full_inbounds`): no passo 2, "Registrar envio a caminho" grava as
+  quantidades da coluna "Enviar", com nº do envio no ML (opcional) e data. Envios já criados no ML antes disso podem ser
+  registrados do mesmo jeito (escolher os anúncios, ajustar "Enviar" para o que foi mandado e registrar).
+- **Importar o PDF do envio do ML** (26/12/2026, pedido do dono): ao abrir o "Montar envio Full" sem anúncios, antes do
+  passo 1, a pergunta "Você tem envio a caminho do Full?". "Sim" abre o anexo do PDF "instruções de preparação" que o ML gera
+  na página do envio (`Inbound-<n>-preparation-instructions.pdf`; um ou mais, um por envio). `POST /api/full_inbounds/parse`
+  (`Ml::FullInboundPdf`, gem `pdf-reader`) lê o número ("Frete #85194775"), o total de unidades e, por produto, o Código ML
+  (inventory_id, a chave), o SKU (apoio) e as unidades; acha o anúncio da conta pelo inventory_id (anúncio ou variação) e
+  depois pelo SKU, e confere a soma com o total. A prévia mostra o reconhecido e o que fica de fora; grava com o número do
+  envio e a "Entrada prevista" (opcional, `expected_at`). O mesmo número não entra duas vezes (409); os envios já registrados
+  aparecem na pergunta.
+- **Criar o envio pelo Lunna não é possível**: `POST /marketplace/fbm/inbounds` respondeu 403 `unauthorized_user` ("The
+  seller is not authorized to access this workflow") para a loja piloto em 26/12/2026; o fluxo é do Full internacional.
+- **Chegada automática** (`Ml::Sync::FullInbounds`, na sincronização a cada 5 min, conferida a cada 30 min por conta, ou
+  "Conferir chegada no Mercado Livre"): lê `GET /stock/fulfillment/operations/search` de cada inventory_id e soma as
+  operações `INBOUND_RECEPTION` desde a data do envio (disponíveis + as que entraram indisponíveis); os recebimentos vão
+  para os envios do mais antigo ao mais novo. Envio todo recebido vira "recebido"; com mais de 60 dias, "expirado"; dá para
+  marcar "já chegou" ou "cancelar" à mão. A cota dessa API é curta (429 `over_quota`): no máximo 40 estoques por rodada.
+- Limite conhecido: um recebimento de envio não registrado no Lunna, ocorrido depois da data de um envio registrado do mesmo
+  anúncio, é contado para o registrado.
+- O card "Unidades sugeridas" e a lista "Full e reposição" mostram a recomendação do próprio ML (API de reposição); o Lunna
+  não recalcula esse número.
+- Arquivos: `app/models/ml_full_inbound.rb`, `app/controllers/full_inbounds_controller.rb`,
+  `app/services/ml/sync/full_inbounds.rb`, `app/services/ml/full_inbound_pdf.rb`, `spec/support/full_inbound_pdf_helper.rb`, `app/services/painel/full_plan.rb`, `spec/requests/full_inbounds_spec.rb`;
+  front `app/components/estoque/FullPlanPanel.vue`.

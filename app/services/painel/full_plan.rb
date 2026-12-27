@@ -4,7 +4,8 @@
 #
 # Por variação:
 #   ritmo/dia = base 30 dias: vendas de 30 dias ÷ 30; base 60 dias: o maior entre (30 d ÷ 30) e (60% dos 30 d + 40% dos 60 d)
-#   meta      = ritmo × dias de cobertura, arredondada para cima, menos o que já está no Full
+#   meta      = ritmo × dias de cobertura, arredondada para cima, menos o que já está no Full e menos o que está a caminho
+#               (envios ao Full registrados no Lunna e ainda não recebidos, `MlFullInbound.in_transit`; 26/12/2026)
 #   enviar    = a meta, limitada ao estoque disponível (ERP ou Lunna, conforme a conta); sem venda e com estoque, 1 unidade
 #               se o usuário pedir
 #   falta     = meta − enviar (o que precisaria comprar)
@@ -36,6 +37,7 @@ module Painel
       s60 = sales(items, 60)
       costs = Olist::UnitCost.for_skus(@company, skus, account: @account)
       stock = available(skus)
+      transit = MlFullInbound.in_transit(@account)
 
       rows = items.map do |it|
         v30 = s30[it.item_id].to_i
@@ -44,8 +46,9 @@ module Painel
         period = @base == 30 ? v30 : v60
         full = it.logistic_type == "fulfillment" ? it.available_quantity.to_i : 0
         avail = it.sku.present? ? stock[it.sku] : nil
-        need = [ (rate * @cover).ceil - full, 0 ].max
-        need = 1 if @one && period.zero? && full.zero? && avail.to_i.positive?
+        coming = transit[it.item_id].to_i
+        need = [ (rate * @cover).ceil - full - coming, 0 ].max
+        need = 1 if @one && period.zero? && full.zero? && coming.zero? && avail.to_i.positive?
         send = [ [ need, avail.to_i ].min, 0 ].max
         cost = costs[it.sku]&.value&.to_f
         tags = []
@@ -54,9 +57,10 @@ module Painel
         tags << "sem_venda" if period.zero?
         tags << "negativo" if avail.to_i.negative?
         tags << "sem_sku" if it.sku.blank?
+        tags << "a_caminho" if coming.positive?
         { item_id: it.item_id, family_id: it.family_id, group: it.family_name.presence || it.title, title: it.title, sku: it.sku,
           thumbnail: it.thumbnail, status: it.status, logistic_type: it.logistic_type,
-          sales_period: period, sales_30d: v30, sales_60d: v60, per_day: rate.round(2), full_stock: full,
+          sales_period: period, sales_30d: v30, sales_60d: v60, per_day: rate.round(2), full_stock: full, in_transit: coming,
           available: avail, suggested: send, send: send, missing: need - send, unit_cost: cost, tags: tags }
       end
       rows.sort_by! { |r| [ r[:group].to_s, -r[:sales_period], r[:sku].to_s ] }
@@ -75,7 +79,7 @@ module Painel
 
         first = rows.max_by { |r| r[:sales_period] }
         { item_id: first[:item_id], family_id: first[:family_id], title: first[:group], thumbnail: first[:thumbnail], variations: rows.size,
-          sales_period: rows.sum { |r| r[:sales_period] }, full_stock: rows.sum { |r| r[:full_stock] }, available: rows.sum { |r| r[:available].to_i.clamp(0, Float::INFINITY) },
+          sales_period: rows.sum { |r| r[:sales_period] }, full_stock: rows.sum { |r| r[:full_stock] }, in_transit: rows.sum { |r| r[:in_transit] }, available: rows.sum { |r| r[:available].to_i.clamp(0, Float::INFINITY) },
           suggested: send, missing: rows.sum { |r| r[:missing] }, logistic_type: first[:logistic_type] }
       end
       { cover_days: plan[:cover_days], base_days: plan[:base_days], candidates: groups.sort_by { |g| -g[:suggested] } }
