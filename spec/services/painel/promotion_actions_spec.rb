@@ -177,7 +177,7 @@ RSpec.describe Painel::PromotionActions do
       result = described_class.apply(account, item.item_id, user: user, target: p2.merge(price: "90,00", force: true))
       expect(result.ok).to be true
       expect(join).to have_been_requested
-      expect(MlPromotionAction.last).to have_attributes(to_price: 90, forced_reason: a_string_including("aumento"))
+      expect(MlPromotionAction.last).to have_attributes(to_price: 90, forced_reason: a_string_starting_with("aumentaria o preço de R$ 80,00 para R$ 90,00"))
     end
 
     it "não passa da faixa de preço que o Mercado Livre aceita na oferta" do

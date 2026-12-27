@@ -30,13 +30,13 @@ RSpec.describe Painel::PromotionRoutine do
     expect(a_request(:any, /seller-promotions/)).not_to have_been_made
   end
 
-  it "não mexe em anúncio com regra própria em texto e registra o motivo" do
+  it "regra própria em texto (campo antigo) não impede a rotina" do
     MlPromotionSetting.create!(ml_account: account, item_id: other.item_id, rules_note: "Nunca entrar em evento")
 
     run = described_class.call(account, mode: "simulation", trigger: "manual")
 
-    expect(run.totals).to include("simulado" => 1, "regra_propria" => 1)
-    expect(run.actions.find_by(item_id: other.item_id)).to have_attributes(kind: "pular", error: a_string_including("Nunca entrar em evento"))
+    expect(run.totals).to include("simulado" => 2)
+    expect(run.totals).not_to have_key("regra_propria")
   end
 
   it "em aplicação real usa a mesma ação da tela, ligada à execução" do
@@ -265,7 +265,9 @@ RSpec.describe Painel::PromotionRoutine do
     include ActiveJob::TestHelper
     finish = 3.days.from_now.change(sec: 0)
     MlPromotionOffer.where(item_id: item.item_id).delete_all
-    # hoje: desconto próprio a R$ 70 (margem abaixo da mínima de 15%); a cabível é o desconto próprio mais caro
+    # hoje: desconto próprio a R$ 70 (margem abaixo da mínima de 15%); a cabível é o desconto próprio mais caro. A máxima
+    # de 24% tira o preço cheio (25%) dos limites: sem ela, o anúncio só voltaria ao preço cheio quando a atual acabasse
+    MlPromotionSetting.create!(ml_account: account, item_id: item.item_id, min_margin_pct: 15, max_margin_pct: 24)
     MlPromotionOffer.create!(ml_account: account, item_id: item.item_id, promotion_id: nil, promotion_type: "PRICE_DISCOUNT",
       status: "started", price: 70, original_price: 100, min_price: 20, max_price: 95, fees: fees, start_date: 2.days.ago, finish_date: finish)
     allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))
@@ -341,6 +343,7 @@ RSpec.describe Painel::PromotionRoutine do
     include ActiveJob::TestHelper
     finish = 3.days.from_now.change(sec: 0)
     MlPromotionOffer.where(item_id: item.item_id).delete_all
+    MlPromotionSetting.create!(ml_account: account, item_id: item.item_id, min_margin_pct: 15, max_margin_pct: 24) # preço cheio fora
     MlPromotionOffer.create!(ml_account: account, item_id: item.item_id, promotion_id: nil, promotion_type: "PRICE_DISCOUNT",
       status: "started", price: 70, original_price: 100, min_price: 20, max_price: 95, fees: fees, start_date: 2.days.ago, finish_date: finish)
     allow(Painel::PromotionActions).to receive(:apply).and_return(Painel::PromotionActions::Result.new(ok: true, message: "ok"))

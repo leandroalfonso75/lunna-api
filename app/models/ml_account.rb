@@ -38,6 +38,7 @@ class MlAccount < ApplicationRecord
   has_many :ml_promotions, dependent: :delete_all
   has_many :ml_promotion_offers, dependent: :delete_all
   has_many :ml_promotion_settings, dependent: :delete_all
+  # ml_promotion_drop_refs: tabela da regra anterior de Promoções (retirada em 27/12/2026); fica no banco, sem uso
   has_many :ml_promotion_drop_refs, dependent: :delete_all
   has_many :ml_promotion_actions, dependent: :delete_all
   has_many :ml_promotion_runs, dependent: :delete_all
@@ -59,9 +60,11 @@ class MlAccount < ApplicationRecord
 
   # Configurações por conta (15/12/2026): impostos, margens, custo de Ads (Anúncios), limite de Ads e as regras de
   # Promoções. Guardadas em `settings`; o que faltar vem da empresa (padrão).
+  # (27/12/2026: promo_engine, promo_allow_margin_drop, promo_margin_drop_tolerance e promo_allow_price_increase saíram com
+  # a regra anterior de Promoções; o que já estava gravado em `settings` fica sem uso.)
   SETTING_FIELDS = %w[tax_pct fixed_expenses_pct min_margin_pct max_margin_pct ads_cost_days ads_daily_budget_max promo_routine_enabled promo_routine_mode
-                      promo_allow_margin_drop promo_margin_drop_tolerance promo_include_catalog promo_schedule_hour promo_schedule_days
-                      promo_margin_basis promo_price_target promo_allow_price_increase promo_allow_lightning promo_engine
+                      promo_include_catalog promo_schedule_hour promo_schedule_days
+                      promo_margin_basis promo_price_target promo_allow_lightning
                       promo_limits_follow_product promo_renew_own_discount promo_max_discount_pct].freeze
 
   # A empresa "vista por esta conta": a mesma empresa (mesmo id, mesmas associações) com os valores da conta nas

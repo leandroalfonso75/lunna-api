@@ -1,5 +1,5 @@
 # Rotina das 03:00 da seção Promoções. Relê a Central de Promoções, calcula a melhor oferta de cada anúncio ativo com
-# todas as regras (margem/valor, preço cheio, trava de lucro, aumento de preço) e, conforme o modo da empresa:
+# todas as regras (margem/valor, preço cheio, aumento de preço) e, conforme o modo da empresa:
 #   - simulation: só registra o que faria (nada muda no Mercado Livre);
 #   - apply: aplica no ML pela mesma regra da tela (Painel::PromotionActions), um anúncio de cada vez.
 # Cada anúncio vira uma linha em ml_promotion_actions ligada à execução (run_id), com o antes e o depois.
@@ -7,22 +7,20 @@
 # A rotina só verifica duas coisas (a escolha e os ajustes finos ficam para a tela e o lote):
 #   - o anúncio ficou sem promoção (acabou ou caiu): entra na melhor oferta que já começou (campanha do ML ou, se
 #     nenhuma couber, o desconto próprio sem nome);
-#   - surgiu uma campanha do ML mais atraente que a atual (pelas regras): troca, ou, se ela começa depois, entra nela
-#     e mantém a atual até lá.
-#   Não ajusta o preço da promoção atual, não troca por desconto próprio nem por campanha do vendedor e não mexe em
-#   anúncio que já tem promoção programada (pending).
+#   - surgiu uma oferta mais atraente que a atual (pelas regras: só troca ou ajusta se baixar o preço): troca ou ajusta,
+#     ou, se ela começa depois, entra nela e mantém a atual até lá.
+#   Não troca por campanha do vendedor e não mexe em anúncio que já tem promoção programada (pending).
 # Além disso:
 #   - para revisar com OFERTA CABÍVEL (cabe nos limites; pedido do usuário em 03/11/2026): aplica sozinha, sem esperar
 #     confirmação. Se ela só fere a regra de aumento (aumentaria o preço com a promoção atual valendo), fica PROGRAMADA
-#     para quando a atual acabar (Ml::PromotionsApplyJob no fim dela); se feriria a trava de lucro, não aplica;
+#     para quando a atual acabar (Ml::PromotionsApplyJob no fim dela);
 #   - para revisar sem cabível: não mexe e registra a regra que barrou;
 #   - na melhor, sem custo: não mexe;
-#   - anúncio com regra própria em texto, ou com a automação desligada: não mexe e registra o motivo (o texto é para
-#     quem opera ler; a rotina não interpreta regras escritas).
+#   - anúncio com a automação desligada: não mexe e registra o motivo.
+#   - nenhuma oferta cabe e o preço cheio cabe nos limites: não mexe (volta ao preço cheio quando a atual acabar).
 module Painel
   class PromotionRoutine
-    # baixar_alvo (27/11/2026): a mesma troca de antes, agora com nome próprio quando reduz o lucro dentro da tolerância
-    # (que passou a ser medida contra a referência fixa do anúncio, Painel::PromotionDropRef)
+    # baixar_alvo (27/11/2026): a mesma troca, com nome próprio quando reduz o lucro por unidade
     ACT_ON = %w[trocar baixar_alvo sem_promocao acima_maxima abaixo_minima].freeze
 
     def self.call(account, mode:, trigger: "agendada", user: nil)
@@ -32,7 +30,7 @@ module Painel
     # Verificação de hora em hora (29/11/2026, opção (b) escolhida pelo usuário): só o anúncio que ficou SEM PROMOÇÃO
     # (a campanha acabou ou o ML encerrou, a relâmpago terminou...) entra já na melhor oferta que caiba nas regras, pela
     # mesma decisão da rotina diária (margem, "não automatizar", catálogo, regra própria, prejuízo, sem custo, trava da
-    # escada, preço não crível). Não troca nem tira promoção existente: isso continua só na rotina diária.
+    # preço não crível). Não troca nem tira promoção existente: isso continua só na rotina diária.
     # Usa as promoções que a sincronização já lê a cada hora (nada a mais no ML só para ver); se estão velhas, não age.
     # Só grava a execução (e no relatório) quando aplica ou tenta aplicar; o resto não deixa registro a cada hora.
     LOST_RECENT_ACTION = 2.hours # anúncio mexido há pouco (inclusive retentativa "No candidates" em curso): espera
@@ -86,16 +84,13 @@ module Painel
       @user = user
     end
 
-    # sync: false = usa as ofertas já lidas (comparação "hoje × proposta", PromotionEngineCompare).
-    def call(sync: true)
+    def call
       MlPromotionRun.close_stale!(@account)
       run = @account.ml_promotion_runs.create!(mode: @mode, trigger: @trigger, user: @user, started_at: Time.current)
-      if sync
-        Ml::OAuth.refresh!(@account)
-        client = Ml::Client.new(access_token: @account.access_token)
-        Ml::Sync::Promotions.call(client, @account)
-        Ml::Sync::CatalogStatus.call(client, @account)
-      end
+      Ml::OAuth.refresh!(@account)
+      client = Ml::Client.new(access_token: @account.access_token)
+      Ml::Sync::Promotions.call(client, @account)
+      Ml::Sync::CatalogStatus.call(client, @account)
 
       totals = Hash.new(0)
       PromotionsQuery.evaluate_all(@account).each do |ev|
@@ -124,7 +119,8 @@ module Painel
       "erro"
     end
 
-    # => chave do total: aplicado | simulado | erro | revisar | regra_propria | automacao_desligada | sem_mudanca
+    # => chave do total: aplicado | simulado | erro | revisar | automacao_desligada | sem_mudanca (regra_propria só nas
+    # rodadas até 27/12/2026: a regra em texto livre do anúncio não vale mais)
     def handle(run, ev)
       row = ev[:row]
       status = row[:status][:key]
@@ -146,20 +142,19 @@ module Painel
       end
       if %w[para_revisar programado].include?(status) # programado: a troca já marcada é conferida de novo em fitting
         fit = fitting_for(ev)
-        return fitting(run, ev, fit) if fit && !text_rule?(ev)
-        if fit.nil? && ev[:evaluator]&.nova? && ev[:evaluator].full_price_fits?
+        return fitting(run, ev, fit) if fit
+        if fit.nil? && ev[:evaluator]&.full_price_fits?
           return skip(run, ev, "sem_mudanca", full_price_note(ev))
         end
-        if fit.nil? && ev[:evaluator]&.nova? && (why = ev[:evaluator].full_price_reason)
+        if fit.nil? && ev[:evaluator] && (why = ev[:evaluator].full_price_reason)
           return skip(run, ev, "revisar", "nenhum preço cabe nos limites deste produto: as ofertas ficam "                       "#{row.dig(:review, :label) || 'fora'} e o preço cheio fica #{why}; ajuste os limites", kind: "revisar")
         end
 
         return skip(run, ev, "revisar", row.dig(:review, :label) || "nenhuma oferta cabe nas regras", kind: "revisar")
       end
-      return unreachable(run, ev, setting) if status == "minima_inalcancavel"
+      return unreachable(run, ev) if status == "minima_inalcancavel"
       return skip(run, ev, "sem_mudanca", full_price_note(ev)) if status == "preco_cheio"
       return "sem_mudanca" unless ACT_ON.include?(status) && ev[:best] && !ev[:best][:as_is]
-      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if text_rule?(ev)
 
       target, why = routine_target(ev)
       return skip(run, ev, "sem_mudanca", why) unless target
@@ -281,14 +276,14 @@ module Painel
       same ? nil : fit
     end
 
-    # Renovar o desconto próprio (Configurações › Promoções, regra nova): se o desconto próprio em que o anúncio está vence
+    # Renovar o desconto próprio (Configurações › Promoções): se o desconto próprio em que o anúncio está vence
     # antes da próxima rodada, programa a escolha da melhor oferta para 5 minutos depois do fim (se nada do ML couber,
     # entra de novo no desconto próprio, por mais 30 dias). => true se programou (ou programaria, na simulação).
     RENEW_WINDOW = 26.hours
     RENEW_NOTE = "renovação do desconto próprio".freeze
 
     def renew_own_discount(run, ev)
-      return false unless ev[:evaluator]&.nova? && @account.settings_company.promo_renew_own_discount
+      return false unless ev[:evaluator] && @account.settings_company.promo_renew_own_discount
       return false if ev[:setting] && !ev[:setting].automation_enabled
       return false if ev[:item].catalog_listing && !@account.settings_company.promo_include_catalog
 
@@ -310,13 +305,7 @@ module Painel
 
     INCREASE_PREFIX = "aumentaria o preço".freeze
 
-    # Regra em texto livre do anúncio (`ml_promotion_settings.rules_note`): a regra anterior pula o anúncio (a rotina não
-    # lê texto). Na regra simples o campo saiu da tela e não vale mais (09/12/2026): o "Limite com data" faz esse papel.
-    def text_rule?(ev)
-      ev[:setting]&.rules_note.present? && !ev[:evaluator]&.nova?
-    end
-
-    # Regra nova: nenhuma oferta cabe e o preço cheio cabe nos limites. Não há o que fazer agora (só troca antes do fim se
+    # Nenhuma oferta cabe e o preço cheio cabe nos limites. Não há o que fazer agora (só troca antes do fim se
     # baixar o preço): sem promoção já está certo; com a atual, volta ao preço cheio quando ela acabar.
     def full_price_note(ev)
       cur = ev[:current]
@@ -330,9 +319,7 @@ module Painel
     # Mínima inalcançável (pedido do usuário em 15/11/2026): nem o preço cheio atinge a margem mínima. Fica na oferta mais
     # perto da mínima (a de maior margem); se ela só subiria o preço com a promoção atual valendo, programa para o fim da
     # atual. Prejuízo em qualquer oferta (margem <= 0): fica como está.
-    def unreachable(run, ev, setting)
-      return skip(run, ev, "regra_propria", "regra própria do anúncio: #{setting.rules_note.truncate(120)}") if text_rule?(ev)
-
+    def unreachable(run, ev)
       closest = ev[:evaluator]&.closest_to_min((ev[:evaluated] || []).map { |e| e[:offer] })
       return skip(run, ev, "inalcancavel", "mínima inalcançável e nenhuma oferta disponível") if closest.nil?
 
@@ -355,7 +342,7 @@ module Painel
     end
 
     # Aplica a cabível: na hora (sem regra ferida) ou programada para o fim da promoção atual (só a regra de aumento
-    # ferida). A trava de lucro não é furada pela rotina.
+    # ferida).
     def fitting(run, ev, fit)
       soft = fit[:soft_reason].to_s
       ev = ev.merge(best: fit)
@@ -399,18 +386,8 @@ module Painel
         pick = ev[:evaluator] ? ev[:evaluator].best(now) : best
         return pick ? [ pick, nil ] : [ nil, "sem promoção e nenhuma oferta que comece já cabe nas regras" ]
       end
-      type = best[:offer].promotion_type
-      # regra nova: o avaliador só deixa passar o que baixa o preço; ajustar a atual ou ir para o desconto próprio
-      # (quando nenhuma campanha do ML cabe) também vale na rotina
-      return [ best, nil ] if ev[:evaluator]&.nova?
-
-      if best[:offer].promotion_id == current[:offer].promotion_id && type == current[:offer].promotion_type
-        return [ nil, "a rotina não ajusta o preço da promoção atual" ]
-      end
-      if %w[PRICE_DISCOUNT SELLER_CAMPAIGN].include?(type)
-        return [ nil, "a rotina só troca por campanha do ML (desconto próprio só quando o anúncio fica sem promoção)" ]
-      end
-
+      # o avaliador só deixa passar o que baixa o preço; ajustar a atual ou ir para o desconto próprio (quando nenhuma
+      # campanha do ML cabe) também vale na rotina
       [ best, nil ]
     end
 

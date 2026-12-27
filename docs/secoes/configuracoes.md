@@ -6,6 +6,10 @@ Cadastros da empresa e das contas conectadas.
 - **Empresa:** nome, **Impostos e margem** (`tax_pct`, margem mínima, margem máxima nas promoções (`max_margin_pct`, opcional), cortes da Curva ABC, limites de variação) e a IA
   (chave e modelo do OpenRouter, por empresa). A rotina automática das Promoções (liga/desliga, modo, horário e dias)
   e as demais regras da automação ficam na aba **Promoções** desta tela (`components/settings/PromocoesTab.vue`, `PATCH /api/company` com `promo_*`), desde 30/10.
+  Desde 27/12/2026 a aba não tem mais a escolha da regra (só existe uma; a regra "Anterior" foi retirada e pode ser
+  recuperada pelo git), nem "Permitir reduzir o preço mesmo com redução da margem" (e a tolerância) nem "Permitir o
+  aumento do preço": `promo_engine`, `promo_allow_margin_drop`, `promo_margin_drop_tolerance` e
+  `promo_allow_price_increase` não são mais aceitos nem devolvidos pela API (colunas no banco, sem uso).
 - **Anúncios:** base do custo de Ads por unidade (últimos 7, 15 ou 30 dias fechados; `companies.ads_cost_days`),
   usada em Anúncios (Custo Ads, Lucro pós Ads) e em Promoções (margem pós Ads).
 - **Ads:** limite máximo de investimento diário em Product Ads (`companies.ads_daily_budget_max`, R$, opcional, soma
