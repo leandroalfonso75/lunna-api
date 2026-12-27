@@ -91,7 +91,7 @@ Implementado em `Painel::SalesQuery#economics`.
 - Limite do ML: a busca de pedidos pagina até 10 mil por janela; se uma conta passar disso, quebrar em janelas.
 
 ## Arquivos
-**Front (`lunna-web-radar`)**
+**Front (`lunna-web`)**
 - `app/pages/vendas.vue`, `app/components/vendas/` (`SalesSummary`, `SaleDetailPanel`)
 - `app/composables/useSales.ts`, `app/lib/salesClient.ts`, `app/types/sales.ts`
 
@@ -99,7 +99,7 @@ Implementado em `Painel::SalesQuery#economics`.
 - `app/controllers/sales_controller.rb` (`GET /api/sales`, `GET /api/sales/:id`, `POST /api/sales/sync`)
 - `app/services/painel/sales_query.rb` (filtros, ordenação, totais, lucro, custo de Ads), `sale_issues.rb` (motivo do
   cancelamento/reclamação/devolução em texto)
-- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`; `app/jobs/ml/sales_backfill_job.rb`; cliente em `app/services/ml/client.rb`
+- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`; cliente em `app/services/ml/client.rb`
 - Migrations `20261017200001_add_sale_details_to_ml_orders.rb`, `20261027010001_add_claims_to_ml_orders.rb`
 
 ## Pendências
@@ -145,3 +145,30 @@ cobrado fica em `shipping.seller_cost_billed`, só para conferência (Financeiro
 - Componente `components/ui/LogisticBadge.vue` (front): Full e Agência pelas imagens de `public/logistica/`, Flex por
   `flex.svg` (letras azuis #3483FA). Usado em Vendas (coluna Envio e detalhe), Reclamações (lista, A atender, Devoluções,
   Contestar), Anúncios, Curva ABC e Financeiro (Por logística). Coleta e outras formas seguem em texto.
+
+## Rebate, Margem de Contribuição e Lucro Líquido (27/12/2026)
+
+Pedido do dono: mostrar o quanto o rebate do Mercado Livre rende e a margem de contribuição, e destacar o lucro líquido.
+- **Rebate da tarifa:** em ofertas com parte do ML ("funding_mode sale_fee" em `/orders/{id}/discounts`), o ML desconta a
+  parte dele da comissão. A tarifa da venda (`ml_order_items.sale_fee`) já vem líquida e continua sendo a usada no lucro.
+  A tarifa cheia e o rebate do pedido vêm de `GET /billing/integration/group/ML/order/details?order_ids=...`
+  (`sale_fee.gross`, `net`, `rebate`; até 50 pedidos por chamada) e ficam em `ml_orders.sale_fee_gross`,
+  `sale_fee_rebate` e `fee_rebate_synced_at` (`Ml::Sync::SaleFeeRebates`). Exemplo: venda de R$ 185,14 com tarifa cheia
+  de 12% (22,22) cobrada a 8,5% (15,81): rebate de 6,41.
+  - A sincronização normal lê um lote de 50 por rodada (mais novas primeiro). Pedido que o faturamento ainda não traz é
+    tentado de novo depois de 2 h; passados 10 dias da venda, fica com rebate 0.
+  - Vendas já importadas: `Ml::SaleFeeRebatesBackfillJob.perform_later(conta_id)` (ou com `since: "2026-12-01"`), em
+    lotes com pausa de 15 s. O faturamento aceita poucas chamadas por minuto e devolve o 429 como 400
+    ("...[ML_DETAILS_BY_ORDER][429]"): o backfill espera 60 s e tenta o mesmo lote de novo.
+  - Card **Ganhos com Rebate**: soma do rebate das vendas não canceladas no período/filtro (`summary.fee_rebate`), com
+    "Desconto na tarifa do ML em N vendas" e, se faltar leitura, "x ainda sem leitura" (`orders_without_rebate`).
+    Cada venda traz `economics.fee_rebate` (null = não lido) e `fee_gross`.
+- **Margem de Contribuição:** método usual, MC = receita − custos e despesas variáveis; MC% = MC ÷ receita × 100.
+  Variáveis: custo dos produtos (PEPS), tarifa líquida, frete do vendedor, cupom do vendedor, imposto e Ads (rateado e,
+  sem filtro, o "Ads sem venda", igual ao lucro pós Ads). As despesas operacionais (fixas) não entram. Mesma base do
+  lucro: só vendas com custo. É o lucro pós Ads somado de volta às despesas operacionais (`economics.contribution_margin`,
+  `summary.contribution_margin` e `_pct`). O card mostra o % grande, o R$ abaixo e a fórmula em letra pequena.
+- **Lucro pós Ads (Lucro Líquido):** novo título do card; o valor fica verde se positivo, vermelho se negativo e na cor
+  padrão se zerado (igual na Margem de Contribuição).
+- Front: `components/vendas/SalesSummary.vue` (10 cards, 5 por linha em tela larga) e `components/dashboard/KpiTile.vue`
+  (props `tone`, `sub` e `note`).

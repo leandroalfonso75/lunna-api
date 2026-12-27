@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -984,6 +984,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
     t.string "buyer_state"
     t.datetime "billing_synced_at"
     t.datetime "messages_checked_at"
+    t.decimal "sale_fee_gross", precision: 12, scale: 2
+    t.decimal "sale_fee_rebate", precision: 12, scale: 2
+    t.datetime "fee_rebate_synced_at"
+    t.datetime "fee_rebate_checked_at"
     t.index ["ml_account_id", "date_created"], name: "index_ml_orders_on_ml_account_id_and_date_created"
     t.index ["ml_account_id"], name: "index_ml_orders_on_ml_account_id"
     t.index ["shipping_id"], name: "index_ml_orders_on_shipping_id"

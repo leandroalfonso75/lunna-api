@@ -65,6 +65,7 @@ module Ml
         orders_result = step(:pedidos) { sync_orders(client) }
         step(:envios) { sync_shipments(client) }
         step(:faturamento) { sync_billing(client) }
+        step(:rebate_tarifa) { sync_fee_rebates(client) }
         step(:reclamacoes) { sync_claims(client) }
         step(:central_reclamacoes) { sync_claims_center(client) }
         step(:perguntas) { sync_questions(client) }
@@ -176,6 +177,12 @@ module Ml
       # Nome, CPF/CNPJ e cidade/UF do comprador (coluna "Cliente" de Vendas), 150 pedidos por rodada (mais novos primeiro).
       def sync_billing(client)
         result = Ml::Sync::BillingInfo.call(client, @account, limit: BILLING_BATCH, since: 95.days.ago)
+        @notes.concat(result.notes)
+      end
+
+      # Rebate da tarifa das vendas (card "Ganhos com Rebate" de Vendas), um lote de 50 por rodada (mais novas primeiro).
+      def sync_fee_rebates(client)
+        result = Ml::Sync::SaleFeeRebates.call(client, @account, since: 95.days.ago)
         @notes.concat(result.notes)
       end
 
