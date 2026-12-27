@@ -242,8 +242,12 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
   `ml_promotion_settings`; `ml_accounts.promotions_synced_at`.
 
 ## Arquivos
-**Front (`lunna-web-radar`)**
-- `app/pages/promocoes.vue`, `app/components/promocoes/PromotionItemPanel.vue`
+**Front (`lunna-web`)**
+- `app/pages/promocoes.vue` → `app/components/promocoes/simples/PromocoesSimples.vue` (linha `PromoRowSimples.vue`),
+  painel do anúncio `app/components/promocoes/novo/PromoPanelNovo.vue` (`usePromotionPanel.ts`), rodadas
+  `PromotionRoutinePanel.vue`; Configurações › Promoções em `components/settings/PromocoesTab.vue` +
+  `components/promocoes/PromotionAutomationCard.vue`. As telas da regra anterior (`PromocoesNovo`, `PromocoesClassico`,
+  `PromoRowNovo`, `PromotionRow`, `PromotionItemPanel`) saíram em 27/12/2026 (recuperáveis pelo git)
 - `app/composables/usePromotions.ts`, `app/lib/promotionsClient.ts`, `app/types/promotions.ts`
 
 **API (`lunna-api`)**
