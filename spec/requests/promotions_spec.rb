@@ -21,33 +21,23 @@ RSpec.describe "/api/promotions", type: :request do
       finish_date: 5.days.from_now) # o ML banca 2% do preço original: no mesmo preço, rende mais
   end
 
-  it "mostra a promoção atual e a melhor oferta; dentro dos limites, não troca por oferta que reduz o lucro" do
+  it "mostra a promoção atual e a melhor oferta: a mais perto da mínima, mesmo que reduza o lucro" do
     get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
 
     row = json["items"].find { |r| r["item_id"] == item.item_id }
-    # hoje: 90 (lucro 17,50, margem 19,44%), dentro da mínima de 9%: buscar a mínima reduziria o lucro
+    # hoje: 90 (lucro 17,50, margem 19,44%); a mais perto da mínima de 9% é o Evento a R$ 72,73, que baixa o preço
     expect(row["current"]).to include("name" => "Campanha 20%", "price" => 90.0)
-    expect(row["best"]).to include("name" => "Campanha 20%", "price" => 90.0, "action" => "manter")
-    expect(row["status"]["key"]).to eq("ok")
-    expect(json["promotions"].first).to include("promotion_id" => "C-1", "active_items" => 1)
-  end
-
-  it "com permissão para reduzir a margem, desce o preço até a tolerância" do
-    company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 5)
-
-    get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
-
-    row = json["items"].find { |r| r["item_id"] == item.item_id }
-    expect(row["best"]).to include("name" => "Campanha 20%", "action" => "editar_preco")
-    expect(row["best"]["margin_pct"]).to be_within(0.02).of(14.44)
+    expect(row["best"]).to include("name" => "Evento", "price" => 72.73, "action" => "aderir")
+    expect(row["best"]["margin_pct"]).to be_within(0.02).of(9.0)
     # o lucro por unidade cai: não é "Trocar por melhor" (27/11/2026), é "Baixar preço até o alvo", fora do ganho do card
     expect(row["status"]).to include("key" => "baixar_alvo", "label" => "Baixar preço até o alvo")
     expect(row["gain"]).to be < 0
     expect(json["summary"]).to include("to_switch" => 0, "switch_gain" => 0.0, "to_lower" => 1)
     expect(json["summary"]["lower_loss"]).to eq(row["gain"])
     expect(json["counts"]["baixar_alvo"]).to eq(1)
-    expect(row["drop_ref"]).to include("tolerance_pp" => 5.0, "used_pp" => 0.0, "source" => nil)
-    expect(row["drop_ref"]["ref_pct"]).to be_within(0.02).of(19.44)
+    expect(row).not_to have_key("drop_ref")
+    expect(json["automation"].keys).not_to include("engine", "allow_margin_drop", "margin_drop_tolerance", "allow_price_increase")
+    expect(json["promotions"].first).to include("promotion_id" => "C-1", "active_items" => 1)
   end
 
   it "margem máxima por anúncio, aplicada aos outros anúncios do mesmo SKU (só administrador)" do
@@ -111,7 +101,7 @@ RSpec.describe "/api/promotions", type: :request do
 
     expect(response).to have_http_status(:ok)
     expect(json["settings"]).to include("limit_mode" => "price", "min_price" => 60.0, "max_price" => 90.0, "min_margin_pct" => nil)
-    expect(json["best"]["price"]).to eq(90.0)
+    expect(json["best"]["price"]).to eq(60.0) # alvo na mínima: o menor preço dentro dos valores
     expect(json["variation_items"].map { |v| v["item_id"] }).to eq([ other_variation.item_id ])
     expect(MlPromotionSetting.find_by(item_id: other_variation.item_id)).to have_attributes(limit_mode: "price", max_price: 90)
   end
@@ -156,7 +146,7 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "Para revisar mostra a rodada em que o anúncio entrou e ordena da mais recente para a mais antiga (ou ao contrário)" do
-    company.update!(min_margin_pct: 24) # o preço cheio dá 25%: a mínima é alcançável, mas nenhuma oferta chega nela
+    company.update!(min_margin_pct: 24, max_margin_pct: 24.5) # preço cheio a 25%: a mínima é alcançável, nenhuma oferta chega nela e o preço cheio passa da máxima
     run = ->(at) { account.ml_promotion_runs.create!(mode: "apply", trigger: "agendada", started_at: at, finished_at: at + 2.minutes, status: "done") }
     revisar = ->(r, id) { account.ml_promotion_actions.create!(run: r, item_id: id, kind: "revisar", source: "rotina", ok: true) }
     r1 = run.(3.days.ago)
@@ -181,7 +171,7 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "anúncio em que nenhuma oferta cabe nas regras vai para revisar, com a regra que barrou" do
-    company.update!(min_margin_pct: 24) # o preço cheio dá 25%: a mínima é alcançável, mas nenhuma oferta chega nela
+    company.update!(min_margin_pct: 24, max_margin_pct: 24.5) # preço cheio a 25%: a mínima é alcançável, nenhuma oferta chega nela e o preço cheio passa da máxima
 
     get "/api/promotions", params: { account_id: account.id, status: "para_revisar" }, headers: auth_headers(member)
 
@@ -201,7 +191,7 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "Ciente, nada a ser feito: sai de Para revisar e da contagem até o anúncio sair da revisão; dá para desfazer" do
-    company.update!(min_margin_pct: 24)
+    company.update!(min_margin_pct: 24, max_margin_pct: 24.5)
     ids = lambda do |status|
       get "/api/promotions", params: { account_id: account.id, status: status }, headers: auth_headers(member)
       json["items"].map { |r| r["item_id"] }
@@ -242,8 +232,8 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "Precisa de você: uma fonte só para o Resumo, o contador e os filtros por tipo" do
-    company.update!(min_margin_pct: 24)
-    # regra em texto antiga não pede mais nada (o campo saiu da tela da regra simples, 09/12/2026)
+    company.update!(min_margin_pct: 24, max_margin_pct: 24.5)
+    # regra em texto antiga não pede mais nada (o campo saiu da tela, 09/12/2026)
     MlPromotionSetting.create!(ml_account: account, item_id: sibling.item_id, rules_note: "até 07/12 margem 5")
     get "/api/promotions", params: { account_id: account.id }, headers: auth_headers(member)
     needs = json["summary"]["needs_you"]
@@ -258,7 +248,7 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "Ciente vale enquanto o anúncio seguir na mesma promoção, e leva às outras variações pedidas" do
-    company.update!(min_margin_pct: 24)
+    company.update!(min_margin_pct: 24, max_margin_pct: 24.5)
     patch "/api/promotions/items/#{item.item_id}/review_dismissed", params: { account_id: account.id, also_item_ids: [ sibling.item_id ] },
       headers: auth_headers(admin)
     expect(json["updated"]).to eq(2)
@@ -320,15 +310,14 @@ RSpec.describe "/api/promotions", type: :request do
     }.to have_enqueued_job(Ml::PromotionsRoutineJob).with(account.id, admin.id)
 
     allow(Ml::Sync::Promotions).to receive(:call)
-    company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 5)
     run = Painel::PromotionRoutine.call(account, mode: "simulation", trigger: "manual")
     get "/api/promotions/runs/#{run.id}", params: { account_id: account.id }, headers: auth_headers(member)
 
-    # a melhor seria ajustar o preço da campanha atual: a rotina não faz isso (só sem promoção ou campanha do ML melhor)
+    # a melhor (Evento a R$ 72,73, mais perto da mínima) baixa o preço: a rotina troca
     row = json["rows"].find { |r| r["item_id"] == item.item_id }
-    expect(row).to include("changes" => false, "ok" => true)
-    expect(row["reason"]).to include("não ajusta o preço")
+    expect(row).to include("changes" => true, "ok" => true, "kind" => "trocar")
     expect(row["before"]["price"]).to eq(90.0)
+    expect(row["after"]).to include("name" => "Evento", "price" => 72.73)
     get "/api/promotions/runs", params: { account_id: account.id }, headers: auth_headers(member)
     expect(json["routine"]).to eq("enabled" => false, "mode" => "simulation")
     expect(json["runs"].first["mode_label"]).to eq("Simulação")
@@ -355,7 +344,9 @@ RSpec.describe "/api/promotions", type: :request do
   end
 
   it "para revisar mostra a oferta cabível: o desconto próprio no preço da mínima, mesmo que suba o preço" do
-    company.update!(min_margin_pct: 22) # hoje: 90 (19,4%); o Evento a 90 dá 21,7%; a mínima pede 94,34 no desconto próprio (sobe o preço)
+    # hoje: 90 (19,4%); o Evento a 90 dá 21,7%; a mínima pede 94,34 no desconto próprio (sobe o preço); o preço cheio (25%)
+    # passa da máxima, então não fica no preço cheio
+    company.update!(min_margin_pct: 22, max_margin_pct: 24.5)
 
     get "/api/promotions", params: { account_id: account.id, status: "para_revisar" }, headers: auth_headers(member)
 
@@ -398,7 +389,6 @@ RSpec.describe "/api/promotions", type: :request do
   end
   describe "guia Sem promoção (16/12/2026)" do
     it "lista só os anúncios sem promoção, com o motivo; o Ciente tira da guia e leva para Ciente" do
-      company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 50)
       get "/api/promotions", params: { account_id: account.id, status: "sem_promo" }, headers: auth_headers(member)
 
       ids = json["items"].flat_map { |r| r["group"] ? r["children"] : [ r ] }.map { |r| r["item_id"] }
@@ -414,12 +404,16 @@ RSpec.describe "/api/promotions", type: :request do
       expect(json["counts"]["revisar_ciente"]).to eq(1)
     end
 
+    # valor mínimo de R$ 96: o desconto próprio vai até 95% do preço cheio; o preço cheio (R$ 100) cabe
+    let(:no_fit) { MlPromotionSetting.create!(ml_account: account, item_id: sibling.item_id, limit_mode: "price", min_price: 96, max_price: 100) }
+
     it "sem oferta que caiba: explica os limites e deixa aplicar mesmo assim" do
+      no_fit
       get "/api/promotions", params: { account_id: account.id, status: "sem_promo" }, headers: auth_headers(member)
 
       np = json["items"].first["no_promo"]
       expect(np["code"]).to eq("limites")
-      expect(np["text"]).to include("Nenhuma oferta cabe nos seus limites (reduziria o lucro")
+      expect(np["text"]).to include("Nenhuma oferta cabe nos seus limites (abaixo do valor mínimo")
       expect(np["blocked"]).to include("type" => "PRICE_DISCOUNT")
     end
 
@@ -433,15 +427,13 @@ RSpec.describe "/api/promotions", type: :request do
       post "/api/promotions/items/#{sibling.item_id}/no_promo_apply", params: { account_id: account.id, mode: "best" }, headers: auth_headers(member)
       expect(response).to have_http_status(:forbidden)
 
-      company.update!(promo_allow_margin_drop: true, promo_margin_drop_tolerance: 50)
-
       post "/api/promotions/items/#{sibling.item_id}/no_promo_apply",
         params: { account_id: account.id, mode: "best", also_item_ids: [ item.item_id ] }, headers: auth_headers(admin)
       expect(json["results"].map { |r| [ r["item_id"], r["ok"] ] }).to eq([ [ sibling.item_id, true ], [ item.item_id, false ] ])
       expect(json["results"].last["message"]).to include("Já está numa promoção")
       expect(calls).to eq([ [ sibling.item_id, nil ] ])
 
-      company.update!(promo_allow_margin_drop: false)
+      no_fit
       calls.clear
       post "/api/promotions/items/#{sibling.item_id}/no_promo_apply", params: { account_id: account.id, mode: "best" }, headers: auth_headers(admin)
       expect(json["results"].first).to include("ok" => false)

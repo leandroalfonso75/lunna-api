@@ -9,8 +9,8 @@ module Painel
     SORTS = %w[gain margin best_margin title price review_round].freeze
     STATUSES = {
       "trocar" => [ "Trocar por melhor", "warn" ], "acima_maxima" => [ "Acima da máxima", "warn" ],
-      # a melhor oferta (mais perto do alvo na mínima) reduz o lucro por unidade, dentro da tolerância de redução
-      # configurada: antes de 27/11/2026 aparecia como "Trocar por melhor" com ganho negativo (pedido do usuário)
+      # a melhor oferta (mais perto do alvo na mínima) reduz o lucro por unidade: antes de 27/11/2026 aparecia como
+      # "Trocar por melhor" com ganho negativo (pedido do usuário)
       "baixar_alvo" => [ "Baixar preço até o alvo", "neutral" ],
       "sem_promocao" => [ "Sem promoção", "warn" ],
       "ok" => [ "Na melhor", "ok" ], "abaixo_minima" => [ "Abaixo da mínima", "bad" ],
@@ -20,7 +20,7 @@ module Painel
       "programado" => [ "Programado", "ok" ],
       # nem o preço cheio atinge a margem mínima: a automação deixa na oferta mais perto da mínima (15/11/2026)
       "minima_inalcancavel" => [ "Mínima inalcançável", "warn" ],
-      # regra nova (09/12/2026): nenhuma oferta cabe, mas o preço cheio cabe nos limites; nada a fazer: sem promoção já está
+      # 09/12/2026: nenhuma oferta cabe, mas o preço cheio cabe nos limites; nada a fazer: sem promoção já está
       # certo, e com promoção atual o anúncio volta ao preço cheio quando ela acabar (só troca antes se baixar o preço)
       "preco_cheio" => [ "Fica no preço cheio", "ok" ]
     }.freeze
@@ -35,7 +35,7 @@ module Painel
 
     KIND_LABELS = { "aderir" => "Entrou", "ajustar_preco" => "Ajustou o preço", "trocar" => "Trocou", "sair" => "Saiu",
                     "agendar" => "Entrou na próxima (começa depois)", "reverter" => "Voltou ao preço anterior" }.freeze
-    # Troca ou ajuste que reduziu o lucro por unidade (baixou o preço até o alvo, dentro da tolerância): nome próprio no Histórico.
+    # Troca ou ajuste que reduziu o lucro por unidade (baixou o preço até o alvo): nome próprio no Histórico.
     LOWER_LABEL = "Baixou o preço até o alvo".freeze
 
     def self.kind_label(kind, gain)
@@ -82,12 +82,10 @@ module Painel
         total: sorted.size, page: page, per_page: per, sort: sort_key, dir: sort_dir,
         promotions: promotions,
         rules: { min_margin_pct: @company.min_margin_pct.to_f, max_margin_pct: @company.max_margin_pct&.to_f },
-        automation: { allow_margin_drop: @company.promo_allow_margin_drop, margin_drop_tolerance: @company.promo_margin_drop_tolerance&.to_f,
-                      include_catalog: @company.promo_include_catalog, routine_enabled: @company.promo_routine_enabled,
+        automation: { include_catalog: @company.promo_include_catalog, routine_enabled: @company.promo_routine_enabled,
                       routine_mode: @company.promo_routine_mode, schedule_hour: @company.promo_schedule_hour,
                       schedule_days: @company.promo_schedule_days, margin_basis: @company.promo_margin_basis,
-                      price_target: @company.promo_price_target, allow_price_increase: @company.promo_allow_price_increase,
-                      allow_lightning: @company.promo_allow_lightning, engine: PromotionEngine.for(@company),
+                      price_target: @company.promo_price_target, allow_lightning: @company.promo_allow_lightning,
                       limits_follow_product: @company.promo_limits_follow_product, renew_own_discount: @company.promo_renew_own_discount,
                       max_discount_pct: @company.promo_max_discount_pct&.to_f },
         catalog_alerts: catalog_alerts,
@@ -118,7 +116,7 @@ module Painel
     def evaluate_item(item_id)
       item = @account.ml_items.find(item_id)
       row, evaluated = build_row(item, offers_by_item([ item.item_id ])[item.item_id] || [], context([ item ]))
-      { item: item, row: row, evaluated: evaluated, current: @last_current, best: @last_best, evaluator: @last_evaluator, drop_key: @last_drop_key }
+      { item: item, row: row, evaluated: evaluated, current: @last_current, best: @last_best, evaluator: @last_evaluator }
     end
 
     # => [ { item:, row:, current:, best: } ] de todos os anúncios ativos (usado pela rotina das 03:00).
@@ -128,7 +126,7 @@ module Painel
       items.map do |item|
         row, evaluated = build_row(item, ctx[:offers][item.item_id] || [], ctx)
         { item: item, row: row, current: @last_current, best: @last_best, setting: ctx[:settings][item.item_id],
-          evaluated: evaluated, evaluator: @last_evaluator, catalog_entry: @last_catalog_entry, drop_key: @last_drop_key }
+          evaluated: evaluated, evaluator: @last_evaluator, catalog_entry: @last_catalog_entry }
       rescue StandardError => e
         # um anúncio com dado inesperado não pode derrubar a rotina inteira (05/11/2026): fica de fora, com o motivo
         Rails.logger.error("PromotionsQuery.evaluate_all #{item.item_id}: #{e.class}: #{e.message}")
@@ -198,7 +196,6 @@ module Painel
         manual: manual,
         by_variation: VariationCost.for_items(@account, missing),
         settings: @account.ml_promotion_settings.where(item_id: items.map(&:item_id)).index_by(&:item_id),
-        drop_refs: @account.ml_promotion_drop_refs.where(item_id: items.map(&:item_id)).index_by(&:item_id),
         ads: ads_per_unit(items.map(&:item_id)),
         offers: offers_by_item(items.map(&:item_id)),
         sales: ItemMetric.where(item_id: items.map(&:item_id)).pluck(:item_id, :units_30d).to_h,
@@ -301,18 +298,9 @@ module Painel
       end
       rules = PromotionEvaluator::Rules.new(**limits, tax_pct: @company.tax_pct.to_f, fixed_pct: @company.fixed_expenses_pct.to_f, ads_unit: ads,
                                             price_cap: price_cap(item, ctx), current_price: current_price(item, ctx),
-                                            allow_margin_drop: @company.promo_allow_margin_drop,
-                                            margin_drop_tol: @company.promo_margin_drop_tolerance&.to_f,
                                             basis: @company.promo_margin_basis, target: @company.promo_price_target,
-                                            allow_increase: @company.promo_allow_price_increase, allow_lightning: @company.promo_allow_lightning,
-                                            drop_ref_pct: @company.promo_allow_margin_drop ? PromotionDropRef.effective(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx)) : nil,
-                                            engine: PromotionEngine.for(@company), max_discount_pct: @company.promo_max_discount_pct&.to_f)
+                                            allow_lightning: @company.promo_allow_lightning, max_discount_pct: @company.promo_max_discount_pct&.to_f)
       PromotionEvaluator.new(item: item, cost: unit_cost(item, ctx), rules: rules)
-    end
-
-    # Chave das configurações que renovam a referência da redução de margem (ver PromotionDropRef).
-    def drop_key(item, ctx)
-      PromotionDropRef.key_for(@company, ctx[:settings][item.item_id], unit_cost(item, ctx))
     end
 
     # Preço cheio do anúncio (o Lunna nunca altera): nenhuma oferta pode passar dele. O preço final da promoção pode
@@ -321,7 +309,7 @@ module Painel
       (item.original_price || item.price)&.to_f
     end
 
-    # Preço da última promoção (o que o comprador paga hoje): base do limite de aumento. Sem promoção, o preço do anúncio.
+    # Preço da última promoção (o que o comprador paga hoje). Sem promoção, o preço do anúncio.
     def current_price(item, ctx)
       active = (ctx[:offers]&.dig(item.item_id) || [])
         .select { |o| o.status == "started" && o.price.to_f.positive? && PromotionEvaluator::PRICE_TYPES.include?(o.promotion_type) }
@@ -360,7 +348,6 @@ module Painel
       @last_current = current
       @last_best = best
       @last_evaluator = evaluator
-      @last_drop_key = drop_key(item, ctx)
       full_price = (item.original_price || item.price).to_f
       setting = ctx[:settings][item.item_id]
       cost = unit_cost(item, ctx)
@@ -378,8 +365,6 @@ module Painel
         ads: ctx[:ads][item.item_id] || { spend: 0.0, units: 0, unit: 0.0, days: @company.ads_cost_days },
         current: current && short(current), best: best && short(best),
         gain: gain(current, best),
-        # referência da redução de margem: "referência X% em dd/mm" e quanto da tolerância já foi usado (27/11/2026)
-        drop_ref: PromotionDropRef.info(ctx[:drop_refs]&.dig(item.item_id), drop_key(item, ctx), evaluator),
         offers_count: evaluated.count { |e| e[:valid] },
         settings: {
           limit_mode: setting&.limit_mode || "margin",
@@ -419,7 +404,7 @@ module Painel
       if needs_review?(current, best, evaluator)
         return "programado" if scheduled
         return "minima_inalcancavel" if evaluator.min_unreachable?
-        return "preco_cheio" if evaluator.nova? && evaluator.full_price_fits?
+        return "preco_cheio" if evaluator.full_price_fits?
 
         return "para_revisar"
       end
@@ -465,14 +450,13 @@ module Painel
 
       offers = evaluated.reject { |e| e[:as_is] }.select { |e| e[:reason].present? && PromotionEvaluator::PRICE_TYPES.include?(e[:offer].promotion_type) }
       tally = offers.group_by { |e| e[:reason] }.transform_values(&:size).sort_by { |_, n| -n }
-      # melhor barrada: só as que a automação escolheria (sem campanha do vendedor). Desde 04/11/2026 não precisa render
-      # mais que hoje (pedido do usuário: com o alvo na margem mínima, a oferta mais barata barrada pela trava de lucro
-      # também deve aparecer). Oferta no mesmo preço da atual não é sugerida (trocar não muda nada).
+      # melhor barrada: só as que a automação escolheria (sem campanha do vendedor); não precisa render mais que hoje
+      # (04/11/2026). Oferta no mesmo preço da atual não é sugerida (trocar não muda nada).
       blocked = offers.select { |e| e[:margin_pct] && e[:offer].promotion_type != "SELLER_CAMPAIGN" }
         .reject { |e| current && (e[:price].to_f - current[:price].to_f).abs < 0.005 && e[:offer].promotion_type == current[:offer].promotion_type }
         .max_by { |e| [ e[:margin_pct], e[:offer].finish_date.to_i ] }
-      # a oferta que cabe nos limites (outra campanha, ou o desconto próprio), mesmo que fira a trava de lucro ou a regra
-      # de aumento: a tela mostra ao lado da barrada e deixa aplicar
+      # a oferta que cabe nos limites (outra campanha, ou o desconto próprio), mesmo que fira a regra de aumento: a tela
+      # mostra ao lado da barrada e deixa aplicar
       fit = evaluator.fitting(evaluated.map { |e| e[:offer] }.uniq)
       {
         fitting: fit && short(fit).merge(soft_reason: fit[:soft_reason]),
@@ -516,7 +500,7 @@ module Painel
       when "acima da margem máxima" then format("subir a margem máxima deste anúncio para %.1f%%", e[:margin_pct].ceil(1))
       when "abaixo do valor mínimo" then format("baixar o valor mínimo para R$ %.2f", e[:price])
       when "acima do valor máximo" then format("subir o valor máximo para R$ %.2f", e[:price])
-      when /^aumentaria o preço/ then "esperar a promoção atual acabar, ou permitir o aumento do preço (Promoções, abaixo dos cards)"
+      when /^aumentaria o preço/ then "esperar a promoção atual acabar (enquanto ela vale, só troca se baixar o preço)"
       when /^oferta relâmpago não autorizada/ then "autorizar a adesão de Oferta Relâmpago (Promoções, abaixo dos cards)"
       when "acima do preço cheio do anúncio" then "nenhuma: o preço cheio é o teto"
       else nil
@@ -749,7 +733,7 @@ module Painel
     end
 
     # Tipos de "Precisa de você" (o que só o usuário resolve), na ordem do Resumo.
-    # (a regra em texto saiu em 09/12/2026: na regra simples o campo não existe mais; na anterior, segue como antes)
+    # (a regra em texto saiu em 09/12/2026 e não vale mais)
     NEEDS = %w[limites sem_custo prejuizo catalogo].freeze
     # Situações em que "Ciente, nada a ser feito" vale: revisão e prejuízo em qualquer oferta.
     DISMISSABLE = %w[para_revisar minima_inalcancavel].freeze

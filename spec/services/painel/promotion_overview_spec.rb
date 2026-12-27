@@ -11,7 +11,7 @@ RSpec.describe Painel::PromotionOverview do
     account.ml_promotion_actions.create!(item_id: "MLB9", kind: "trocar", source: "rotina", ok: true, created_at: 10.days.ago)
 
     out = described_class.call(account)
-    expect(out[:engine]).to eq("atual")
+    expect(out).not_to have_key(:engine)
     expect(out[:week][:done]["trocar"]).to eq(1)
     expect(out[:week][:simulated]["aderir"]).to eq(1)
     expect(out[:recent].first).to include(title: "Base X", simulated: true)

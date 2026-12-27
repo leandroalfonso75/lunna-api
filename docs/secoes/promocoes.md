@@ -4,6 +4,12 @@ Promoções da **Central de Promoções do Mercado Livre** por anúncio: a promo
 (maior margem dentro da margem mínima e máxima) e o ganho da troca. Proposta completa e fases:
 [Seção Promoções do Lunna: proposta](https://claude.ai/artifact/524x29CDnNHJy2wo7rrwEg).
 
+**Regra de escolha:** existe uma só desde 27/12/2026 (ver "Regra de escolha e tela", abaixo). A regra "Anterior" (trava
+de lucro, tolerância de redução de margem com referência fixa por anúncio, permissão de aumento do preço e escolha pela
+margem %) foi retirada a pedido do usuário; os trechos sobre ela abaixo ficam como histórico. O código pode ser
+recuperado pelo git (commit anterior à retirada: `Painel::PromotionEngine`, `PromotionEngineCompare`, `PromotionDropRef`
+e os ramos `nova?` do `PromotionEvaluator`).
+
 Fase 1 (pronta): ver, comparar, configurar margens e exportar. Fase 2 (pronta): aplicar a melhor oferta, entrar numa
 oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores e sempre com confirmação na tela**. Fase 3
 (pronta): rotina automática agendada por horário e dias, em simulação ou aplicação real (ver "Rotina automática").
@@ -55,10 +61,10 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
   limites. Motivo: acima de R$ 79 o frete grátis é obrigatório e pago pelo vendedor. As margens mínima e máxima (ou os valores)
   são os limites do preço de venda depois do desconto: oferta abaixo da mínima ou acima da máxima não serve, inclusive a
   atual ("Acima da máxima" pede um desconto maior).
-- **Aumento do preço final** (`companies.promo_allow_price_increase`, "Permitir o aumento do preço para adesão de nova
-  promoção", Configurações → Promoções): sem permissão, enquanto a promoção atual estiver valendo, nenhuma oferta pode deixar o
-  preço final acima do de hoje (oferta fixa acima não serve; nas de faixa, o preço para no de hoje). Com permissão, pode
-  subir, respeitada a margem máxima. Os limites antigos de aumento por faixa (2%/3%/5%/7%) e a regra da casa de cem foram
+- **Aumento do preço final:** enquanto a promoção atual estiver valendo, nenhuma oferta pode deixar o preço final acima
+  do de hoje (oferta fixa acima não serve; nas de faixa, o preço para no de hoje); o que subiria o preço espera a atual
+  acabar. A permissão de aumento (`companies.promo_allow_price_increase`) saiu com a regra anterior em 27/12/2026 (a
+  coluna fica no banco, sem uso). Os limites antigos de aumento por faixa (2%/3%/5%/7%) e a regra da casa de cem foram
   retirados em 29/10.
 - **Base da margem** (`promo_margin_basis`: `after_ads` | `before_ads`): a margem mínima e a máxima valem sobre o lucro
   pós Ads ou sobre o lucro antes do Ads. Os dois lucros são calculados e mostrados (coluna "Lucro antes do Ads").
@@ -76,15 +82,14 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
   para o Lunna poder recriá-lo em outro preço (ajustar). Nas faixas, o preço arredondado a centavos sobe 1 centavo se a
   margem ficar um centésimo abaixo da mínima.
 - **Ofertas barradas em qualquer anúncio** (pedido do usuário em 04/11/2026): no quadro "Ofertas deste anúncio", cada
-  oferta barrada por uma regra do Lunna (margem, valor, trava de lucro, aumento, relâmpago) aparece como "Barrada pela
+  oferta barrada por uma regra do Lunna (margem, valor, aumento, relâmpago) aparece como "Barrada pela
   regra: …" com o botão "Aplicar mesmo assim" (mesma confirmação e registro do Histórico da aba Revisar), também nos
   anúncios "Na melhor". Nesses, um resumo no alto lista as barradas. Regras que o ML recusaria (`HARD_REASONS`) não têm
-  o botão. A "melhor barrada" de Revisar deixou de exigir mais lucro que hoje: com o alvo na margem mínima, a oferta
-  mais barata barrada pela trava de lucro também aparece.
+  o botão. A "melhor barrada" de Revisar não exige mais lucro que hoje.
 - **Oferta cabível** (`review.fitting`, `PromotionEvaluator#fitting`): quando a melhor oferta está barrada, o Lunna
   procura outra promoção disponível que caiba nos limites (campanhas do ML primeiro) ou o desconto próprio (sempre
   avaliado: se o ML não listou a oferta, entra uma candidata com a faixa usual, 20% a 95% do preço cheio). Ela pode ferir
-  a trava de lucro ou a regra de aumento (`soft_reason`); nesse caso não é aplicada sozinha, mas aparece no painel
+  a regra de aumento (`soft_reason`); nesse caso não é aplicada sozinha, mas aparece no painel
   (colunas "Hoje", "Melhor oferta barrada" e "Oferta cabível") e na lista, com o botão "Aplicar a cabível" (registra a
   regra ferida no Histórico).
 - **Aplicar fora das regras** (só administradores, só em "Para revisar"): o painel tem "Aplicar mesmo assim" (a melhor
@@ -105,35 +110,27 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
   (`companies.max_margin_pct`, "Margem máxima nas promoções"); sem nenhuma, não há teto. Com alvo na mínima, a máxima é
   só uma **barreira**; com alvo na máxima, a mínima é só piso. No relâmpago, o preço não passa do `price` que o ML manda
   na oferta (acima dele o ML recusa com `ERROR_CREDIBILITY_DISCOUNTED_PRICE`).
-- **Melhor oferta (desde 29/10):** a margem mais perto do alvo (mínima por padrão), ou seja, a de **menor** margem entre
-  as que servem (a de maior, com alvo na máxima). Nas ofertas de faixa, o preço é o mais perto do alvo que respeita o
-  piso e o teto. Preferência: primeiro as campanhas do
+- **Melhor oferta:** descarta as dominadas (outra dá lucro igual ou maior, em reais sem centavos, com preço igual ou
+  menor) e fica a mais perto do alvo (mínima por padrão) pelo **lucro por unidade em reais, sem os centavos**; empate →
+  o menor preço (até 27/12/2026, na regra anterior, valia a margem % mais perto do alvo). Nas ofertas de faixa, o preço
+  é o mais perto do alvo que respeita o piso e o teto. Preferência: primeiro as campanhas do
   Mercado Livre (e a promoção atual); o desconto próprio (`PRICE_DISCOUNT`, que o Lunna cria sem nome) só quando
   nenhuma delas cabe. Campanha do vendedor (`SELLER_CAMPAIGN`, criada com nome na Central) não é escolhida para entrar,
-  só pela tela; o Lunna nunca cria campanha com nome. Empate: a promoção atual, depois
+  só pela tela; o Lunna nunca cria campanha com nome. Depois do menor preço, o empate fica com a promoção atual, depois
   o desconto próprio, depois a que termina mais tarde. A promoção ativa entra como está hoje e, se for de faixa, também
   no preço da regra ("ajustar o preço da atual").
-- **Trava de lucro:** quando a situação de hoje está dentro dos limites (a promoção atual ou, sem promoção, o preço do
-  anúncio), nenhuma oferta que reduza o lucro por unidade serve ("reduziria o lucro de R$ x para R$ y"). Com "Permitir
-  reduzir o preço mesmo com redução da margem" (Configurações → Promoções; `companies.promo_allow_margin_drop` e
-  `promo_margin_drop_tolerance`, em pontos percentuais), a margem pode cair até a tolerância. Fora dos limites (abaixo
-  da mínima ou acima da máxima) não há trava: a regra manda mudar, e o preço vai para a margem mais perto da mínima.
-- **Referência fixa da redução ("escada travada", 27/11/2026):** a tolerância é medida contra uma referência por anúncio
-  (`ml_promotion_drop_refs`, `Painel::PromotionDropRef`), não contra a promoção do dia; as reduções somadas não passam
-  da tolerância abaixo dela. Referência = a margem logo depois da última decisão manual (aplicar, mesmo assim, cabível,
-  outro valor, lote pela tela; "sair" e "ciente" renovam) ou, sem decisão manual, a margem de antes da 1ª redução feita
-  pela automação. Na implantação (`bin/rails promotions:init_drop_refs`) cada anúncio em promoção dentro dos limites
-  recebeu a margem de hoje (fonte "inicial"; nada revertido no ML). É renovada (vale a margem de hoje) quando o usuário
-  decide manualmente ou quando mudam margem/tolerância/base (gerais ou do anúncio) ou o custo do produto (a `key` deixa
-  de bater). Se hoje já está abaixo do piso (referência − tolerância), não desce mais. Cada troca fica em `log`
-  (auditoria). O painel do anúncio mostra "Referência da redução: X% em dd/mm · tolerância usada a de b p.p. · não desce
-  abaixo de Y%". Vale na classificação da tela, no lote e na rotina (o mesmo avaliador).
+- **Trava de lucro e referência fixa da redução (retiradas em 27/12/2026):** na regra anterior, dentro dos limites,
+  nenhuma oferta que reduzisse o lucro por unidade servia; com "Permitir reduzir o preço mesmo com redução da margem"
+  (`companies.promo_allow_margin_drop` e `promo_margin_drop_tolerance`) a margem podia cair até a tolerância, medida
+  desde 27/11/2026 contra uma referência fixa por anúncio (`ml_promotion_drop_refs`, `Painel::PromotionDropRef`, tarefa
+  `promotions:init_drop_refs`). Tudo isso saiu com a regra anterior: as colunas e a tabela ficam no banco, sem uso, e o
+  código pode ser recuperado pelo git. Hoje o alvo decide sozinho (ver "Melhor oferta").
 - **Trocar por melhor × Baixar preço até o alvo (27/11/2026):** "trocar" só quando a melhor oferta aumenta o lucro por
-  unidade; quando ela reduz o lucro (alvo na mínima, dentro da tolerância) a situação é `baixar_alvo` ("Baixar preço até
+  unidade; quando ela reduz o lucro (alvo na mínima) a situação é `baixar_alvo` ("Baixar preço até
   o alvo"), com filtro e contador próprios. O card de ganho (`switch_gain`) soma só ganhos reais; `to_lower`/`lower_loss`
   trazem a contagem e o valor das reduções. A linha mostra "−R$ x/un. para vender mais barato" e o botão "Baixar preço";
   a confirmação diz quanto o lucro por unidade cai. No Histórico e no relatório da rotina, troca/ajuste que reduziu o
-  lucro aparece como "Baixou o preço até o alvo". A rotina age em `baixar_alvo` como agia antes em "trocar" (com a trava).
+  lucro aparece como "Baixou o preço até o alvo". A rotina age em `baixar_alvo` como em "trocar".
 - **Começo da oferta:** só troca na hora se a nova já começou. Se a atual está valendo e a melhor começa depois, o
   anúncio continua na atual, entra na nova (`agendar`) e, se a atual ainda vale quando a nova começa, sai dela nessa
   hora (`Ml::PromotionsHandoffJob`, 5 minutos depois do início). Início = o da oferta ou, sem ele, o da campanha. Em empate de
@@ -198,9 +195,9 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
 ## Rotina automática (`Painel::PromotionRoutine`, `Ml::PromotionsRoutineJob`)
 - **O que a rotina verifica (definido pelo usuário em 29/10):** só (1) anúncio que ficou sem promoção (acabou ou caiu):
   entra na melhor oferta que já começou (campanha do ML ou, se nenhuma couber, desconto próprio sem nome); e (2) campanha
-  do ML mais atraente que a atual: troca, ou, se começa depois, entra nela e mantém a atual até lá. Não ajusta o preço da
-  promoção atual, não troca por desconto próprio nem por campanha do vendedor, e não mexe em anúncio com promoção
-  programada (`pending`): o intervalo entre o fim da atual e o início da programada é coberto na própria rotina do dia
+  do ML mais atraente que a atual: troca, ou, se começa depois, entra nela e mantém a atual até lá. Também ajusta o preço
+  da atual e vai para o desconto próprio quando nenhuma campanha cabe (só se baixar o preço). Não troca por campanha do
+  vendedor e não mexe em anúncio com promoção programada (`pending`): o intervalo entre o fim da atual e o início da programada é coberto na própria rotina do dia
   em que a atual acabar. Ajustes finos ficam para a tela e o lote.
 - **Oferta cabível automática (pedido do usuário em 03/11/2026):** anúncio "para revisar" com oferta cabível (cabe nos
   limites; `PromotionEvaluator#fitting`), mesmo com a melhor barrada, é aplicado pela rotina sem esperar confirmação:
@@ -208,8 +205,8 @@ oferta, ajustar o preço e sair, por anúncio ou em lote, **só administradores 
   - ferindo só a regra de aumento (aumentaria o preço com a promoção atual valendo): fica **programada** para quando a
     atual acabar (`Ml::PromotionsApplyJob` no fim dela + 5 min, com `force`); o registro é `agendar` com `effective_at`.
     Já programada (mesma oferta, `effective_at` futuro) não programa de novo. Atual sem data de fim: não programa;
-  - ferindo a trava de lucro: não aplica (registra como "para revisar"); anúncio com regra própria em texto, "não
-    automatizar" e catálogo fora da automação seguem as regras de sempre.
+  - "não automatizar" e catálogo fora da automação seguem as regras de sempre. (Até 27/12/2026, na regra anterior, a
+    cabível que feria a trava de lucro não era aplicada e o anúncio com regra própria em texto era pulado.)
   Aplicação que deu certo depois (tela ou lote) substitui a programada: a tarefa marcada só para aquele anúncio
   (cabível programada e novas tentativas) é descartada, e "Programado" / "já programada" passam a ignorar o registro
   `agendar` antigo (`MlPromotionAction.pending_schedules`, desde 26/11/2026).
@@ -323,12 +320,16 @@ da última vez nesse preço). Vale para todos os anúncios (regra do usuário). 
   é sair e entrar de novo; o ML às vezes responde "No candidates found" por alguns minutos depois da saída (o anúncio
   fica no preço cheio até a nova tentativa).
 
-## Regra nova e tela simples (09/12/2026, pedido do usuário)
+## Regra de escolha e tela (09/12/2026, pedido do usuário; a única desde 27/12/2026)
 
-Escolhida em Configurações › Promoções ("Regra de escolha da promoção": Simples ou Anterior; `companies.promo_engine`,
-começa em "atual" em todas as empresas). Com a regra nova (`Painel::PromotionEvaluator`, `rules.nova?`):
-- sem trava de lucro e sem tolerância (o alvo decide); a permissão de aumento não vale: enquanto a promoção atual vale, só
-  troca ou ajusta se BAIXAR o preço e couber nos limites; o que subiria o preço espera a atual acabar;
+Criada em 09/12/2026 como "regra Simples", ao lado da "Anterior" (escolha em Configurações › Promoções,
+`companies.promo_engine`). Em 27/12/2026, a pedido do usuário, a regra anterior saiu do Lunna: não há mais escolha, a
+tela não cita o nome da regra, e `promo_engine`, `promo_allow_margin_drop`, `promo_margin_drop_tolerance` e
+`promo_allow_price_increase` saíram da API (parâmetros, payload, configurações por conta e validações). As colunas, a
+tabela `ml_promotion_drop_refs` e os valores gravados ficam no banco, sem uso; o código antigo pode ser recuperado pelo
+git. A regra (`Painel::PromotionEvaluator`):
+- sem trava de lucro e sem tolerância (o alvo decide): enquanto a promoção atual vale, só troca ou ajusta se BAIXAR o
+  preço e couber nos limites; o que subiria o preço espera a atual acabar;
 - melhor oferta: descarta as dominadas (lucro igual ou maior com preço igual ou menor), depois a mais perto do alvo pelo
   lucro por unidade em reais sem os centavos; empate → menor preço; campanhas do ML primeiro, desconto próprio por último;
 - a rotina também ajusta o preço da atual e vai para o desconto próprio quando nenhuma campanha cabe;
@@ -337,7 +338,7 @@ começa em "atual" em todas as empresas). Com a regra nova (`Painel::PromotionEv
   limite com data por anúncio (`ml_promotion_settings.temp_*`), teto de desconto (`promo_max_discount_pct`), renovar o
   desconto próprio (`promo_renew_own_discount`: a rotina programa a escolha para 5 min depois do fim dele);
 - tela: `PromocoesSimples` (Resumo, Anúncios, Histórico), `GET /api/promotions/overview`, `summary.needs_you`;
-- comparação: `Painel::PromotionEngineCompare` (rotina em simulação nas duas regras, transação desfeita).
+- a comparação "hoje × proposta" (`Painel::PromotionEngineCompare`) saiu junto com a regra anterior (27/12/2026).
 
 Trava de escrita por ambiente: `LUNNA_ML_PROMO_WRITES=off` (no local, desde 09/12/2026) faz entrar/sair/trocar/programar só
 registrarem "simulado", força a rotina para simulação e desliga a checagem de hora em hora (`Ml::Client.promo_writes_blocked?`).
@@ -359,11 +360,11 @@ registrarem "simulado", força a rotina para simulação e desliga a checagem de
 - **Outras variações:** Ciente, Voltar a mostrar e Resolvido abrem a caixa "Só este / Aplicar a todas (N)" com as
   variações do mesmo produto na mesma situação (`also_item_ids` nos dois endpoints).
 
-### Regras em texto livre retiradas da regra simples (09/12/2026, decisão do usuário)
-- Na regra simples o campo "Regras específicas deste anúncio · texto livre" saiu da tela, o selo "Regra em texto" e o tipo
-  `regra_texto` de "Precisa de você" também; a rotina não pula mais anúncio por causa do texto (`PromotionRoutine#text_rule?`
-  só vale na regra anterior). O "Limite com data" faz esse papel.
-- A coluna `ml_promotion_settings.rules_note` fica **sem uso na regra simples** (não apagada; a regra anterior ainda a usa).
+### Regras em texto livre retiradas (09/12/2026, decisão do usuário)
+- O campo "Regras específicas deste anúncio · texto livre" saiu da tela, o selo "Regra em texto" e o tipo `regra_texto`
+  de "Precisa de você" também; a rotina não pula mais anúncio por causa do texto (até 27/12/2026 a regra anterior ainda
+  pulava). O "Limite com data" faz esse papel.
+- A coluna `ml_promotion_settings.rules_note` fica **sem uso** (não apagada).
 - No banco local, os 26 textos (todos vencidos em 07/12/2026) foram apagados; cópia em
   `relatorios/promocoes-simples/regras-texto-apagadas.csv` (pasta do projeto, fora do git).
 - **Antes de publicar em produção:** conferir se há textos em produção ainda não vencidos

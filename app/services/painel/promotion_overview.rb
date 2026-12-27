@@ -19,7 +19,7 @@ module Painel
     end
 
     def call
-      { engine: PromotionEngine.for(@company), writes_blocked: Ml::Client.promo_writes_blocked?, routine: routine, week: week, recent: recent }
+      { writes_blocked: Ml::Client.promo_writes_blocked?, routine: routine, week: week, recent: recent }
     end
 
     private
