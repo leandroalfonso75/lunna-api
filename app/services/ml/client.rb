@@ -340,6 +340,11 @@ module Ml
       get("/orders/#{order_id}/billing_info")
     end
 
+    # Faturamento de cada venda, em lote: "sale_fee" => { gross, net, rebate } (tarifa cheia, cobrada e o rebate do ML).
+    def order_billing_details(order_ids)
+      get("/billing/integration/group/ML/order/details", order_ids: Array(order_ids).join(","), limit: 250)
+    end
+
     def shipment_costs(shipment_id)
       get("/shipments/#{shipment_id}/costs")
     end

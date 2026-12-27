@@ -14,3 +14,4 @@ description: Use ao alterar a página Vendas do Lunna (pedidos do Mercado Livre 
 7. Cupom do vendedor é custo de toda venda (`SalesQuery#coupons`, `mp_payments.coupon_amount`); histórico até a venda mais antiga guardada (máx. 400 dias).
 9. Custo Ads da venda = gasto do anúncio no período ÷ todas as unidades vendidas dele (confirmado pelo usuário em 11/11/2026); não trocar por ACOS por venda.
 10. Despesas Operacionais da venda = percentual do mês da venda (`Painel::FixedExpenseRate`), não mais sempre o padrão da empresa.
+11. Rebate da tarifa (`Ml::Sync::SaleFeeRebates`, `ml_orders.sale_fee_rebate`) é só informativo (card Ganhos com Rebate): a tarifa do lucro continua a líquida. Margem de Contribuição = lucro pós Ads sem as despesas operacionais (27/12/2026).

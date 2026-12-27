@@ -139,6 +139,10 @@ RSpec.describe "/api/sales", type: :request do
 
       expect(json["summary"]).to include("ads_cost" => 42.5, "ads_cost_sales" => 30.0, "ads_unsold" => 12.5,
         "net_profit_after_ads" => 17.5)
+      # margem de contribuição = lucro pós Ads sem as despesas operacionais (10): 200 − 80 − 30 − 20 − 30 − 12,5 = 27,5
+      expect(json["sales"].first["economics"]).to include("contribution_margin" => 40.0, "contribution_margin_pct" => 20.0)
+      expect(json["summary"]["contribution_margin"]).to eq(27.5)
+      expect(json["summary"]["contribution_margin_pct"]).to be_within(0.001).of(13.75)
     end
 
     it "gasto das campanhas que o ML não detalha por anúncio também entra em Ads sem venda (total igual ao da seção Ads)" do
@@ -213,6 +217,22 @@ RSpec.describe "/api/sales", type: :request do
 
       expect(json["sales"].map { |s| s["order_id"] }).to eq([ 2, 1 ])
     end
+  end
+
+  it "rebate da tarifa: soma das vendas não canceladas no card, sem mudar a tarifa do lucro; conta as vendas ainda sem leitura" do
+    with_cost("SKU-A", 40)
+    sale(1).update_columns(sale_fee_gross: 36.41, sale_fee_rebate: 6.41, fee_rebate_synced_at: Time.current)
+    sale(2).update_columns(sale_fee_rebate: 0, fee_rebate_synced_at: Time.current)
+    sale(3)                                                       # rebate ainda não lido
+    sale(4, status: "cancelled").update_columns(sale_fee_rebate: 9, fee_rebate_synced_at: Time.current)
+
+    get "/api/sales", params: { account_id: account.id }, headers: auth_headers(member)
+
+    by_id = json["sales"].to_h { |s| [ s["order_id"], s["economics"] ] }
+    expect(by_id[1]).to include("fee" => 30.0, "fee_rebate" => 6.41, "fee_gross" => 36.41, "net_profit" => 60.0)
+    expect(by_id[2]["fee_rebate"]).to eq(0.0)
+    expect(by_id[3]["fee_rebate"]).to be_nil
+    expect(json["summary"]).to include("fee_rebate" => 6.41, "fee_rebate_orders" => 1, "orders_without_rebate" => 1)
   end
 
   it "sem custo em algum item, o lucro da venda não é calculado e ela é contada à parte" do

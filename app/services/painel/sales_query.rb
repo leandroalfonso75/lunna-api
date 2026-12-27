@@ -55,7 +55,8 @@ module Painel
 
     LIST_COLUMNS = %i[order_id ml_account_id status date_created date_closed total_amount paid_amount shipping_id pack_id
                       buyer_id buyer_nickname shipment shipment_synced_at claims
-                      buyer_name buyer_doc_type buyer_doc_number buyer_city buyer_state billing_synced_at].freeze
+                      buyer_name buyer_doc_type buyer_doc_number buyer_city buyer_state billing_synced_at
+                      sale_fee_gross sale_fee_rebate fee_rebate_synced_at].freeze
     # motivo do cancelamento sem carregar o payload inteiro do pedido na lista
     CANCEL_DETAIL = Arel.sql("payload->'cancel_detail' AS cancel_detail")
 
@@ -373,6 +374,8 @@ module Painel
       profit = cost.nil? ? nil : revenue - cost - fee - shipping_cost - coupon_cost - fixed - tax
       ads_info = ads_for(order, lines, ads)
       after_ads = profit.nil? ? nil : profit - ads_info[:cost]
+      # margem de contribuição: receita menos os custos variáveis (lucro pós Ads sem as despesas operacionais)
+      margin = after_ads.nil? ? nil : after_ads + fixed
 
       {
         revenue: revenue, cost: cost, fee: fee, shipping_cost: shipping_cost,
@@ -382,7 +385,11 @@ module Painel
         net_profit: profit, net_profit_pct: profit && revenue.positive? ? profit / revenue * 100.0 : nil,
         ads_cost: ads_info[:cost], ads_state: ads_info[:state], ads_lines: ads_info[:lines],
         net_profit_after_ads: after_ads,
-        net_profit_after_ads_pct: after_ads && revenue.positive? ? after_ads / revenue * 100.0 : nil
+        net_profit_after_ads_pct: after_ads && revenue.positive? ? after_ads / revenue * 100.0 : nil,
+        contribution_margin: margin, contribution_margin_pct: margin && revenue.positive? ? margin / revenue * 100.0 : nil,
+        # rebate da tarifa (Ml::Sync::SaleFeeRebates): a tarifa acima já vem líquida; aqui só a informação do desconto
+        fee_rebate: order.fee_rebate_synced_at ? order.sale_fee_rebate.to_f : nil,
+        fee_gross: order.sale_fee_gross&.to_f
       }
     end
 
@@ -605,6 +612,7 @@ module Painel
       ads_cost = active.sum { |r| r[:economics][:ads_cost] }
       unsold = filtered ? nil : ads_unsold
       after_ads = known.sum { |r| r[:economics][:net_profit_after_ads] } - unsold.to_f
+      margin = known.sum { |r| r[:economics][:contribution_margin] } - unsold.to_f
 
       {
         orders: sales_count(active), units: active.sum { |r| r[:units] },
@@ -622,6 +630,11 @@ module Painel
         ads_cost: ads_cost + unsold.to_f, ads_cost_sales: ads_cost, ads_unsold: unsold,
         net_profit_after_ads: after_ads,
         net_profit_after_ads_pct: known_revenue.positive? ? after_ads / known_revenue * 100.0 : nil,
+        contribution_margin: margin,
+        contribution_margin_pct: known_revenue.positive? ? margin / known_revenue * 100.0 : nil,
+        fee_rebate: active.sum { |r| r[:economics][:fee_rebate].to_f }.round(2),
+        fee_rebate_orders: sales_count(active.select { |r| r[:economics][:fee_rebate].to_f.positive? }),
+        orders_without_rebate: sales_count(active.select { |r| r[:economics][:fee_rebate].nil? }),
         orders_ads_pending: active.count { |r| r[:economics][:ads_state] == "pendente" },
         orders_without_cost: active.size - known.size,
         orders_without_shipment: active.count { |r| !r[:shipping][:loaded] && r[:shipping][:label] == "Carregando…" }
