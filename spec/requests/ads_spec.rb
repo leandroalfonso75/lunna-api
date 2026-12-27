@@ -18,9 +18,10 @@ RSpec.describe "/api/ads", type: :request do
       clicks: clicks, prints: prints, units: units)
   end
 
-  def ad(item_id, campaign_id, metrics, title: "Produto #{item_id}", status: "active")
+  def ad(item_id, campaign_id, metrics, title: "Produto #{item_id}", status: "active", family: nil)
     MlAdItem.create!(ml_account_id: account.id, item_id: item_id, campaign_id: campaign_id, title: title, status: status, price: 50,
-      metrics: { "30d" => metrics, "7d" => metrics, "90d" => metrics }, synced_at: Time.current)
+      metrics: { "30d" => metrics, "7d" => metrics, "90d" => metrics }, synced_at: Time.current,
+      family_id: family&.first, family_name: family&.last)
   end
 
   it "resumo, campanhas e série diária, com as métricas recalculadas (ACOS, ROAS, CTR, CPC, conversão)" do
@@ -199,6 +200,147 @@ RSpec.describe "/api/ads", type: :request do
 
     get "/api/ads/items", params: { account_id: account.id, sort: "acos", dir: "asc" }, headers: auth_headers(member)
     expect(json["items"].map { |i| i["item_id"] }.first(2)).to eq(%w[MLB1 MLB3]) # sem ACOS vai para o fim
+  end
+
+  describe "agrupamento pelo anúncio pai (27/12/2026)" do
+    let(:base) { [ "7268480928644050", "Base Stick Multifuncional" ] }
+
+    before do
+      campaign(1, acos_target: 10.0)
+      campaign(2)
+      ad("MLB11", 1, { "cost" => 30.0, "total_amount" => 600.0, "units_quantity" => 6, "clicks" => 60, "prints" => 3000 }, title: "Base Stick BR47", family: base)
+      ad("MLB12", 1, { "cost" => 20.0, "total_amount" => 0.0, "units_quantity" => 0, "clicks" => 40, "prints" => 1000 }, title: "Base Stick BR10", family: base, status: "paused")
+      ad("MLB13", 2, { "cost" => 5.0, "total_amount" => 100.0, "units_quantity" => 1, "clicks" => 5, "prints" => 100 }, title: "Base Stick catálogo", family: base)
+      ad("MLB20", 1, { "cost" => 40.0, "total_amount" => 400.0, "units_quantity" => 4, "clicks" => 20, "prints" => 400 }, title: "Gloss", family: [ "999", "Gloss" ])
+      ad("MLB30", 1, { "cost" => 10.0, "total_amount" => 50.0, "units_quantity" => 1, "clicks" => 10, "prints" => 100 }, title: "Rímel")
+      create(:ml_item, ml_account: account, item_id: "MLB12", sku: "BASE-BR10")
+    end
+
+    it "uma linha por pai e campanha, com as métricas somadas e as derivadas recalculadas sobre as somas" do
+      get "/api/ads/items", params: { account_id: account.id, sort: "cost" }, headers: auth_headers(member)
+
+      expect(json["items"].map { |i| i["key"] }).to eq([ "7268480928644050:1", "MLB20", "MLB30", "MLB13" ])
+      expect(json["total"]).to eq(4)
+      expect(json["ads_total"]).to eq(5)
+      parent = json["items"].first
+      expect(parent).to include("group" => true, "title" => "Base Stick Multifuncional", "variations_count" => 2, "status" => "active", "item_id" => nil)
+      expect(parent["metrics"]).to include("cost" => 50.0, "total_amount" => 600.0, "units" => 6, "clicks" => 100, "prints" => 4000,
+        "acos" => 8.33, "roas" => 12.0, "ctr" => 2.5, "cpc" => 0.5, "cvr" => 6.0)
+      expect(parent["flag"]).to include("key" => "bom")
+      expect(parent["variations"].map { |v| v["item_id"] }).to eq(%w[MLB11 MLB12])
+      expect(parent["variations"].last["metrics"]).to include("cost" => 20.0, "acos" => nil)
+      expect(parent["skus"]).to include("BASE-BR10")
+      # família com um anúncio só nesta campanha (catálogo em outra) e anúncio sem família: linha simples
+      expect(json["items"].find { |i| i["key"] == "MLB13" }).to include("group" => false, "variations_count" => 1, "variations" => [])
+      expect(json["items"].find { |i| i["key"] == "MLB30" }).to include("group" => false, "family_id" => nil)
+      expect(json["totals"]).to include("cost" => 105.0, "total_amount" => 1150.0)
+    end
+
+    it "busca por MLB, SKU ou título de uma variação encontra o pai e marca a variação; filtros e paginação valem por pai" do
+      get "/api/ads/items", params: { account_id: account.id, q: "base-br10" }, headers: auth_headers(member)
+      expect(json["items"].map { |i| i["key"] }).to eq([ "7268480928644050:1" ])
+      expect(json["items"].first["matched_item_ids"]).to eq([ "MLB12" ])
+      expect(json["items"].first["variations"].first["item_id"]).to eq("MLB12") # a encontrada vem primeiro
+
+      get "/api/ads/items", params: { account_id: account.id, q: "MLB11" }, headers: auth_headers(member)
+      expect(json["items"].first["matched_item_ids"]).to eq([ "MLB11" ])
+      expect(json["items"].first["metrics"]["cost"]).to eq(50.0) # métricas continuam as do pai inteiro
+
+      get "/api/ads/items", params: { account_id: account.id, q: "multifuncional" }, headers: auth_headers(member)
+      expect(json["items"].map { |i| i["key"] }).to eq([ "7268480928644050:1" ])
+      expect(json["items"].first["matched_item_ids"]).to eq([])
+
+      get "/api/ads/items", params: { account_id: account.id, status: "paused" }, headers: auth_headers(member)
+      expect(json["items"]).to eq([]) # o pai tem variação ativa: é ativo
+
+      get "/api/ads/items", params: { account_id: account.id, campaign_id: 2 }, headers: auth_headers(member)
+      expect(json["items"].map { |i| i["key"] }).to eq([ "MLB13" ])
+
+      get "/api/ads/items", params: { account_id: account.id, sort: "acos", dir: "asc", per_page: 25, page: 1 }, headers: auth_headers(member)
+      expect(json["items"].first["key"]).to eq("MLB13") # ACOS 5% < 8,33% do pai
+      expect(json["flags"].values.sum).to be <= 4
+    end
+  end
+
+  describe "GET /api/ads/campaigns/:id/weekly" do
+    let(:today) { Date.new(2026, 12, 27) }
+    let(:base) { [ "F1", "Base Stick" ] }
+
+    def item_day(item_id, date, cost:, amount:, units: 1, campaign_id: 1)
+      MlAdItemDaily.create!(ml_account_id: account.id, item_id: item_id, campaign_id: campaign_id, date: date, cost: cost, clicks: 10, prints: 100,
+                            total_amount: amount, units: units)
+    end
+
+    def order(id, item_id, at, qty, price, status: "paid")
+      MlOrder.create!(order_id: id, ml_account: account, status: status, date_created: at, total_amount: qty * price)
+      MlOrderItem.create!(order_id: id, item_id: item_id, sku: "S", title: "x", quantity: qty, unit_price: price, sale_fee: 1)
+    end
+
+    before do
+      campaign(1)
+      ad("MLB1", 1, {}, family: base)
+      ad("MLB2", 1, {}, family: base)
+      ad("MLB3", 1, {}, title: "Rímel")
+      ad("MLB4", 9, {}, title: "Em outra campanha")
+      (0..34).each { |i| MlAdDaySync.create!(ml_account_id: account.id, date: today - i, fetched_at: Time.current) }
+      day(1, today - 30, cost: 10, amount: 100)      # semana antes da 1ª (só para a seta)
+      day(1, today - 25, cost: 20, amount: 200)      # 28/21 dias
+      day(1, today - 10, cost: 30, amount: 300)      # 14/7 dias
+      day(1, today, cost: 15, amount: 0)             # 7/0 dias
+      item_day("MLB1", today - 25, cost: 12, amount: 200)
+      item_day("MLB2", today - 25, cost: 8, amount: 0, units: 0)
+      item_day("MLB3", today - 10, cost: 30, amount: 300)
+      item_day("MLB1", today, cost: 15, amount: 0, units: 0)
+      item_day("MLB4", today - 10, cost: 99, amount: 999, campaign_id: 9) # gasto noutra campanha: não entra
+      order(1, "MLB1", Time.zone.local(2026, 12, 2, 10), 2, 200.0)
+      order(2, "MLB2", Time.zone.local(2026, 12, 3, 10), 1, 200.0)
+      order(3, "MLB3", Time.zone.local(2026, 12, 17, 10), 3, 500.0)
+      order(4, "MLB3", Time.zone.local(2026, 12, 17, 11), 1, 500.0, status: "cancelled")
+      order(5, "MLB4", Time.zone.local(2026, 12, 17, 12), 1, 900.0)
+    end
+
+    it "4 semanas de 7 dias até hoje e o total de 28 dias, com ACOS, ROAS, TACOS e a seta do investimento" do
+      travel_to(Time.zone.local(2026, 12, 27, 15)) do
+        get "/api/ads/campaigns/1/weekly", params: { account_id: account.id }, headers: auth_headers(member)
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(json["weeks"].map { |w| w["label"] }).to eq([ "28 / 21 dias", "21 / 14 dias", "14 / 7 dias", "7 / 0 dias" ])
+      expect(json["weeks"].first).to include("from" => "2026-11-30", "to" => "2026-12-06")
+      expect(json["weeks"].last).to include("from" => "2026-12-21", "to" => "2026-12-27")
+      expect(json["total"]).to include("label" => "28 dias", "from" => "2026-11-30", "to" => "2026-12-27")
+      expect(json).to include("days_missing" => 0, "tacos_available" => true)
+
+      weeks = json["summary"]["weeks"]
+      expect(weeks.map { |w| w["cost"] }).to eq([ 20.0, 0.0, 30.0, 15.0 ])
+      expect(weeks.map { |w| w["trend"] }).to eq([ "up", "down", "up", "down" ])
+      expect(weeks.first).to include("total_amount" => 200.0, "acos" => 10.0, "roas" => 10.0, "revenue" => 600.0, "tacos" => 3.33)
+      expect(weeks[2]).to include("revenue" => 1500.0, "tacos" => 2.0) # pedido cancelado e anúncio de outra campanha fora
+      expect(weeks.last).to include("acos" => nil, "roas" => 0.0, "tacos" => nil) # gastou sem faturar: TACOS "—"
+      expect(json["summary"]["total"]).to include("cost" => 65.0, "total_amount" => 500.0, "revenue" => 2100.0, "tacos" => 3.1)
+
+      expect(json["rows"].map { |r| r["key"] }).to eq(%w[F1 MLB3])
+      parent = json["rows"].first
+      expect(parent).to include("group" => true, "title" => "Base Stick", "variations_count" => 2)
+      expect(parent["weeks"].first).to include("cost" => 20.0, "total_amount" => 200.0, "revenue" => 600.0, "tacos" => 3.33)
+      expect(parent["total"]["cost"]).to eq(35.0)
+      expect(parent["variations"].map { |v| v["item_id"] }).to eq(%w[MLB1 MLB2])
+      expect(parent["variations"].first["weeks"].first).to include("cost" => 12.0, "revenue" => 400.0, "tacos" => 3.0)
+      expect(json["rows"].last).to include("group" => false, "item_id" => "MLB3", "variations" => [])
+    end
+
+    it "campanha de outra conta ou inexistente é 404" do
+      get "/api/ads/campaigns/9/weekly", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "em Todas as contas usa a conta dona da campanha" do
+      travel_to(Time.zone.local(2026, 12, 27, 15)) do
+        get "/api/ads/campaigns/1/weekly", params: { account_id: "all" }, headers: auth_headers(member)
+      end
+      expect(response).to have_http_status(:ok)
+      expect(json["summary"]["total"]["cost"]).to eq(65.0)
+    end
   end
 
   it "anúncio de campanha que não existe mais aparece como encerrada" do

@@ -169,6 +169,7 @@ Rails.application.routes.draw do
     delete "items/:id/ai-plan", to: "ai_plans#destroy"
     get "ads", to: "ads#index"
     get "ads/items", to: "ads#items"
+    get "ads/campaigns/:id/weekly", to: "ads#weekly"
     get "ads/analysis", to: "ads#analysis"
     get "ads/diagnosis", to: "ads#diagnosis"
     post "ads/decisions", to: "ads#decide"
