@@ -17,7 +17,7 @@ Todas as vendas (pedidos) do Mercado Livre dos últimos **3 meses**, com tudo o 
   01/11/2026.
 - **Gráfico:** faturamento por dia, com vendas e lucro no balão.
 - **Abas por situação** (desde 28/12/2026, como em Pedidos de Venda do Olist): Todos, Em aberto, Aprovado,
-  Faturado/Preparando envio, Enviado e Canceladas, com contagens. Regra em "Abas por situação e DC-e (28/12/2026)".
+  Faturado/Declarado, Preparando envio, Enviado e Canceladas, com contagens. Regra em "Abas por situação e DC-e (28/12/2026)".
   Saíram o filtro "Venda: Todas/Pagas/Canceladas" e as guias antigas de envio (a API ainda aceita `status` e `shipping`).
 - **Filtros:** logística (Full, Flex, Coleta, Agência, outras), com contagens, e **busca** por nº da venda, produto, SKU,
   anúncio, comprador ou rastreio.
@@ -101,7 +101,7 @@ Implementado em `Painel::SalesQuery#economics`.
 - `app/controllers/sales_controller.rb` (`GET /api/sales`, `GET /api/sales/:id`, `POST /api/sales/sync`)
 - `app/services/painel/sales_query.rb` (filtros, ordenação, totais, lucro, custo de Ads), `sale_issues.rb` (motivo do
   cancelamento/reclamação/devolução em texto)
-- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`, `dce_emission_job.rb`; DC-e em `app/services/ml/dce.rb`, `app/models/ml_dce_emission.rb`, `app/controllers/content_declarations_controller.rb`; cliente em `app/services/ml/client.rb`
+- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`, `dce_emission_job.rb`; etiquetas em `app/services/ml/shipping_labels.rb` e `app/controllers/shipping_labels_controller.rb`; DC-e em `app/services/ml/dce.rb`, `app/models/ml_dce_emission.rb`, `app/controllers/content_declarations_controller.rb`; cliente em `app/services/ml/client.rb`
 - Migrations `20261017200001_add_sale_details_to_ml_orders.rb`, `20261027010001_add_claims_to_ml_orders.rb`
 
 ## Pendências
@@ -185,9 +185,13 @@ Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, em
   - **Aprovado** (`approved`): `ready_to_ship` + `invoice_pending`: liberada para postar, falta a NF-e (conta CNPJ) ou a
     DC-e (conta CPF). Passada a data limite de postagem (`GET /shipments/{id}/sla` → `expected_date`, gravado como
     `shipment.post_deadline`), aparece **Atrasada**.
-  - **Faturado/Preparando envio** (`invoiced`): `ready_to_ship` com documento emitido (`ready_to_print`, `printed`...),
-    até a postagem. **Full** fica aqui até o ML despachar (quem prepara é o ML), nunca em Em aberto/Aprovado.
-  - **Enviado** (`shipped`): `shipped`, `delivered` (não entregue e devolvida também).
+  - **Faturado/Declarado** (`invoiced`): NF-e ou DC-e emitida, etiqueta ainda não gerada (`ready_to_ship` +
+    `ready_to_print`). Aqui fica o botão **Gerar etiquetas**.
+  - **Preparando envio** (`preparing`): etiqueta gerada, ainda não postada (`printed`, `in_packing_list`, `packed`,
+    `in_hub`...). **Full** fica aqui até o ML despachar (o vendedor não gera etiqueta), nunca em Em aberto/Aprovado.
+    A aba Faturado/Preparando envio foi dividida nessas duas no mesmo dia, a pedido do dono.
+  - **Enviado** (`shipped`): "A caminho" no ML (`shipped`); entregue também (selo Entregue), não entregue e devolvida
+    com aviso.
   - **Canceladas** (`cancelled`): pedido cancelado/inválido ou envio cancelado.
   - Sem envio do ML (a combinar, retirada): paga fica Em aberto; com a tag `delivered`, Enviado. Aguardando pagamento só
     aparece em Todos. Período sem hoje: as abas mostram a situação de agora das vendas do período (atrasadas aparecem).
@@ -220,5 +224,16 @@ Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, em
     habilitado recebe o erro do ML na emissão.
   - Rotas: `POST /api/sales/content_declarations` (order_ids[]), `GET /api/sales/content_declarations?order_ids[]=`
     (situação), `GET /api/sales/content_declarations/:id/file?key=&doctype=`.
+- **Etiquetas** (`Ml::ShippingLabels`, botão **Gerar etiquetas** na barra das vendas marcadas):
+  - `GET /shipment_labels?shipment_ids=1,2&response_type=pdf|zpl2`, até 50 envios por chamada, num arquivo só (PDF; ZPL
+    para impressora Zebra vem num .zip). Não cria documento fiscal, mas o ML passa o envio para `printed`: a venda vai
+    para Preparando envio. Uma etiqueta por envio (as vendas do carrinho dividem a mesma). Uma conta por vez.
+  - Botão só ativo se todas as marcadas tiverem etiqueta a gerar (`stage.label_state`: `ready` em `ready_to_print`,
+    `reprint` em `printed`, com aviso de reimpressão). Antes de gerar, o Lunna relê cada envio no ML
+    (`GET /shipments/{id}`) e recusa tudo se alguma não puder (motivo de cada venda: falta NF-e/DC-e, Full, já enviada...).
+  - O formato escolhido (PDF ou ZPL) fica na conta (`ml_accounts.settings["label_format"]`). Depois de gerar, os envios
+    entram na frente da fila de releitura. `LUNNA_ML_LABEL_WRITES=off` desliga no ambiente.
+  - Rotas: `POST /api/sales/shipping_labels/preview` (order_ids[]) e `POST /api/sales/shipping_labels` (order_ids[],
+    label_format), que devolve o arquivo.
   - Pendência: a documentação pede assinar o tópico `shipments` nas notificações do ML; o Lunna não usa notificações e
     relê os envios ativos a cada 5 min.

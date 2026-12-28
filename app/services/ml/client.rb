@@ -21,8 +21,14 @@ module Ml
     class PromoWritesBlocked < Error; end
     # Emissão de DC-e desligada neste ambiente (LUNNA_ML_DCE_WRITES=off): nada é enviado ao Mercado Livre.
     class DceWritesBlocked < Error; end
+    # Geração de etiquetas desligada neste ambiente (LUNNA_ML_LABEL_WRITES=off): nada é pedido ao Mercado Livre.
+    class LabelWritesBlocked < Error; end
 
     PROMO_WRITES_BLOCKED_MESSAGE = "simulado: este ambiente não grava promoções no Mercado Livre (LUNNA_ML_PROMO_WRITES=off)"
+
+    def self.label_writes_blocked?
+      ENV["LUNNA_ML_LABEL_WRITES"].to_s.strip.downcase == "off"
+    end
 
     def self.dce_writes_blocked?
       ENV["LUNNA_ML_DCE_WRITES"].to_s.strip.downcase == "off"
@@ -375,6 +381,21 @@ module Ml
       path = "/mlb/order/#{Integer(order_id)}/dce/info/#{ERB::Util.url_encode(key)}"
       response = connection.get(path, { doctype: doctype })
       raise_for(response, path) unless success?(response)
+
+      [ response.body, response.headers["content-type"] ]
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: path, body: e.message)
+    end
+
+    # Etiquetas de envio (28/12/2026): GET /shipment_labels, até 50 envios por chamada, num arquivo só (PDF; "zpl2" vem
+    # num .zip para impressora Zebra). Não cria documento fiscal, mas muda o envio no ML (ready_to_print → printed): por
+    # isso uma tentativa só e o bloqueio LUNNA_ML_LABEL_WRITES=off. => [corpo, content-type]
+    def shipment_labels(shipping_ids, response_type: "pdf")
+      path = "/shipment_labels"
+      raise LabelWritesBlocked.new(status: nil, path: path, body: "simulado: este ambiente não gera etiquetas (LUNNA_ML_LABEL_WRITES=off)") if self.class.label_writes_blocked?
+
+      response = connection.get(path, { shipment_ids: Array(shipping_ids).map { |id| Integer(id) }.join(","), response_type: response_type })
+      raise_for(response, path, size: 2000) unless success?(response)
 
       [ response.body, response.headers["content-type"] ]
     rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e

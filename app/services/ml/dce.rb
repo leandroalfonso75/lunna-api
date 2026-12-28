@@ -27,6 +27,7 @@ module Ml
       "logistic" => "esta logística não usa DC-e",
       "open" => "ainda não é o dia de postar (Em aberto)",
       "invoiced" => "DC-e já emitida",
+      "preparing" => "DC-e já emitida",
       "shipped" => "já enviada",
       "cancelled" => "venda cancelada",
       "active" => "DC-e já emitida ou em emissão pelo Lunna",

@@ -35,12 +35,18 @@ RSpec.describe "Vendas: abas por situação e DC-e", type: :request do
     sale(10) # sem envio do ML, paga
     sale(11, tags: [ "delivered" ]) # sem envio do ML, entregue
     sale(12, status: "payment_required")
+    sale(13, shipment: ship("ready_to_ship", "printed"))
   end
 
-  it "classifica cada venda na aba da situação de agora (Full fica em Faturado até o ML despachar)" do
-    expect(stages).to eq(1 => "open", 2 => "approved", 3 => "approved", 4 => "invoiced", 5 => "invoiced",
-      6 => "shipped", 7 => "shipped", 8 => "cancelled", 9 => "cancelled", 10 => "open", 11 => "shipped", 12 => nil)
-    expect(json["counts"]["stage"]).to eq("all" => 12, "open" => 2, "approved" => 2, "invoiced" => 2, "shipped" => 3, "cancelled" => 2)
+  it "classifica cada venda na aba da situação de agora (Full fica em Preparando envio até o ML despachar)" do
+    expect(stages).to eq(1 => "open", 2 => "approved", 3 => "approved", 4 => "invoiced", 5 => "preparing",
+      6 => "shipped", 7 => "shipped", 8 => "cancelled", 9 => "cancelled", 10 => "open", 11 => "shipped", 12 => nil, 13 => "preparing")
+    expect(json["counts"]["stage"]).to eq("all" => 13, "open" => 2, "approved" => 2, "invoiced" => 1, "preparing" => 2,
+                                          "shipped" => 3, "cancelled" => 2)
+    rows = json["sales"].index_by { |r| r["order_id"] }
+    expect(rows[4]["stage"]).to include("label" => "Faturado/Declarado", "label_state" => "ready")
+    expect(rows[13]["stage"]).to include("label" => "Preparando envio", "label_state" => "reprint")
+    expect(rows[5]["stage"]["label_state"]).to be_nil # Full
   end
 
   it "filtra pela aba e marca a venda liberada que passou do prazo de postagem como atrasada, com o documento da conta" do

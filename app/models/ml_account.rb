@@ -63,6 +63,8 @@ class MlAccount < ApplicationRecord
   # perfil no ML (Ml::Sync::Profile); sem leitura ainda, vale NF-e.
   def content_declaration? = doc_type == "CPF"
   def fiscal_document = content_declaration? ? "dce" : "nfe"
+  # Formato das etiquetas de envio da conta (pdf ou zpl), o último escolhido em Vendas › Gerar etiquetas.
+  def label_format = (self[:settings] || {})["label_format"].presence || "pdf"
 
   # Configurações por conta (15/12/2026): impostos, margens, custo de Ads (Anúncios), limite de Ads e as regras de
   # Promoções. Guardadas em `settings`; o que faltar vem da empresa (padrão).

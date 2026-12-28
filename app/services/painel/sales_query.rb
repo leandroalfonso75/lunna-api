@@ -52,23 +52,25 @@ module Painel
     #   open      Em aberto: paga, envio ainda não liberado pelo ML (pending/handling, inclui "buffered"): não sai hoje
     #   approved  Aprovado: liberada para postar (ready_to_ship + invoice_pending): falta a NF-e (conta CNPJ) ou a DC-e
     #             (conta CPF); passada a data limite de postagem, "Atrasada"
-    #   invoiced  Faturado/Preparando envio: documento emitido (ready_to_print, printed...) até a postagem; Full fica aqui
-    #             até o ML despachar (quem prepara é o ML)
-    #   shipped   Enviado: postada (shipped, delivered; não entregue e devolvida também, com aviso)
+    #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print)
+    #   preparing Preparando envio: etiqueta gerada, ainda não postada (printed, in_packing_list, packed, in_hub...);
+    #             Full fica aqui até o ML despachar (o vendedor não gera etiqueta) — divisão pedida pelo dono em 28/12/2026
+    #   shipped   Enviado: "A caminho" no ML (shipped); entregue também (selo Entregue), não entregue e devolvida com aviso
     #   cancelled Canceladas: pedido cancelado/inválido ou envio cancelado
     # Sem envio do ML (a combinar, retirada): paga fica em aberto; com a tag "delivered", enviada.
-    STAGES = %w[open approved invoiced shipped cancelled].freeze
-    STAGE_LABELS = { "open" => "Em aberto", "approved" => "Aprovado", "invoiced" => "Faturado/Preparando envio",
-                     "shipped" => "Enviado", "cancelled" => "Cancelada" }.freeze
+    STAGES = %w[open approved invoiced preparing shipped cancelled].freeze
+    STAGE_LABELS = { "open" => "Em aberto", "approved" => "Aprovado", "invoiced" => "Faturado/Declarado",
+                     "preparing" => "Preparando envio", "shipped" => "Enviado", "cancelled" => "Cancelada" }.freeze
     PAID_STATUSES = %w[paid partially_refunded].freeze
     STAGE_SQL = <<~SQL.squish.freeze
       CASE
         WHEN ml_orders.status IN ('cancelled','invalid') OR ml_orders.shipment->>'status' = 'cancelled' THEN 'cancelled'
         WHEN ml_orders.shipment->>'status' IN ('shipped','delivered','not_delivered','returned') THEN 'shipped'
         WHEN ml_orders.shipment->>'logistic_type' = 'fulfillment'
-          AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'invoiced'
+          AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'preparing'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'invoice_pending' THEN 'approved'
-        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'invoiced'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'ready_to_print' THEN 'invoiced'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'preparing'
         WHEN ml_orders.status IN ('paid','partially_refunded') AND ml_orders.shipment->>'status' IN ('pending','handling') THEN 'open'
         WHEN (ml_orders.shipping_id IS NULL OR ml_orders.shipment->>'status' IN ('to_be_agreed','unavailable'))
           AND ml_orders.payload->'tags' @> '["delivered"]' THEN 'shipped'
@@ -356,6 +358,8 @@ module Painel
         dce_ready: document == "dce" && block.nil?, dce_block: document == "dce" ? block : nil,
         dce_deadline: document == "dce" && %w[open approved].include?(key) ? Ml::Dce.deadline(order, shipment) : nil,
         dce: emission&.summary,
+        # etiqueta: "ready" (gerar, Faturado/Declarado), "reprint" (já gerada, ainda no ML como printed) ou nil
+        label_state: Ml::ShippingLabels.state(shipment),
         ml_url: "https://www.mercadolivre.com.br/vendas/#{order.pack_id || order.order_id}/detalhe"
       }
     end

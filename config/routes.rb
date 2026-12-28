@@ -246,6 +246,8 @@ Rails.application.routes.draw do
     post "promotions/items/:item_id/no_promo_apply", to: "promotions#no_promo_apply"
     post "sales/erp_invoices/preview", to: "erp_invoices#preview"
     post "sales/erp_invoices", to: "erp_invoices#create"
+    post "sales/shipping_labels/preview", to: "shipping_labels#preview"
+    post "sales/shipping_labels", to: "shipping_labels#create"
     get "sales/content_declarations", to: "content_declarations#index"
     post "sales/content_declarations", to: "content_declarations#create"
     get "sales/content_declarations/:id/file", to: "content_declarations#file", as: :content_declaration_file
