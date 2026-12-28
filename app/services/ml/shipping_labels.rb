@@ -30,6 +30,7 @@ module Ml
       when "ready_to_ship"
         shipment["substatus"] == "invoice_pending" ? "falta emitir a NF-e ou a DC-e (Aprovado)" : "etiqueta já usada: o envio já está em preparo no ML"
       when "cancelled" then "envio cancelado"
+      when "delivered" then "já entregue"
       else "já enviada"
       end
     end

@@ -17,7 +17,7 @@ Todas as vendas (pedidos) do Mercado Livre dos últimos **3 meses**, com tudo o 
   01/11/2026.
 - **Gráfico:** faturamento por dia, com vendas e lucro no balão.
 - **Abas por situação** (desde 28/12/2026, como em Pedidos de Venda do Olist): Todos, Em aberto, Aprovado,
-  Faturado/Declarado, Preparando envio, Enviado e Canceladas, com contagens. Regra em "Abas por situação e DC-e (28/12/2026)".
+  Faturado/Declarado, Preparando envio, Enviado, Entregue e Canceladas, com contagens. Regra em "Abas por situação e DC-e (28/12/2026)".
   Saíram o filtro "Venda: Todas/Pagas/Canceladas" e as guias antigas de envio (a API ainda aceita `status` e `shipping`).
 - **Filtros:** logística (Full, Flex, Coleta, Agência, outras), com contagens, e **busca** por nº da venda, produto, SKU,
   anúncio, comprador ou rastreio.
@@ -190,10 +190,11 @@ Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, em
   - **Preparando envio** (`preparing`): etiqueta gerada, ainda não postada (`printed`, `in_packing_list`, `packed`,
     `in_hub`...). **Full** fica aqui até o ML despachar (o vendedor não gera etiqueta), nunca em Em aberto/Aprovado.
     A aba Faturado/Preparando envio foi dividida nessas duas no mesmo dia, a pedido do dono.
-  - **Enviado** (`shipped`): "A caminho" no ML (`shipped`); entregue também (selo Entregue), não entregue e devolvida
-    com aviso.
+  - **Enviado** (`shipped`): "A caminho" no ML (`shipped`); não entregue e devolvida também, com aviso.
+  - **Entregue** (`delivered`): entregue ao comprador (`delivered`). Aba pedida pelo dono no mesmo dia, entre Enviado e
+    Canceladas.
   - **Canceladas** (`cancelled`): pedido cancelado/inválido ou envio cancelado.
-  - Sem envio do ML (a combinar, retirada): paga fica Em aberto; com a tag `delivered`, Enviado. Aguardando pagamento só
+  - Sem envio do ML (a combinar, retirada): paga fica Em aberto; com a tag `delivered`, Entregue. Aguardando pagamento só
     aparece em Todos. Período sem hoje: as abas mostram a situação de agora das vendas do período (atrasadas aparecem).
   - Carrinho: um envio só, então as vendas do carrinho ficam na mesma aba.
 - **Atualização:** envio que ainda não saiu (`pending`, `handling`, `ready_to_ship`) de venda dos últimos 20 dias é relido

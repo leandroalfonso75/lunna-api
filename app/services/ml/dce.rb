@@ -29,6 +29,7 @@ module Ml
       "invoiced" => "DC-e já emitida",
       "preparing" => "DC-e já emitida",
       "shipped" => "já enviada",
+      "delivered" => "já entregue",
       "cancelled" => "venda cancelada",
       "active" => "DC-e já emitida ou em emissão pelo Lunna",
       nil => "sem situação de envio do ML"

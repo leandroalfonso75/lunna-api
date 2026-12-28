@@ -55,17 +55,20 @@ module Painel
     #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print)
     #   preparing Preparando envio: etiqueta gerada, ainda não postada (printed, in_packing_list, packed, in_hub...);
     #             Full fica aqui até o ML despachar (o vendedor não gera etiqueta) — divisão pedida pelo dono em 28/12/2026
-    #   shipped   Enviado: "A caminho" no ML (shipped); entregue também (selo Entregue), não entregue e devolvida com aviso
+    #   shipped   Enviado: "A caminho" no ML (shipped); não entregue e devolvida também, com aviso
+    #   delivered Entregue: entregue ao comprador (delivered) — aba pedida pelo dono em 28/12/2026
     #   cancelled Canceladas: pedido cancelado/inválido ou envio cancelado
-    # Sem envio do ML (a combinar, retirada): paga fica em aberto; com a tag "delivered", enviada.
-    STAGES = %w[open approved invoiced preparing shipped cancelled].freeze
+    # Sem envio do ML (a combinar, retirada): paga fica em aberto; com a tag "delivered", entregue.
+    STAGES = %w[open approved invoiced preparing shipped delivered cancelled].freeze
     STAGE_LABELS = { "open" => "Em aberto", "approved" => "Aprovado", "invoiced" => "Faturado/Declarado",
-                     "preparing" => "Preparando envio", "shipped" => "Enviado", "cancelled" => "Cancelada" }.freeze
+                     "preparing" => "Preparando envio", "shipped" => "Enviado", "delivered" => "Entregue",
+                     "cancelled" => "Cancelada" }.freeze
     PAID_STATUSES = %w[paid partially_refunded].freeze
     STAGE_SQL = <<~SQL.squish.freeze
       CASE
         WHEN ml_orders.status IN ('cancelled','invalid') OR ml_orders.shipment->>'status' = 'cancelled' THEN 'cancelled'
-        WHEN ml_orders.shipment->>'status' IN ('shipped','delivered','not_delivered','returned') THEN 'shipped'
+        WHEN ml_orders.shipment->>'status' = 'delivered' THEN 'delivered'
+        WHEN ml_orders.shipment->>'status' IN ('shipped','not_delivered','returned') THEN 'shipped'
         WHEN ml_orders.shipment->>'logistic_type' = 'fulfillment'
           AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'preparing'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'invoice_pending' THEN 'approved'
@@ -73,7 +76,7 @@ module Painel
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'preparing'
         WHEN ml_orders.status IN ('paid','partially_refunded') AND ml_orders.shipment->>'status' IN ('pending','handling') THEN 'open'
         WHEN (ml_orders.shipping_id IS NULL OR ml_orders.shipment->>'status' IN ('to_be_agreed','unavailable'))
-          AND ml_orders.payload->'tags' @> '["delivered"]' THEN 'shipped'
+          AND ml_orders.payload->'tags' @> '["delivered"]' THEN 'delivered'
         WHEN (ml_orders.shipping_id IS NULL OR ml_orders.shipment->>'status' IN ('to_be_agreed','unavailable'))
           AND ml_orders.status IN ('paid','partially_refunded') THEN 'open'
       END
