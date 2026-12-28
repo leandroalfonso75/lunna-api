@@ -51,6 +51,8 @@ module Permissions
     "radar_searches" => %w[radar],
     "sales" => %w[vendas],
     "erp_invoices" => %w[vendas],
+    "content_declarations" => %w[vendas],
+    "shipping_labels" => %w[vendas],
     "price_calculator" => %w[calculadora],
     "stock_syncs" => %w[estoque anuncios],
     "stock" => %w[estoque],

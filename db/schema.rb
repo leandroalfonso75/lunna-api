@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -460,6 +460,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_030000) do
     t.boolean "stock_sync_enabled", default: false, null: false
     t.boolean "stock_sync_erp", default: false, null: false
     t.boolean "stock_sync_reactivate", default: false, null: false
+    t.string "doc_type"
     t.index ["company_id"], name: "index_ml_accounts_on_company_id"
     t.index ["connected_by_user_id"], name: "index_ml_accounts_on_connected_by_user_id"
     t.index ["seller_id"], name: "index_ml_accounts_on_seller_id", unique: true
@@ -763,6 +764,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_030000) do
     t.datetime "updated_at", null: false
     t.index ["company_id", "sku"], name: "index_ml_costs_on_company_id_and_sku", unique: true
     t.index ["company_id"], name: "index_ml_costs_on_company_id"
+  end
+
+  create_table "ml_dce_emissions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "company_id", null: false
+    t.uuid "ml_account_id", null: false
+    t.uuid "user_id"
+    t.bigint "order_id", null: false
+    t.bigint "shipping_id", null: false
+    t.bigint "pack_id"
+    t.jsonb "order_ids", default: [], null: false
+    t.string "status", default: "processando", null: false
+    t.string "coverage_id"
+    t.string "ml_status"
+    t.string "dce_key"
+    t.jsonb "documents", default: [], null: false
+    t.text "error"
+    t.integer "checks", default: 0, null: false
+    t.datetime "requested_at"
+    t.datetime "emitted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_ml_dce_emissions_on_company_id"
+    t.index ["ml_account_id", "shipping_id"], name: "index_ml_dce_emissions_one_active_per_shipment", unique: true, where: "((status)::text = ANY ((ARRAY['processando'::character varying, 'emitida'::character varying])::text[]))"
+    t.index ["ml_account_id"], name: "index_ml_dce_emissions_on_ml_account_id"
+    t.index ["order_ids"], name: "index_ml_dce_emissions_on_order_ids", using: :gin
+    t.index ["user_id"], name: "index_ml_dce_emissions_on_user_id"
   end
 
   create_table "ml_full_inbounds", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1875,6 +1902,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_030000) do
   add_foreign_key "ml_claim_replies", "users", on_delete: :nullify
   add_foreign_key "ml_claims", "ml_accounts", on_delete: :cascade
   add_foreign_key "ml_costs", "companies", on_delete: :cascade
+  add_foreign_key "ml_dce_emissions", "companies"
+  add_foreign_key "ml_dce_emissions", "ml_accounts"
+  add_foreign_key "ml_dce_emissions", "users"
   add_foreign_key "ml_full_inbounds", "ml_accounts", on_delete: :cascade
   add_foreign_key "ml_full_inbounds", "users", on_delete: :nullify
   add_foreign_key "ml_full_replenishments", "ml_accounts", on_delete: :cascade

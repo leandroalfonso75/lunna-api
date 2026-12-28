@@ -48,6 +48,41 @@ module Painel
       "problem" => %w[not_delivered cancelled returned]
     }.freeze
 
+    # Abas por situação, como em Pedidos de Venda do Olist (28/12/2026, pedido do dono). A situação é a de agora no ML:
+    #   open      Em aberto: paga, envio ainda não liberado pelo ML (pending/handling, inclui "buffered"): não sai hoje
+    #   approved  Aprovado: liberada para postar (ready_to_ship + invoice_pending): falta a NF-e (conta CNPJ) ou a DC-e
+    #             (conta CPF); passada a data limite de postagem, "Atrasada"
+    #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print)
+    #   preparing Preparando envio: etiqueta gerada, ainda não postada (printed, in_packing_list, packed, in_hub...);
+    #             Full fica aqui até o ML despachar (o vendedor não gera etiqueta) — divisão pedida pelo dono em 28/12/2026
+    #   shipped   Enviado: "A caminho" no ML (shipped); não entregue e devolvida também, com aviso
+    #   delivered Entregue: entregue ao comprador (delivered) — aba pedida pelo dono em 28/12/2026
+    #   cancelled Canceladas: pedido cancelado/inválido ou envio cancelado
+    # Sem envio do ML (a combinar, retirada): paga fica em aberto; com a tag "delivered", entregue.
+    STAGES = %w[open approved invoiced preparing shipped delivered cancelled].freeze
+    STAGE_LABELS = { "open" => "Em aberto", "approved" => "Aprovado", "invoiced" => "Faturado/Declarado",
+                     "preparing" => "Preparando envio", "shipped" => "Enviado", "delivered" => "Entregue",
+                     "cancelled" => "Cancelada" }.freeze
+    PAID_STATUSES = %w[paid partially_refunded].freeze
+    STAGE_SQL = <<~SQL.squish.freeze
+      CASE
+        WHEN ml_orders.status IN ('cancelled','invalid') OR ml_orders.shipment->>'status' = 'cancelled' THEN 'cancelled'
+        WHEN ml_orders.shipment->>'status' = 'delivered' THEN 'delivered'
+        WHEN ml_orders.shipment->>'status' IN ('shipped','not_delivered','returned') THEN 'shipped'
+        WHEN ml_orders.shipment->>'logistic_type' = 'fulfillment'
+          AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'preparing'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'invoice_pending' THEN 'approved'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'ready_to_print' THEN 'invoiced'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'preparing'
+        WHEN ml_orders.status IN ('paid','partially_refunded') AND ml_orders.shipment->>'status' IN ('pending','handling') THEN 'open'
+        WHEN (ml_orders.shipping_id IS NULL OR ml_orders.shipment->>'status' IN ('to_be_agreed','unavailable'))
+          AND ml_orders.payload->'tags' @> '["delivered"]' THEN 'delivered'
+        WHEN (ml_orders.shipping_id IS NULL OR ml_orders.shipment->>'status' IN ('to_be_agreed','unavailable'))
+          AND ml_orders.status IN ('paid','partially_refunded') THEN 'open'
+      END
+    SQL
+    STAGE_SELECT = Arel.sql("(#{STAGE_SQL}) AS stage")
+
     LOGISTIC_GROUPS = {
       "full" => %w[fulfillment], "flex" => %w[self_service], "coleta" => %w[cross_docking],
       "agencia" => %w[xd_drop_off drop_off]
@@ -83,7 +118,7 @@ module Painel
       base = @account.ml_orders.where(date_created: from..to)
       scope = apply_filters(base)
 
-      rows = build_rows(scope.select(*LIST_COLUMNS, CANCEL_DETAIL).to_a)
+      rows = build_rows(scope.select(*LIST_COLUMNS, CANCEL_DETAIL, STAGE_SELECT).to_a)
       sorted = sort(rows)
       page, per = paging
       slice = sorted.slice((page - 1) * per, per) || []
@@ -107,7 +142,7 @@ module Painel
     def period_rows(from = nil, to = nil)
       @window_override = [ from, to ] if from && to
       from, to = window
-      rows = build_rows(apply_filters(@account.ml_orders.where(date_created: from..to)).select(*LIST_COLUMNS, CANCEL_DETAIL).to_a)
+      rows = build_rows(apply_filters(@account.ml_orders.where(date_created: from..to)).select(*LIST_COLUMNS, CANCEL_DETAIL, STAGE_SELECT).to_a)
       { from: from, to: to, rows: rows, summary: summary(rows, filtered: filtered?), daily: daily(rows, from, to) }
     ensure
       @window_override = nil
@@ -147,6 +182,15 @@ module Painel
       @coupons = coupons(orders)
       # nota fiscal emitida no ERP a partir da venda (17/12/2026)
       @erp_invoices = Olist::SaleInvoice.summaries(@company, orders.map(&:order_id))
+      # documento de cada conta para a venda seguir viagem: NF-e (CNPJ) ou DC-e (CPF)
+      @fiscal_documents = accounts_of_scope.to_h { |acc| [ acc.id, acc.fiscal_document ] }
+      @accounts_by_id = accounts_of_scope.index_by(&:id)
+      # DC-e emitida pelo Lunna, por envio (a mais recente; a em andamento ou emitida bloqueia nova emissão)
+      @dce = MlDceEmission.where(ml_account_id: @accounts_by_id.keys, shipping_id: orders.filter_map(&:shipping_id).uniq)
+        .order(:created_at).index_by(&:shipping_id)
+      @stages = orders.reject { |o| o.has_attribute?(:stage) }.then do |missing|
+        missing.empty? ? {} : MlOrder.where(order_id: missing.map(&:order_id)).pluck(:order_id, Arel.sql(STAGE_SQL)).to_h
+      end
 
       orders.map do |order|
         row(order, items[order.order_id] || [], olist, manual, thumbs, groups[order.shipping_id], ads, billed[order.shipping_id])
@@ -292,10 +336,41 @@ module Painel
         items: items, units: items.sum { |i| i[:quantity].to_i },
         total_amount: order.total_amount&.to_f, paid_amount: order.paid_amount&.to_f,
         shipping: shipping(order, shipment, share, group, order.order_id),
+        stage: stage_info(order, shipment),
         issue: SaleIssues.for(order),
         erp_invoice: @erp_invoices&.dig(order.order_id),
         economics: economics(order, lines, shipment, olist, manual, share, ads)
       }
+    end
+
+    # Situação da venda (aba) e o que falta para ela andar. late: liberada para postar e passada a data limite.
+    # Conta CPF (DC-e): dce_ready = apta a emitir agora (Ml::Dce.block_reason, a mesma regra do servidor),
+    # dce_deadline = prazo do ML (3 dias da liberação do envio; sem DC-e, cancela) em Em aberto e Aprovado, dce = a emissão.
+    def stage_info(order, shipment)
+      key = order.has_attribute?(:stage) ? order[:stage] : @stages[order.order_id]
+      document = @fiscal_documents.fetch(order.ml_account_id, "nfe")
+      deadline = shipment&.dig("post_deadline")
+      late = key == "approved" && deadline.present? && parse_time(deadline)&.past?
+      release = shipment&.dig("release_date").to_s[0, 10].presence
+      emission = order.shipping_id && @dce[order.shipping_id]
+      active = emission && MlDceEmission::STATUSES.first(2).include?(emission.status)
+      block = Ml::Dce.block_reason(@accounts_by_id[order.ml_account_id], key, shipment, active)
+      {
+        key: key, label: key ? STAGE_LABELS[key] : nil, document: document, late: late || false,
+        post_deadline: deadline, release_date: release,
+        dce_ready: document == "dce" && block.nil?, dce_block: document == "dce" ? block : nil,
+        dce_deadline: document == "dce" && %w[open approved].include?(key) ? Ml::Dce.deadline(order, shipment) : nil,
+        dce: emission&.summary,
+        # etiqueta: "ready" (gerar, Faturado/Declarado), "reprint" (já gerada, ainda no ML como printed) ou nil
+        label_state: Ml::ShippingLabels.state(shipment),
+        ml_url: "https://www.mercadolivre.com.br/vendas/#{order.pack_id || order.order_id}/detalhe"
+      }
+    end
+
+    def parse_time(value)
+      Time.zone.parse(value.to_s)
+    rescue ArgumentError
+      nil
     end
 
     # Coluna "Cliente": nome, documento (CPF/CNPJ) e cidade/UF (do faturamento, que traz a sigla da UF; sem ele, do envio).
@@ -433,10 +508,11 @@ module Painel
 
     # --- filtros ---
 
-    def filtered? = %i[status shipping logistic q].any? { |key| @params[key].to_s.strip.present? }
+    def filtered? = %i[status stage shipping logistic q].any? { |key| @params[key].to_s.strip.present? }
 
     def apply_filters(scope)
       scope = scope.where(status: status_filter) if status_filter
+      scope = scope.where("(#{STAGE_SQL}) = ?", @params[:stage].to_s) if STAGES.include?(@params[:stage].to_s)
 
       if (statuses = SHIPPING_GROUPS[@params[:shipping].to_s])
         scope = scope.where("shipment->>'status' IN (?)", statuses)
@@ -654,7 +730,9 @@ module Painel
     # contagens para as abas/filtros, sobre o período inteiro (ignora os filtros)
     def counts(base)
       shipments = base.group(Arel.sql("COALESCE(shipment->>'status', 'none')")).count
+      stages = base.group(Arel.sql(STAGE_SQL)).count
       {
+        stage: STAGES.to_h { |key| [ key, stages[key].to_i ] }.merge("all" => stages.values.sum),
         status: base.group(:status).count,
         shipping: SHIPPING_GROUPS.transform_values { |list| list.sum { |s| shipments[s].to_i } }
           .merge("none" => base.where(shipping_id: nil).count),
@@ -670,7 +748,8 @@ module Painel
 
     def sync_info
       {
-        pending_shipments: Ml::Sync::Shipments.pending(@account, since: window.first).count,
+        # só os envios nunca lidos (o lucro deles ainda não tem o frete); os relidos a cada rodada não contam
+        pending_shipments: Ml::Sync::Shipments.pending(@account, since: window.first).where(shipment: nil).count,
         last_order_sync_at: @account.ml_orders.maximum(:synced_at)
       }
     end

@@ -2,6 +2,7 @@
 # Livre, o mesmo de perfil.mercadolivre.com.br/<APELIDO>. Quando o vendedor muda o apelido no ML, a próxima rodada de
 # sincronização (a cada poucos minutos, e no "Atualizar agora") lê GET /users/me e atualiza a conta. O identificador da
 # conta continua sendo o seller_id (o id do usuário no ML), que não muda.
+# Desde 28/12/2026 guarda também o tipo de documento do vendedor (CPF ou CNPJ): conta CPF manda a venda com DC-e.
 module Ml
   module Sync
     module Profile
@@ -11,6 +12,9 @@ module Ml
       def call(client, account)
         me = client.me
         return nil unless me.is_a?(Hash) && me["id"].to_i == account.seller_id.to_i
+
+        doc_type = me.dig("identification", "type").to_s.upcase.presence
+        account.update_columns(doc_type: doc_type) if doc_type && doc_type != account.doc_type
 
         nickname = me["nickname"].to_s.strip
         return nil if nickname.blank? || nickname == account.nickname
