@@ -81,4 +81,35 @@ RSpec.describe Ml::Sync::SaleFeeRebates do
     expect(pauses).to eq([ 60 ])
     expect(res.notes).to be_empty
   end
+  it "renova o cliente antes de cada lote (renew) e usa o token novo" do
+    order(1, created: 1.day.ago)
+    order(2, created: 2.days.ago)
+    stub_const("#{described_class}::BATCH", 1)
+    tokens = []
+    stub_request(:get, url).to_return { |req|
+      tokens << req.headers["Authorization"]
+      id = req.uri.query_values["order_ids"].to_i
+      { status: 200, body: { results: [ result(id, gross: 10, net: 8, rebate: 2) ] }.to_json }
+    }
+    fresh = %w[novo1 novo2].map { |t| Ml::Client.new(access_token: t, sleeper: ->(_) { }) }
+
+    res = described_class.call(client, account, batches: 5, sleeper: ->(_) { }, renew: -> { fresh.shift })
+
+    expect(res.count).to eq(2)
+    expect(tokens).to eq([ "Bearer novo1", "Bearer novo2" ])
+  end
+
+  it "token recusado (401) volta marcado como unauthorized, com o que já foi lido gravado" do
+    order(1, created: 1.day.ago)
+    order(2, created: 2.days.ago)
+    stub_const("#{described_class}::BATCH", 1)
+    ok = { status: 200, body: { results: [ result(1, gross: 10, net: 8, rebate: 2) ] }.to_json }
+    stub_request(:get, url).to_return(ok, { status: 401, body: { message: "invalid access token" }.to_json })
+
+    res = described_class.call(client, account, batches: 5, sleeper: ->(_) { })
+
+    expect(res.count).to eq(1)
+    expect(res.unauthorized).to be(true)
+    expect(res.notes.first).to include("401")
+  end
 end
