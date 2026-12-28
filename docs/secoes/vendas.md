@@ -260,3 +260,11 @@ autorizar e passa o pedido para "Enviado".
   (NF 3411, venda 2000020355889936, 22/12; a venda 2000020355895492 ficou sem nota) e carrinho 2000016781723903
   (NF 3412, venda 2000020354816042, 22/12; as vendas 2000020354807270 e 2000020354814126 ficaram sem nota).
 - A DC-e segue a mesma ideia: uma por envio (ver acima); a janela avisa que as vendas do carrinho vão juntas.
+
+## Seleção de vendas na barra de ações (28/12/2026)
+
+A venda pode ser marcada se servir para pelo menos uma ação da barra (Emitir nota fiscal no ERP, Emitir DC-e, Gerar
+etiquetas); cada botão é que libera ou não conforme as marcadas, com o motivo (`lunna-web/app/lib/salesSelection.ts`).
+Antes, a venda com nota emitida no ERP não podia ser marcada (regra de quando só havia a nota): em 28/12/2026 a venda
+2000020450122648 da MANUORTIZ, com DC-e e depois nota no ERP, ficou sem poder Gerar etiquetas. A nota no ERP fica
+desativada só quando todas as marcadas já têm nota; senão avisa quais ficam de fora.
