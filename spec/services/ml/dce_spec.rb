@@ -27,6 +27,14 @@ RSpec.describe Ml::Dce do
                     shipment: { "status" => "ready_to_ship", "substatus" => "invoice_pending" }, shipment_synced_at: Time.current)
   end
 
+  it "confirmada a DC-e, relê o envio já (sem esperar a rodada), de novo a cada 5 s enquanto o ML gera o CT-e" do
+    stub_request(:get, info_url).to_return(none, { status: 200, body: covered })
+    stub_request(:post, emit_url).to_return(status: 200, body: { id: "c1" }.to_json)
+
+    expect { described_class.process!(emission) }.to have_enqueued_job(Ml::ShipmentRefreshJob)
+      .with(account.id, [ 48923955877 ], wait_while: %w[invoice_pending waiting_for_carrier_authorization])
+  end
+
   it "confere no ML, emite uma vez, guarda a cobertura e, confirmada, os documentos; pede a releitura do envio" do
     stub_request(:get, info_url).to_return(none, { status: 200, body: covered })
     post = stub_request(:post, emit_url).to_return(status: 200, body: { id: "94e95c5f-aaaa" }.to_json)
@@ -114,7 +122,7 @@ RSpec.describe Ml::Dce do
     expect(emission.reload).to have_attributes(status: "erro", error: include("LUNNA_ML_DCE_WRITES=off"))
   end
 
-  it "o job consulta de novo a cada 20 s enquanto o ML não confirma" do
+  it "o job consulta de novo a cada 5 s enquanto o ML não confirma" do
     stub_request(:get, info_url).to_return(none, { status: 200, body: { status: "pending" }.to_json })
     stub_request(:post, emit_url).to_return(status: 200, body: { id: "c1" }.to_json)
 

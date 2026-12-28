@@ -18,8 +18,8 @@ module Ml
     LOGISTICS = %w[drop_off xd_drop_off cross_docking].freeze
     DEADLINE = 3.days
     MAX_CARTS = 50
-    POLL_EVERY = 20.seconds
-    MAX_CHECKS = 30 # ~10 minutos esperando o ML confirmar
+    POLL_EVERY = 5.seconds # o ML confirma a DC-e em ~10 s (medido em 28/12/2026); antes 20 s
+    MAX_CHECKS = 120 # ~10 minutos esperando o ML confirmar
     COVERED = %w[COVERED completed].freeze
 
     REASONS = {
@@ -160,7 +160,9 @@ module Ml
       emission.update!(status: "emitida", ml_status: info["status"], dce_key: dce["dce_key"], error: nil,
                        documents: Array(info["documents"]).map { |d| d.slice("dce_key", "document_type", "status", "files") },
                        emitted_at: Time.current)
-      Ml::Sync::Shipments.refresh_soon!(emission.order_ids) # a venda vai para Faturado/Preparando envio
+      Ml::Sync::Shipments.refresh_soon!(emission.order_ids) # a venda vai para Faturado/Declarado
+      # relê o envio já, e de novo a cada 5 s enquanto o ML gera o CT-e (invoice_pending → ready_to_print)
+      Ml::ShipmentRefreshJob.perform_later(emission.ml_account_id, [ emission.shipping_id ], wait_while: %w[invoice_pending waiting_for_carrier_authorization])
       emission
     end
 

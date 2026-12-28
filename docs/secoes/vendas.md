@@ -268,3 +268,17 @@ etiquetas); cada botão é que libera ou não conforme as marcadas, com o motivo
 Antes, a venda com nota emitida no ERP não podia ser marcada (regra de quando só havia a nota): em 28/12/2026 a venda
 2000020450122648 da MANUORTIZ, com DC-e e depois nota no ERP, ficou sem poder Gerar etiquetas. A nota no ERP fica
 desativada só quando todas as marcadas já têm nota; senão avisa quais ficam de fora.
+
+## Tempo para a venda mudar de aba depois da DC-e (28/12/2026)
+
+Medido na primeira DC-e (venda 2000020414357586): POST às 13:33:50; o ML passou o envio para
+`waiting_for_carrier_authorization` às 13:33:59 e para `ready_to_print` às 13:34:00 (~10 s do ML: DC-e e CT-e). O Lunna
+só via a DC-e na consulta de 20 s, relia o envio na rodada seguinte (até 5 min, worker de 1 thread) e a tela só se
+atualizava de 60 em 60 s. Desde então:
+- `Ml::DceEmissionJob` consulta o `/dce/info` a cada 5 s (até 10 min) e roda na frente da sincronização (prioridade -10).
+- Confirmada a DC-e, `Ml::ShipmentRefreshJob` relê o envio já e de novo a cada 5 s (até ~2 min) enquanto ele estiver em
+  `invoice_pending`/`waiting_for_carrier_authorization`; o mesmo depois de gerar etiquetas (até sair de `ready_to_print`)
+  e uma leitura na hora depois da nota no ERP.
+- DC-e confirmada com o envio ainda em `invoice_pending`: a venda já aparece em **Faturado/Declarado** com "Aguardando o
+  ML liberar a etiqueta" (`stage.waiting_ml`); Gerar etiquetas fica bloqueado até o ML liberar.
+- A janela da DC-e avisa a tela a cada emissão concluída e a lista se atualiza na hora, e de novo em 8 s e 20 s.

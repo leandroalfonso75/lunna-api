@@ -68,6 +68,15 @@ RSpec.describe "Vendas: abas por situação e DC-e", type: :request do
     expect(json["sync"]["pending_shipments"]).to eq(1)
   end
 
+  it "DC-e confirmada e o ML ainda gerando o CT-e: já em Faturado/Declarado, aguardando o ML liberar a etiqueta" do
+    MlDceEmission.create!(company: company, ml_account: account, order_id: 2, shipping_id: 1002, order_ids: [ 2 ], status: "emitida")
+    get "/api/sales", params: { account_id: account.id, stage: "invoiced" }, headers: auth_headers(editor)
+
+    row = json["sales"].find { |r| r["order_id"] == 2 }
+    expect(row["stage"]).to include("key" => "invoiced", "waiting_ml" => true, "label_state" => nil, "dce_ready" => false)
+    expect(json["sales"].find { |r| r["order_id"] == 4 }["stage"]).to include("waiting_ml" => false, "label_state" => "ready")
+  end
+
   it "conta CNPJ: a venda aprovada pede NF-e e não libera DC-e" do
     account.update!(doc_type: "CNPJ")
     get "/api/sales", params: { account_id: account.id, stage: "approved" }, headers: auth_headers(editor)

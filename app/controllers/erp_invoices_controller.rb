@@ -14,6 +14,9 @@ class ErpInvoicesController < ApplicationController
     results = service.emit(order_ids, mode: params[:mode], values: values, nature_id: params[:nature_id])
     # a venda muda de aba (Aprovado → Faturado) quando o ML recebe a nota: relê o envio na próxima rodada
     Ml::Sync::Shipments.refresh_soon!(order_ids)
+    MlOrder.where(order_id: order_ids).where.not(shipping_id: nil).pluck(:ml_account_id, :shipping_id).group_by(&:first).each do |account_id, rows|
+      Ml::ShipmentRefreshJob.perform_later(account_id, rows.map(&:last)) # lê já, sem esperar a rodada
+    end
     render json: { results: results }
   end
 

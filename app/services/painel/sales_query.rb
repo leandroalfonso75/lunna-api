@@ -52,7 +52,9 @@ module Painel
     #   open      Em aberto: paga, envio ainda não liberado pelo ML (pending/handling, inclui "buffered"): não sai hoje
     #   approved  Aprovado: liberada para postar (ready_to_ship + invoice_pending): falta a NF-e (conta CNPJ) ou a DC-e
     #             (conta CPF); passada a data limite de postagem, "Atrasada"
-    #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print)
+    #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print);
+    #             também a DC-e já confirmada pelo ML com o envio ainda em invoice_pending (o ML gerando o CT-e):
+    #             "aguardando o ML liberar a etiqueta" (waiting_ml), sem Gerar etiquetas até liberar
     #   preparing Preparando envio: etiqueta gerada, ainda não postada (printed, in_packing_list, packed, in_hub...);
     #             Full fica aqui até o ML despachar (o vendedor não gera etiqueta) — divisão pedida pelo dono em 28/12/2026
     #   shipped   Enviado: "A caminho" no ML (shipped); não entregue e devolvida também, com aviso
@@ -71,6 +73,10 @@ module Painel
         WHEN ml_orders.shipment->>'status' IN ('shipped','not_delivered','returned') THEN 'shipped'
         WHEN ml_orders.shipment->>'logistic_type' = 'fulfillment'
           AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'preparing'
+        WHEN ml_orders.shipment->>'status' = 'ready_to_ship'
+          AND ml_orders.shipment->>'substatus' IN ('invoice_pending','waiting_for_carrier_authorization')
+          AND EXISTS (SELECT 1 FROM ml_dce_emissions d WHERE d.ml_account_id = ml_orders.ml_account_id
+                      AND d.shipping_id = ml_orders.shipping_id AND d.status = 'emitida') THEN 'invoiced'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'invoice_pending' THEN 'approved'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'ready_to_print' THEN 'invoiced'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'preparing'
@@ -363,6 +369,8 @@ module Painel
         dce: emission&.summary,
         # etiqueta: "ready" (gerar, Faturado/Declarado), "reprint" (já gerada, ainda no ML como printed) ou nil
         label_state: Ml::ShippingLabels.state(shipment),
+        # DC-e confirmada, o ML ainda gerando o CT-e: em Faturado/Declarado, mas sem etiqueta até liberar
+        waiting_ml: key == "invoiced" && %w[invoice_pending waiting_for_carrier_authorization].include?(shipment&.dig("substatus")),
         ml_url: "https://www.mercadolivre.com.br/vendas/#{order.pack_id || order.order_id}/detalhe"
       }
     end
