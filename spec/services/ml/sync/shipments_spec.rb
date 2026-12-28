@@ -90,4 +90,33 @@ RSpec.describe Ml::Sync::Shipments do
     expect(result.count).to eq(0)
     expect(result.notes.first).to include("envio 930")
   end
+
+  it "envio que ainda não saiu de venda recente é relido a cada rodada; o pedido de reler entra na fila na frente" do
+    order(1, shipping_id: 960, shipment: { "status" => "ready_to_ship" }, synced: 10.minutes.ago)
+    order(2, shipping_id: 961, shipment: { "status" => "pending" }, synced: 1.minute.ago)
+    order(3, shipping_id: 962, shipment: { "status" => "ready_to_ship" }, synced: 10.minutes.ago, created: 40.days.ago)
+    order(4, shipping_id: 963, shipment: { "status" => "shipped" }, synced: 1.minute.ago)
+
+    expect(described_class.pending(account).pluck(:order_id)).to eq([ 1 ])
+
+    described_class.refresh_soon!([ 4 ])
+    expect(described_class.pending(account).pluck(:order_id)).to eq([ 4, 1 ])
+  end
+
+  it "envio que ainda não saiu guarda o dia em que o ML libera o envio e o prazo de postagem" do
+    order(1, shipping_id: 970)
+    stub_request(:get, "https://api.mercadolibre.com/shipments/970").to_return(status: 200, body: {
+      id: 970, status: "ready_to_ship", substatus: "invoice_pending", logistic_type: "xd_drop_off",
+      shipping_option: { name: "Normal", buffering: { date: "2026-12-28T00:00:00.000Z" } }
+    }.to_json)
+    stub_request(:get, "https://api.mercadolibre.com/shipments/970/costs").to_return(status: 200, body: { senders: [] }.to_json)
+    stub_request(:get, "https://api.mercadolibre.com/shipments/970/sla").to_return(status: 200, body: {
+      status: "on_time", expected_date: "2026-12-28T15:00:00-03:00"
+    }.to_json)
+
+    described_class.call(client, account, limit: 10)
+
+    expect(MlOrder.find(1).shipment).to include("release_date" => "2026-12-28T00:00:00.000Z",
+      "post_deadline" => "2026-12-28T15:00:00-03:00", "sla_status" => "on_time", "substatus" => "invoice_pending")
+  end
 end

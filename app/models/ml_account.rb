@@ -38,6 +38,7 @@ class MlAccount < ApplicationRecord
   has_many :ml_promotions, dependent: :delete_all
   has_many :ml_promotion_offers, dependent: :delete_all
   has_many :ml_promotion_settings, dependent: :delete_all
+  has_many :ml_dce_emissions, dependent: :delete_all
   # ml_promotion_drop_refs: tabela da regra anterior de Promoções (retirada em 27/12/2026); fica no banco, sem uso
   has_many :ml_promotion_drop_refs, dependent: :delete_all
   has_many :ml_promotion_actions, dependent: :delete_all
@@ -57,6 +58,11 @@ class MlAccount < ApplicationRecord
   validates :cost_source, inclusion: { in: COST_SOURCES }
   def lunna_stock? = cost_source == "lunna"
   def group? = false
+
+  # Conta CPF (pessoa física): o ML pede a Declaração de Conteúdo (DC-e) no lugar da NF-e (28/12/2026). O tipo vem do
+  # perfil no ML (Ml::Sync::Profile); sem leitura ainda, vale NF-e.
+  def content_declaration? = doc_type == "CPF"
+  def fiscal_document = content_declaration? ? "dce" : "nfe"
 
   # Configurações por conta (15/12/2026): impostos, margens, custo de Ads (Anúncios), limite de Ads e as regras de
   # Promoções. Guardadas em `settings`; o que faltar vem da empresa (padrão).

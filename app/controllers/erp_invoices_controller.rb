@@ -11,7 +11,10 @@ class ErpInvoicesController < ApplicationController
   end
 
   def create
-    render json: { results: service.emit(order_ids, mode: params[:mode], values: values, nature_id: params[:nature_id]) }
+    results = service.emit(order_ids, mode: params[:mode], values: values, nature_id: params[:nature_id])
+    # a venda muda de aba (Aprovado → Faturado) quando o ML recebe a nota: relê o envio na próxima rodada
+    Ml::Sync::Shipments.refresh_soon!(order_ids)
+    render json: { results: results }
   end
 
   private

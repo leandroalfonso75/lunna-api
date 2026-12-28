@@ -16,8 +16,10 @@ Todas as vendas (pedidos) do Mercado Livre dos últimos **3 meses**, com tudo o 
   azul à esquerda (`cart` em cada linha de `GET /api/sales`, calculado sem filtros nem página). Decisão do usuário em
   01/11/2026.
 - **Gráfico:** faturamento por dia, com vendas e lucro no balão.
-- **Filtros:** situação da venda (todas, pagas, canceladas), situação do envio (preparando, a caminho, entregues, com
-  problema), logística (Full, Flex, Coleta, Agência, outras), com contagens, e **busca** por nº da venda, produto, SKU,
+- **Abas por situação** (desde 28/12/2026, como em Pedidos de Venda do Olist): Todos, Em aberto, Aprovado,
+  Faturado/Preparando envio, Enviado e Canceladas, com contagens. Regra em "Abas por situação e DC-e (28/12/2026)".
+  Saíram o filtro "Venda: Todas/Pagas/Canceladas" e as guias antigas de envio (a API ainda aceita `status` e `shipping`).
+- **Filtros:** logística (Full, Flex, Coleta, Agência, outras), com contagens, e **busca** por nº da venda, produto, SKU,
   anúncio, comprador ou rastreio.
 - **Coluna Envio:** situação do envio e, abaixo, o oval do logotipo do Mercado Livre (origem da venda) seguido do selo da
   forma de envio: imagem para Full e Agência (`public/logistica/` no lunna-web-radar: `ml-oval.png`, `full.png` com
@@ -99,7 +101,7 @@ Implementado em `Painel::SalesQuery#economics`.
 - `app/controllers/sales_controller.rb` (`GET /api/sales`, `GET /api/sales/:id`, `POST /api/sales/sync`)
 - `app/services/painel/sales_query.rb` (filtros, ordenação, totais, lucro, custo de Ads), `sale_issues.rb` (motivo do
   cancelamento/reclamação/devolução em texto)
-- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`; cliente em `app/services/ml/client.rb`
+- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`, `dce_emission_job.rb`; DC-e em `app/services/ml/dce.rb`, `app/models/ml_dce_emission.rb`, `app/controllers/content_declarations_controller.rb`; cliente em `app/services/ml/client.rb`
 - Migrations `20261017200001_add_sale_details_to_ml_orders.rb`, `20261027010001_add_claims_to_ml_orders.rb`
 
 ## Pendências
@@ -172,3 +174,51 @@ Pedido do dono: mostrar o quanto o rebate do Mercado Livre rende e a margem de c
   padrão se zerado (igual na Margem de Contribuição).
 - Front: `components/vendas/SalesSummary.vue` (10 cards, 5 por linha em tela larga) e `components/dashboard/KpiTile.vue`
   (props `tone`, `sub` e `note`).
+
+## Abas por situação e DC-e (28/12/2026)
+
+Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, emitir a DC-e pelo Lunna.
+
+- **Aba = situação de agora no ML** (`Painel::SalesQuery::STAGE_SQL`, `GET /api/sales?stage=`; contagens em `counts.stage`):
+  - **Em aberto** (`open`): paga, envio em `pending`/`handling` (inclui `buffered`): o ML ainda não liberou o envio, não sai
+    hoje. Mostra "Libera em dd/mm" (`shipping_option.buffering.date`, gravado como `shipment.release_date`).
+  - **Aprovado** (`approved`): `ready_to_ship` + `invoice_pending`: liberada para postar, falta a NF-e (conta CNPJ) ou a
+    DC-e (conta CPF). Passada a data limite de postagem (`GET /shipments/{id}/sla` → `expected_date`, gravado como
+    `shipment.post_deadline`), aparece **Atrasada**.
+  - **Faturado/Preparando envio** (`invoiced`): `ready_to_ship` com documento emitido (`ready_to_print`, `printed`...),
+    até a postagem. **Full** fica aqui até o ML despachar (quem prepara é o ML), nunca em Em aberto/Aprovado.
+  - **Enviado** (`shipped`): `shipped`, `delivered` (não entregue e devolvida também).
+  - **Canceladas** (`cancelled`): pedido cancelado/inválido ou envio cancelado.
+  - Sem envio do ML (a combinar, retirada): paga fica Em aberto; com a tag `delivered`, Enviado. Aguardando pagamento só
+    aparece em Todos. Período sem hoje: as abas mostram a situação de agora das vendas do período (atrasadas aparecem).
+  - Carrinho: um envio só, então as vendas do carrinho ficam na mesma aba.
+- **Atualização:** envio que ainda não saiu (`pending`, `handling`, `ready_to_ship`) de venda dos últimos 20 dias é relido
+  a cada rodada (5 min); os demais, de 2 em 2 h. A fila lê primeiro os nunca lidos e depois os lidos há mais tempo.
+  Depois de emitir a nota no ERP ou a DC-e, o envio entra na frente da fila (`Ml::Sync::Shipments.refresh_soon!`).
+- **Tipo da conta:** `ml_accounts.doc_type` (CPF/CNPJ, de `GET /users/me` → `identification.type`, na rodada de
+  sincronização, `Ml::Sync::Profile`). Conta CPF → DC-e; sem leitura, NF-e.
+- **DC-e** (`Ml::Dce`, `ml_dce_emissions`, `Ml::DceEmissionJob`), documentação do ML em
+  developers.mercadolivre.com.br/pt_br/importar-nota-fiscal (enviada pelo dono):
+  - Vale para MLB, vendedor PF ou PJ não contribuinte, logística `drop_off`, `xd_drop_off` ou `cross_docking`. Prazo do ML:
+    3 dias corridos; sem DC-e, o ML cancela o pedido (a tela mostra "DC-e vence em…" em Em aberto e Aprovado). A
+    documentação diz "da venda", mas em 28/12/2026 havia vendas de 22/12 da MANUORTIZ ativas sem DC-e, liberadas pelo ML
+    só em 28/12: o Lunna conta da liberação do envio (`date_ready_to_ship`; antes dela, o dia previsto) e, sem elas, da venda.
+  - Emitir: `POST /mlb/order/{order_id}/dce/emission` (sem corpo) → `{ "id": cobertura }`. Situação:
+    `GET /mlb/order/{id}/dce/info` → `status` (`COVERED` quando emitida; a documentação diz `completed`), `documents`
+    (DC-e e CT-e, com `dce_key`, `status` authorized/rejected e `files`). Sem DC-e: 404 `{"coverages":[]}`. Arquivo:
+    `GET /mlb/order/{id}/dce/info/{dce_key}?doctype=pdf|xml|json`.
+  - **Uma DC-e por envio:** os pedidos do mesmo carrinho trazem a mesma (conferido em 28/12/2026, MANUORTIZ, carrinho
+    2000016842902123). O Lunna emite pelo primeiro pedido do envio e guarda todos em `order_ids`.
+  - Botão **Emitir DC-e** (barra das vendas marcadas, conta CPF): só ativo se todas as marcadas estiverem aptas
+    (`stage.dce_ready`, a mesma regra do servidor em `Ml::Dce.block_reason`); senão fica desativado com o motivo. Janela:
+    confirmação (documento fiscal, não tem volta), emissão em segundo plano e o resultado de cada envio, com PDF e XML da
+    DC-e e do CT-e (`GET /api/sales/content_declarations/:id/file`). Na lista, cada venda mostra "DC-e emitida" e os arquivos.
+  - Proteções: qualquer venda não apta recusa o pedido todo (422 com o motivo de cada uma); índice único por envio com
+    emissão em andamento ou emitida; antes do POST, `GET /dce/info` (DC-e emitida no site do ML só é registrada);
+    `requested_at` gravado antes do POST, para o job nunca emitir duas vezes. O job consulta a cada 20 s, até 10 min.
+    `LUNNA_ML_DCE_WRITES=off` desliga a emissão no ambiente. A habilitação no ML é em ondas: vendedor PF ainda não
+    habilitado recebe o erro do ML na emissão.
+  - Rotas: `POST /api/sales/content_declarations` (order_ids[]), `GET /api/sales/content_declarations?order_ids[]=`
+    (situação), `GET /api/sales/content_declarations/:id/file?key=&doctype=`.
+  - Pendência: a documentação pede assinar o tópico `shipments` nas notificações do ML; o Lunna não usa notificações e
+    relê os envios ativos a cada 5 min.

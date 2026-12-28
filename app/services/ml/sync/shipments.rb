@@ -2,24 +2,39 @@
 # Vendas mostra e descarta endereço, telefone e nome do comprador (dados pessoais).
 # Envio já entregue/cancelado/devolvido não é relido, a não ser que o pedido mude depois da última leitura
 # (cancelamento, reclamação, devolução): aí o envio é relido na próxima rodada.
+# Abas por situação (28/12/2026): envio que ainda não saiu (pending, handling, ready_to_ship) de venda recente é relido a
+# cada rodada (5 min), para a venda mudar de aba logo depois de emitida a nota/DC-e ou postada; os demais, de 2 em 2 h.
+# Para esses envios guarda também o dia em que o ML libera o envio (shipping_option.buffering) e o prazo de postagem
+# (GET /shipments/{id}/sla).
 module Ml
   module Sync
     module Shipments
       FINAL_STATUSES = %w[delivered cancelled not_delivered returned].freeze
+      ACTIVE_STATUSES = %w[pending handling ready_to_ship].freeze
       REFRESH_AFTER = 2.hours
+      ACTIVE_REFRESH_AFTER = 4.minutes # a rodada é de 5 em 5 minutos
+      ACTIVE_DAYS = 20
 
       Result = Struct.new(:count, :notes, :remaining, keyword_init: true)
 
       # Pedidos que precisam de envio (sem envio lido, envio ainda em andamento ou pedido alterado depois da
-      # leitura do envio), os mais novos primeiro. `limit` quebra o trabalho em rodadas curtas.
+      # leitura do envio): primeiro os nunca lidos, depois os lidos há mais tempo (o envio que ainda não saiu, relido
+      # a cada rodada, não toma a vez dos outros). `limit` quebra o trabalho em rodadas curtas.
       def self.pending(account, since: nil)
         scope = account.ml_orders.where.not(shipping_id: nil)
         scope = scope.where("date_created >= ?", since) if since
         scope.where(
-          "shipment IS NULL OR (COALESCE(shipment->>'status', '') NOT IN (?) AND shipment_synced_at <= ?) " \
+          "shipment IS NULL OR shipment_synced_at IS NULL OR (COALESCE(shipment->>'status', '') NOT IN (?) AND shipment_synced_at <= ?) " \
+          "OR (shipment->>'status' IN (?) AND date_created >= ? AND shipment_synced_at <= ?) " \
           "OR (payload->>'last_updated')::timestamptz > shipment_synced_at",
-          FINAL_STATUSES, REFRESH_AFTER.ago
-        ).order(date_created: :desc)
+          FINAL_STATUSES, REFRESH_AFTER.ago, ACTIVE_STATUSES, ACTIVE_DAYS.days.ago, ACTIVE_REFRESH_AFTER.ago
+        ).order(Arel.sql("shipment_synced_at ASC NULLS FIRST, date_created DESC"))
+      end
+
+      # Relê o envio na próxima rodada (ex.: logo depois de emitir a nota no ERP ou abrir a DC-e no ML).
+      def self.refresh_soon!(orders)
+        ids = Array(orders).map { |o| o.respond_to?(:order_id) ? o.order_id : o }
+        MlOrder.where(order_id: ids).where.not(shipping_id: nil).update_all(shipment_synced_at: nil)
       end
 
       def self.call(client, account, limit:, since: nil)
@@ -49,10 +64,17 @@ module Ml
         rescue Ml::Client::Error
           nil
         end
-        slim(shipment, costs)
+        sla = if ACTIVE_STATUSES.include?(shipment["status"])
+          begin
+            client.shipment_sla(shipping_id)
+          rescue Ml::Client::Error
+            nil
+          end
+        end
+        slim(shipment, costs, sla)
       end
 
-      def self.slim(shipment, costs)
+      def self.slim(shipment, costs, sla = nil)
         option = shipment["shipping_option"] || {}
         sender = costs && Array(costs["senders"]).first
 
@@ -76,6 +98,10 @@ module Ml
           "list_cost" => option["list_cost"],
           "estimated_delivery" => option.dig("estimated_delivery_final", "date") || option.dig("estimated_delivery_time", "date"),
           "estimated_delivery_limit" => option.dig("estimated_delivery_limit", "date"),
+          # dia em que o ML libera o envio (antes disso a venda fica "Em aberto") e prazo para postar
+          "release_date" => option.dig("buffering", "date"),
+          "post_deadline" => sla && sla["expected_date"],
+          "sla_status" => sla && sla["status"],
           "destination_city" => shipment.dig("receiver_address", "city", "name"),
           "destination_state" => shipment.dig("receiver_address", "state", "name"),
           "seller_cost" => sender && sender["cost"],

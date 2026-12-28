@@ -18,4 +18,10 @@ RSpec.describe Ml::Sync::Profile do
     3.times { expect(described_class.call(client, account)).to be_nil }
     expect(account.reload.nickname).to eq("MV20260527163033")
   end
+
+  it "guarda o tipo de documento do vendedor (CPF ou CNPJ): conta CPF manda a venda com DC-e" do
+    allow(client).to receive(:me).and_return({ "id" => account.seller_id, "nickname" => account.nickname, "identification" => { "type" => "CPF" } })
+    described_class.call(client, account)
+    expect(account.reload).to have_attributes(doc_type: "CPF", content_declaration?: true, fiscal_document: "dce")
+  end
 end

@@ -19,8 +19,14 @@ module Ml
     # Escrita de promoções desligada neste ambiente (LUNNA_ML_PROMO_WRITES=off, ex.: o Lunna local enquanto a
     # produção aplica de verdade na mesma conta): nada é enviado ao Mercado Livre.
     class PromoWritesBlocked < Error; end
+    # Emissão de DC-e desligada neste ambiente (LUNNA_ML_DCE_WRITES=off): nada é enviado ao Mercado Livre.
+    class DceWritesBlocked < Error; end
 
     PROMO_WRITES_BLOCKED_MESSAGE = "simulado: este ambiente não grava promoções no Mercado Livre (LUNNA_ML_PROMO_WRITES=off)"
+
+    def self.dce_writes_blocked?
+      ENV["LUNNA_ML_DCE_WRITES"].to_s.strip.downcase == "off"
+    end
 
     def self.promo_writes_blocked?
       ENV["LUNNA_ML_PROMO_WRITES"].to_s.strip.downcase == "off"
@@ -347,6 +353,37 @@ module Ml
 
     def shipment_costs(shipment_id)
       get("/shipments/#{shipment_id}/costs")
+    end
+
+    # DC-e (Declaração de Conteúdo Eletrônica) da venda, conta CPF/PJ não contribuinte, site MLB (28/12/2026). Emitir
+    # gera um documento fiscal de verdade e não tem volta: uma tentativa só (write), sem corpo. => { "id" => cobertura }
+    def dce_emit(order_id)
+      path = "/mlb/order/#{Integer(order_id)}/dce/emission"
+      raise DceWritesBlocked.new(status: nil, path: path, body: "simulado: este ambiente não emite DC-e (LUNNA_ML_DCE_WRITES=off)") if self.class.dce_writes_blocked?
+
+      write(:post, path, {})
+    end
+
+    # Situação da DC-e: "status" (COVERED quando emitida), "documents" [{ dce_key, document_type DCE/CTE, status, files }].
+    # Venda sem DC-e: 404 com {"coverages":[]} (NotFound). A DC-e é do envio: as vendas do mesmo carrinho trazem a mesma.
+    def dce_info(order_id)
+      get("/mlb/order/#{Integer(order_id)}/dce/info")
+    end
+
+    # Arquivo da DC-e ou do CT-e (pdf, xml, json), no corpo da resposta. => [corpo, content-type]
+    def dce_file(order_id, key, doctype)
+      path = "/mlb/order/#{Integer(order_id)}/dce/info/#{ERB::Util.url_encode(key)}"
+      response = connection.get(path, { doctype: doctype })
+      raise_for(response, path) unless success?(response)
+
+      [ response.body, response.headers["content-type"] ]
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: path, body: e.message)
+    end
+
+    # Prazo de postagem do envio: "expected_date" (até quando o vendedor deve postar) e "status" (on_time, delayed...).
+    def shipment_sla(shipment_id)
+      get("/shipments/#{shipment_id}/sla")
     end
 
     # Rota no singular (`/item/`, não `/items/`), como na SPEC.
