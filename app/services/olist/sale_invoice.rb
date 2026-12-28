@@ -7,7 +7,11 @@ module Olist
   #   3. gera a nota do pedido (NF-e, modelo 55), manda autorizar na SEFAZ e, autorizada, passa o pedido para "Enviado";
   #   4. guarda número, série, chave, situação e link (ErpInvoice), para mostrar na venda e não emitir duas vezes.
   # Cada venda é independente: o erro de uma não para as outras. Se um passo falhar, a nova tentativa continua de onde
-  # parou (não cria outro pedido nem outra nota). Endereço e documento do comprador são lidos do Mercado Livre na hora e
+  # parou (não cria outro pedido nem outra nota).
+  # Carrinho (28/12/2026, pedido do dono): o ML exige uma nota por envio com todos os itens, e as vendas do mesmo carrinho
+  # (pack) viajam juntas. Marcar uma venda do carrinho já leva as outras (não canceladas): um pedido e uma nota no ERP com
+  # todos os produtos e o valor somado; a nota fica registrada em todas as vendas (order_ids). Se alguma venda do
+  # carrinho já tem nota, nenhuma outra é emitida para ele. Endereço e documento do comprador são lidos do Mercado Livre na hora e
   # não ficam guardados no Lunna.
   class SaleInvoice
     # contato do comprador inativo ou excluído no Olist: a mensagem vai inteira para a tela
@@ -30,26 +34,32 @@ module Olist
       @olist_client = olist_client
     end
 
-    # Conferência antes de emitir: destinatário, itens e valores de cada venda, o que falta e as naturezas de operação.
+    # Conferência antes de emitir: destinatário, itens e valores de cada nota (uma por carrinho), o que falta e as
+    # naturezas de operação.
     def preview(order_ids, mode:, values: {})
       mode = normalize_mode(mode)
-      orders = load_orders(order_ids)
+      carts = load_carts(order_ids)
       natures = natures_safe
       { natures: natures[:list], nature_id: natures[:default]&.dig(:id), nature_error: natures[:error],
-        mode: mode, sales: orders.map { |o| sale_preview(o, mode, values) } }
+        mode: mode, sales: carts.map { |c| sale_preview(c, mode, values) } }
     end
 
-    # => [ { order_id:, ok:, message:, invoice: } ], uma por venda.
+    # => [ { order_id:, order_ids:, ok:, message:, invoice: } ], uma por nota (carrinho).
     def emit(order_ids, mode:, values: {}, nature_id: nil)
       mode = normalize_mode(mode)
       nature = nature_for(nature_id)
-      load_orders(order_ids).map { |o| emit_one(o, mode, values, nature) }
+      load_carts(order_ids).map { |c| emit_one(c, mode, values, nature) }
     end
 
-    # Nota de cada venda (a emitida; sem ela, a última tentativa), da empresa toda ("Todas as contas" em Vendas).
+    # Nota de cada venda (a emitida; sem ela, a última tentativa), da empresa toda ("Todas as contas" em Vendas). A nota
+    # do carrinho aparece em todas as vendas dele.
     def self.summaries(company, order_ids)
-      ErpInvoice.where(company_id: company.id, order_id: order_ids).order(:created_at)
-                .group_by(&:order_id).transform_values { |list| (list.find { |i| i.status == "emitida" } || list.last).summary }
+      wanted = Array(order_ids).map(&:to_i).to_set
+      by_order = Hash.new { |h, k| h[k] = [] }
+      ErpInvoice.where(company_id: company.id).for_orders(order_ids).order(:created_at).each do |inv|
+        inv.covered_order_ids.each { |id| by_order[id] << inv if wanted.include?(id) }
+      end
+      by_order.transform_values { |list| (list.find { |i| i.status == "emitida" } || list.last).summary }
     end
 
     private
@@ -61,28 +71,51 @@ module Olist
       MlOrder.includes(:ml_order_items, :ml_account).where(ml_account_id: @accounts.map(&:id), order_id: ids).sort_by { |o| ids.index(o.order_id) }
     end
 
+    # Uma nota por carrinho: cada venda marcada leva as outras do mesmo carrinho (mesma conta, não canceladas). A venda
+    # principal é a de menor número. => [[order, ...], ...] na ordem em que foram marcadas
+    def load_carts(order_ids)
+      picked = load_orders(order_ids)
+      packs = picked.filter_map(&:pack_id).uniq
+      siblings = packs.empty? ? [] : MlOrder.includes(:ml_order_items, :ml_account)
+        .where(ml_account_id: @accounts.map(&:id), pack_id: packs).where.not(status: %w[cancelled invalid]).to_a
+      picked.map do |o|
+        next [ o ] unless o.pack_id
+
+        ([ o ] + siblings.select { |s| s.pack_id == o.pack_id && s.ml_account_id == o.ml_account_id }).uniq(&:order_id).sort_by(&:order_id)
+      end.uniq { |cart| cart.map(&:order_id) }
+    end
+
     # --- conferência ---
 
-    def sale_preview(order, mode, values)
-      buyer = buyer_for(order)
-      lines = lines_for(order, mode, values)
-      existing = ErpInvoice.blocking.find_by(company_id: @company.id, order_id: order.order_id)
+    def sale_preview(cart, mode, values)
+      lead = cart.first
+      ids = cart.map(&:order_id)
+      buyer = buyer_for(lead)
+      lines = cart.flat_map { |o| lines_for(o, mode, values, lead) }
+      existing = ErpInvoice.blocking.where(company_id: @company.id).for_orders(ids).order(:created_at).last
       problems = []
-      problems << "venda cancelada" if order.status == "cancelled"
-      problems << "nota já emitida no ERP (nº #{existing.number || '—'})" if existing&.status == "emitida"
+      cart.select { |o| o.status == "cancelled" }.each { |o| problems << "venda #{o.order_id} cancelada" }
+      problems << "nota já emitida no ERP (nº #{existing.number || '—'})#{cart_note(existing, lead)}" if existing&.status == "emitida"
       problems << "emissão em andamento" if existing&.status == "processando"
       problems.concat(buyer[:problems])
       lines.each do |l|
         problems << "#{l[:sku] || l[:title]}: #{l[:problem]}" if l[:problem]
       end
-      { order_id: order.order_id, pack_id: order.pack_id, date: order.date_created,
+      { order_id: lead.order_id, order_ids: ids, pack_id: lead.pack_id, date: lead.date_created,
         buyer: buyer.except(:problems), items: lines.map { |l| l.except(:olist_id, :problem) },
         total: lines.sum { |l| l[:unit].to_f * l[:quantity].to_i }.round(2),
         problems: problems.uniq, ready: problems.empty?,
-        invoice: self.class.summaries(@company, [ order.order_id ])[order.order_id] }
+        invoice: self.class.summaries(@company, ids).values.first }
     end
 
-    def lines_for(order, mode, values)
+    # Nota antiga de outra venda do carrinho (antes de 28/12/2026 a nota era por venda).
+    def cart_note(invoice, lead)
+      invoice.order_id == lead.order_id ? "" : " na venda #{invoice.order_id} do carrinho"
+    end
+
+    # key: venda + anúncio (o carrinho pode ter o mesmo anúncio em vendas diferentes, ex.: duas cores). No modo "outro",
+    # o valor vem de values[venda principal][key] (ou values[venda][anúncio], como antes).
+    def lines_for(order, mode, values, lead = order)
       items = order.ml_order_items.to_a
       skus = items.map(&:sku).compact_blank.uniq
       products = OlistProduct.where(company_id: @company.id, sku: skus).where.not(status: "E").index_by(&:sku)
@@ -90,9 +123,10 @@ module Olist
       items.map do |it|
         sale_unit = it.unit_price.to_f
         cost_unit = costs[it.sku]&.value&.to_f
+        key = "#{order.order_id}:#{it.item_id}"
         unit = case mode
         when "custo" then cost_unit
-        when "outro" then custom_value(values, order.order_id, it.item_id)
+        when "outro" then custom_value(values, lead.order_id, key) || custom_value(values, order.order_id, it.item_id)
         else sale_unit
         end
         product = products[it.sku]
@@ -101,7 +135,7 @@ module Olist
         elsif mode == "custo" && cost_unit.to_f <= 0 then "sem custo"
         elsif unit.to_f <= 0 then "informe o valor"
         end
-        { item_id: it.item_id, sku: it.sku, title: it.title, quantity: it.quantity.to_i, sale_unit: sale_unit,
+        { key: key, order_id: order.order_id, item_id: it.item_id, sku: it.sku, title: it.title, quantity: it.quantity.to_i, sale_unit: sale_unit,
           cost_unit: cost_unit, unit: unit&.round(2), olist_id: product&.olist_id, problem: problem }
       end
     end
@@ -187,40 +221,43 @@ module Olist
 
     # --- emissão ---
 
-    def emit_one(order, mode, values, nature)
-      preview = sale_preview(order, mode, values)
+    def emit_one(cart, mode, values, nature)
+      order = cart.first
+      ids = cart.map(&:order_id)
+      preview = sale_preview(cart, mode, values)
       record = nil
       MlOrder.transaction do
-        MlOrder.lock.find(order.order_id)
-        if (done = ErpInvoice.blocking.find_by(company_id: @company.id, order_id: order.order_id))
-          return result(order, false, done.status == "emitida" ? "Esta venda já tem nota emitida no ERP (nº #{done.number})." : "A emissão desta venda já está em andamento.", done)
+        MlOrder.lock.where(order_id: ids).order(:order_id).to_a
+        if (done = ErpInvoice.blocking.where(company_id: @company.id).for_orders(ids).order(:created_at).last)
+          return result(order, false, done.status == "emitida" ? "Esta venda já tem nota emitida no ERP (nº #{done.number})#{cart_note(done, order)}." : "A emissão desta venda já está em andamento.", done, ids)
         end
-        return result(order, false, "Não dá para emitir: #{preview[:problems].join('; ')}.") unless preview[:ready]
+        return result(order, false, "Não dá para emitir: #{preview[:problems].join('; ')}.", nil, ids) unless preview[:ready]
 
         retry_from = ErpInvoice.where(company_id: @company.id, order_id: order.order_id, status: "erro").order(:created_at).last
         record = retry_from || ErpInvoice.new(company: @company, ml_account: order.ml_account, order_id: order.order_id)
-        record.update!(status: "processando", user: @user, value_mode: mode, amount: preview[:total], error: nil,
-                       items: preview[:items].map { |i| i.slice(:item_id, :sku, :quantity, :unit) },
+        record.update!(status: "processando", user: @user, value_mode: mode, amount: preview[:total], error: nil, order_ids: ids,
+                       items: preview[:items].map { |i| i.slice(:order_id, :item_id, :sku, :quantity, :unit) },
                        nature_id: nature&.dig(:id), nature_name: nature&.dig(:name))
       end
-      run_steps(record, order, preview, nature)
+      run_steps(record, cart, preview, nature)
     rescue ContactUnusable => e
       record&.update!(status: "erro", error: e.message.truncate(500))
-      result(order, false, e.message, record)
+      result(order, false, e.message, record, ids)
     rescue Olist::Client::Error => e
       record&.update!(status: "erro", error: e.message.truncate(500))
-      result(order, false, "O ERP recusou: #{e.message.truncate(300)}", record)
+      result(order, false, "O ERP recusou: #{e.message.truncate(300)}", record, ids)
     rescue StandardError => e
       Rails.logger.error("Olist::SaleInvoice #{order.order_id}: #{e.class}: #{e.message}")
       record&.update!(status: "erro", error: "#{e.class}: #{e.message}".truncate(500))
-      result(order, false, "Não foi possível emitir agora: #{e.message.truncate(200)}", record)
+      result(order, false, "Não foi possível emitir agora: #{e.message.truncate(200)}", record, ids)
     end
 
-    def run_steps(record, order, preview, nature)
+    def run_steps(record, cart, preview, nature)
+      order = cart.first
       warnings = []
       unless record.erp_order_id
         contact_id = contact_for(preview[:buyer])
-        created = olist_client.create_order(order_body(order, preview, contact_id, nature))
+        created = olist_client.create_order(order_body(cart, preview, contact_id, nature))
         record.update!(erp_order_id: created["id"], erp_order_number: created["numeroPedido"].to_s.presence)
         mark = marker(order)
         warnings << "não consegui pôr o marcador \"#{mark}\" no pedido" unless safely { olist_client.add_order_markers(record.erp_order_id, [ mark ]) }
@@ -240,8 +277,9 @@ module Olist
       record.update!(status: ok ? "emitida" : "erro", access_key: auth["chaveAcesso"].presence, link: link.presence,
                      sefaz_status: ErpInvoice::SEFAZ[situacao] || situacao.to_s,
                      error: ok ? note : "SEFAZ: #{ErpInvoice::SEFAZ[situacao] || situacao}. Confira a nota no ERP.")
-      message = ok ? [ "Nota nº #{record.number} emitida (#{record.sefaz_status}).", note ].compact.join(" ") : record.error
-      result(order, ok, message, record)
+      together = cart.size > 1 ? " Carrinho: #{cart.size} vendas na mesma nota." : ""
+      message = ok ? [ "Nota nº #{record.number} emitida (#{record.sefaz_status}).#{together}", note ].compact.join(" ") : record.error
+      result(order, ok, message, record, cart.map(&:order_id))
     end
 
     def marker(order) = "Saída #{order.ml_account.nickname}"
@@ -303,22 +341,27 @@ module Olist
       contact["id"]
     end
 
-    def order_body(order, preview, contact_id, nature)
-      lines = order.ml_order_items.index_by(&:item_id)
+    def order_body(cart, preview, contact_id, nature)
+      order = cart.first
       products = OlistProduct.where(company_id: @company.id, sku: preview[:items].map { |i| i[:sku] }).where.not(status: "E").index_by(&:sku)
+      sale = if cart.size > 1
+        "carrinho #{order.pack_id} (vendas #{cart.map(&:order_id).join(', ')})"
+      else
+        "##{order.order_id}"
+      end
       {
-        data: Date.current.iso8601, idContato: contact_id, numeroOrdemCompra: order.order_id.to_s,
-        observacoes: "Saída de estoque — venda #{order.ml_account.nickname} ##{order.order_id}",
+        data: Date.current.iso8601, idContato: contact_id, numeroOrdemCompra: (cart.size > 1 ? order.pack_id : order.order_id).to_s,
+        observacoes: "Saída de estoque — venda #{order.ml_account.nickname} #{sale}",
         naturezaOperacao: nature && { id: nature[:id] },
         itens: preview[:items].map do |i|
           { produto: { id: products[i[:sku]].olist_id.to_i }, quantidade: i[:quantity], valorUnitario: i[:unit],
-            infoAdicional: lines[i[:item_id]]&.title.to_s.truncate(100).presence }.compact
+            infoAdicional: i[:title].to_s.truncate(100).presence }.compact
         end
       }.compact
     end
 
-    def result(order, ok, message, record = nil)
-      { order_id: order.order_id, ok: ok, message: message, invoice: record&.summary }
+    def result(order, ok, message, record = nil, order_ids = [ order.order_id ])
+      { order_id: order.order_id, order_ids: order_ids, ok: ok, message: message, invoice: record&.summary }
     end
 
     def ml_client(account)
