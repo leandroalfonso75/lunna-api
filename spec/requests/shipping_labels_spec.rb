@@ -71,7 +71,7 @@ RSpec.describe "Vendas: gerar etiquetas", type: :request do
 
     expect(response).to have_http_status(:unprocessable_entity)
     expect(json["blocked"]).to contain_exactly(
-      { "order_id" => 2, "reason" => "falta emitir a NF-e ou a DC-e (Aprovado)" },
+      { "order_id" => 2, "reason" => "falta emitir a NF-e ou a DC-e (Aprovado), ou o ML ainda está liberando a etiqueta" },
       { "order_id" => 3, "reason" => "Full: quem prepara e etiqueta é o Mercado Livre" },
       { "order_id" => 4, "reason" => "já enviada" }
     )

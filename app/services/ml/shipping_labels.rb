@@ -28,7 +28,11 @@ module Ml
       case shipment["status"]
       when "pending", "handling" then "ainda não é o dia de postar (Em aberto)"
       when "ready_to_ship"
-        shipment["substatus"] == "invoice_pending" ? "falta emitir a NF-e ou a DC-e (Aprovado)" : "etiqueta já usada: o envio já está em preparo no ML"
+        case shipment["substatus"]
+        when "invoice_pending" then "falta emitir a NF-e ou a DC-e (Aprovado), ou o ML ainda está liberando a etiqueta"
+        when "waiting_for_carrier_authorization" then "documento emitido; aguardando o ML liberar a etiqueta (alguns segundos)"
+        else "etiqueta já usada: o envio já está em preparo no ML"
+        end
       when "cancelled" then "envio cancelado"
       when "delivered" then "já entregue"
       else "já enviada"
@@ -73,6 +77,7 @@ module Ml
       body, type = client_for(account).shipment_labels(result.carts.map { |c| c[:shipping_id] }, response_type: FORMATS[format])
       account.update_columns(settings: (account.settings || {}).merge("label_format" => format))
       Ml::Sync::Shipments.refresh_soon!(result.carts.flat_map { |c| c[:order_ids] }) # vão para Preparando envio
+      Ml::ShipmentRefreshJob.perform_later(account.id, result.carts.map { |c| c[:shipping_id] }, wait_while: %w[ready_to_print])
       name = "etiquetas-#{account.nickname.to_s.parameterize}-#{Time.current.in_time_zone('America/Sao_Paulo').strftime('%Y%m%d-%H%M')}"
       [ body, type.presence || (format == "pdf" ? "application/pdf" : "application/zip"), "#{name}.#{format == 'pdf' ? 'pdf' : 'zip'}", result ]
     end

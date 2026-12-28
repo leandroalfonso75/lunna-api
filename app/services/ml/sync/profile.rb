@@ -15,6 +15,10 @@ module Ml
 
         doc_type = me.dig("identification", "type").to_s.upcase.presence
         account.update_columns(doc_type: doc_type) if doc_type && doc_type != account.doc_type
+        # Inscrição Estadual no perfil do ML (orienta o "Perfil fiscal" de Configurações > Contas, 28/12/2026)
+        ie = me.dig("company", "state_tax_id").to_s.strip
+        has_ie = ie.present? && !ie.casecmp?("ISENTO")
+        account.update_columns(state_tax_id_present: has_ie) if me.key?("company") && account.state_tax_id_present != has_ie
 
         nickname = me["nickname"].to_s.strip
         return nil if nickname.blank? || nickname == account.nickname

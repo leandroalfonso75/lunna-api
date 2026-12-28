@@ -68,6 +68,39 @@ RSpec.describe "Vendas: abas por situação e DC-e", type: :request do
     expect(json["sync"]["pending_shipments"]).to eq(1)
   end
 
+  it "DC-e confirmada e o ML ainda gerando o CT-e: já em Faturado/Declarado, aguardando o ML liberar a etiqueta" do
+    MlDceEmission.create!(company: company, ml_account: account, order_id: 2, shipping_id: 1002, order_ids: [ 2 ], status: "emitida")
+    get "/api/sales", params: { account_id: account.id, stage: "invoiced" }, headers: auth_headers(editor)
+
+    row = json["sales"].find { |r| r["order_id"] == 2 }
+    expect(row["stage"]).to include("key" => "invoiced", "waiting_ml" => true, "label_state" => nil, "dce_ready" => false)
+    expect(json["sales"].find { |r| r["order_id"] == 4 }["stage"]).to include("waiting_ml" => false, "label_state" => "ready")
+  end
+
+  it "só a nota no ERP emitida: vai para Faturado/Declarado, falta a DC-e (ainda emitível ali) e a etiqueta espera" do
+    ErpInvoice.create!(company: company, ml_account: account, order_id: 2, order_ids: [ 2 ], status: "emitida", number: 3512)
+    get "/api/sales", params: { account_id: account.id, stage: "invoiced" }, headers: auth_headers(editor)
+
+    stage = json["sales"].find { |r| r["order_id"] == 2 }["stage"]
+    expect(stage).to include("key" => "invoiced", "waiting_ml" => true, "waiting_reason" => "Falta a DC-e para o ML liberar a etiqueta",
+                             "dce_ready" => true, "label_state" => nil, "docs" => { "dce" => "pendente", "nfe" => "emitida" })
+
+    post "/api/sales/content_declarations", params: { account_id: account.id, order_ids: [ 2 ] }, headers: auth_headers(editor)
+    expect(json["ok"]).to be(true) # a DC-e que falta pode sair em Faturado/Declarado
+  end
+
+  it "PJ não contribuinte (escolhido em Configurações > Contas) usa DC-e; PJ contribuinte não vê DC-e" do
+    account.update!(doc_type: "CNPJ", fiscal_profile: "pj_nao_contribuinte")
+    get "/api/sales", params: { account_id: account.id, stage: "approved" }, headers: auth_headers(editor)
+    expect(json["sales"].map { |s| s["stage"]["document"] }.uniq).to eq([ "dce" ])
+
+    account.update!(fiscal_profile: nil) # automático: CNPJ = contribuinte
+    get "/api/sales", params: { account_id: account.id, stage: "approved" }, headers: auth_headers(editor)
+    expect(json["sales"].map { |s| s["stage"].slice("document", "dce_ready", "dce_block", "dce_deadline") }.uniq)
+      .to eq([ { "document" => "nfe", "dce_ready" => false, "dce_block" => nil, "dce_deadline" => nil } ])
+    expect(json["sales"].first["stage"]["docs"]).to eq({ "dce" => nil, "nfe" => "pendente" })
+  end
+
   it "conta CNPJ: a venda aprovada pede NF-e e não libera DC-e" do
     account.update!(doc_type: "CNPJ")
     get "/api/sales", params: { account_id: account.id, stage: "approved" }, headers: auth_headers(editor)
@@ -124,7 +157,7 @@ RSpec.describe "Vendas: abas por situação e DC-e", type: :request do
     it "conta CNPJ não emite DC-e; quem só vê a seção não pode" do
       account.update!(doc_type: "CNPJ")
       post "/api/sales/content_declarations", params: { account_id: account.id, order_ids: [ 2 ] }, headers: auth_headers(editor)
-      expect(json["blocked"]).to eq([ { "order_id" => 2, "reason" => "conta CNPJ: a venda segue com NF-e" } ])
+      expect(json["blocked"]).to eq([ { "order_id" => 2, "reason" => "conta sem DC-e (PJ contribuinte: a venda segue com NF-e)" } ])
 
       viewer = create(:user, company: company)
       post "/api/sales/content_declarations", params: { account_id: account.id, order_ids: [ 2 ] }, headers: auth_headers(viewer)

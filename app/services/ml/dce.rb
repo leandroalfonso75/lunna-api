@@ -18,12 +18,12 @@ module Ml
     LOGISTICS = %w[drop_off xd_drop_off cross_docking].freeze
     DEADLINE = 3.days
     MAX_CARTS = 50
-    POLL_EVERY = 20.seconds
-    MAX_CHECKS = 30 # ~10 minutos esperando o ML confirmar
+    POLL_EVERY = 5.seconds # o ML confirma a DC-e em ~10 s (medido em 28/12/2026); antes 20 s
+    MAX_CHECKS = 120 # ~10 minutos esperando o ML confirmar
     COVERED = %w[COVERED completed].freeze
 
     REASONS = {
-      "nfe" => "conta CNPJ: a venda segue com NF-e",
+      "nfe" => "conta sem DC-e (PJ contribuinte: a venda segue com NF-e)",
       "logistic" => "esta logística não usa DC-e",
       "open" => "ainda não é o dia de postar (Em aberto)",
       "invoiced" => "DC-e já emitida",
@@ -38,10 +38,15 @@ module Ml
     Result = Struct.new(:ok, :carts, :blocked, keyword_init: true)
 
     # Motivo para a venda não poder ter a DC-e emitida agora (nil = apta). A mesma regra libera o botão na tela.
+    # Aprovado e também Faturado/Declarado enquanto o ML ainda espera o documento (28/12/2026: emitida só a nota no ERP,
+    # o envio segue em invoice_pending e a DC-e que falta ainda pode sair). Liberada a etiqueta (ready_to_print), o ML já
+    # tem o documento. Se o ML já tiver a DC-e (emitida pelo site), o Lunna só a registra, sem emitir outra.
     def self.block_reason(account, stage, shipment, active)
       return REASONS["nfe"] unless account&.content_declaration?
       return REASONS["active"] if active
-      return REASONS.fetch(stage, REASONS[nil]) unless stage == "approved"
+
+      awaiting_document = shipment&.dig("status") == "ready_to_ship" && shipment&.dig("substatus") == "invoice_pending"
+      return REASONS.fetch(stage, REASONS[nil]) unless stage == "approved" || (stage == "invoiced" && awaiting_document)
       return REASONS["logistic"] unless LOGISTICS.include?(shipment&.dig("logistic_type"))
 
       nil
@@ -160,7 +165,9 @@ module Ml
       emission.update!(status: "emitida", ml_status: info["status"], dce_key: dce["dce_key"], error: nil,
                        documents: Array(info["documents"]).map { |d| d.slice("dce_key", "document_type", "status", "files") },
                        emitted_at: Time.current)
-      Ml::Sync::Shipments.refresh_soon!(emission.order_ids) # a venda vai para Faturado/Preparando envio
+      Ml::Sync::Shipments.refresh_soon!(emission.order_ids) # a venda vai para Faturado/Declarado
+      # relê o envio já, e de novo a cada 5 s enquanto o ML gera o CT-e (invoice_pending → ready_to_print)
+      Ml::ShipmentRefreshJob.perform_later(emission.ml_account_id, [ emission.shipping_id ], wait_while: %w[invoice_pending waiting_for_carrier_authorization])
       emission
     end
 

@@ -67,6 +67,12 @@ module Payloads
       id: account.id,
       seller_id: account.seller_id,
       cost_source: account.cost_source,
+      # Perfil fiscal (28/12/2026): DC-e só para PF e PJ não contribuinte
+      doc_type: account.doc_type,
+      fiscal_profile: account[:fiscal_profile],
+      effective_fiscal_profile: account.effective_fiscal_profile,
+      state_tax_id_present: account.state_tax_id_present,
+      content_declaration: account.content_declaration?,
       nickname: account.nickname,
       status: account.status,
       last_error: account.last_error,
