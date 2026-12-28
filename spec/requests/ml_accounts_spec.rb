@@ -293,4 +293,23 @@ RSpec.describe "/api/ml_accounts", type: :request do
       expect(account.reload.ads_roas_goal).to eq(25.0)
     end
   end
+
+  describe "perfil fiscal (DC-e só para PF e PJ não contribuinte, 28/12/2026)" do
+    it "CNPJ começa como PJ contribuinte; o administrador troca para não contribuinte; CPF é sempre PF" do
+      account = create(:ml_account, company: company, doc_type: "CNPJ", state_tax_id_present: false)
+
+      get "/api/ml_accounts", headers: auth_headers(admin)
+      expect(json["ml_accounts"].first).to include("effective_fiscal_profile" => "pj_contribuinte", "content_declaration" => false, "state_tax_id_present" => false)
+
+      patch "/api/ml_accounts/#{account.id}", params: { fiscal_profile: "pj_nao_contribuinte" }, headers: auth_headers(admin)
+      expect(json["ml_account"]).to include("fiscal_profile" => "pj_nao_contribuinte", "content_declaration" => true)
+
+      patch "/api/ml_accounts/#{account.id}", params: { fiscal_profile: "" }, headers: auth_headers(admin)
+      expect(json["ml_account"]).to include("fiscal_profile" => nil, "effective_fiscal_profile" => "pj_contribuinte")
+
+      cpf = create(:ml_account, company: company, doc_type: "CPF")
+      patch "/api/ml_accounts/#{cpf.id}", params: { fiscal_profile: "pj_contribuinte" }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+  end
 end

@@ -24,4 +24,10 @@ RSpec.describe Ml::Sync::Profile do
     described_class.call(client, account)
     expect(account.reload).to have_attributes(doc_type: "CPF", content_declaration?: true, fiscal_document: "dce")
   end
+  it "guarda se o perfil no ML tem Inscrição Estadual (orienta o perfil fiscal de conta CNPJ)" do
+    allow(client).to receive(:me).and_return({ "id" => account.seller_id, "nickname" => account.nickname, "identification" => { "type" => "CNPJ" },
+                                               "company" => { "state_tax_id" => "2410081015" } })
+    described_class.call(client, account)
+    expect(account.reload).to have_attributes(state_tax_id_present: true, effective_fiscal_profile: "pj_contribuinte", content_declaration?: false)
+  end
 end

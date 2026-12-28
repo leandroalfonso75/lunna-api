@@ -53,8 +53,9 @@ module Painel
     #   approved  Aprovado: liberada para postar (ready_to_ship + invoice_pending): falta a NF-e (conta CNPJ) ou a DC-e
     #             (conta CPF); passada a data limite de postagem, "Atrasada"
     #   invoiced  Faturado/Declarado: NF-e ou DC-e emitida, etiqueta ainda não gerada (ready_to_ship + ready_to_print);
-    #             também a DC-e já confirmada pelo ML com o envio ainda em invoice_pending (o ML gerando o CT-e):
-    #             "aguardando o ML liberar a etiqueta" (waiting_ml), sem Gerar etiquetas até liberar
+    #             também a DC-e já confirmada pelo ML, ou a nota emitida no ERP pelo Lunna, com o envio ainda em
+    #             invoice_pending: waiting_ml + waiting_reason (o ML gerando o CT-e, ou falta a DC-e), sem etiqueta até
+    #             o ML liberar; o documento que faltar ainda pode ser emitido ali (28/12/2026)
     #   preparing Preparando envio: etiqueta gerada, ainda não postada (printed, in_packing_list, packed, in_hub...);
     #             Full fica aqui até o ML despachar (o vendedor não gera etiqueta) — divisão pedida pelo dono em 28/12/2026
     #   shipped   Enviado: "A caminho" no ML (shipped); não entregue e devolvida também, com aviso
@@ -75,8 +76,10 @@ module Painel
           AND ml_orders.shipment->>'status' IN ('pending','handling','ready_to_ship') THEN 'preparing'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship'
           AND ml_orders.shipment->>'substatus' IN ('invoice_pending','waiting_for_carrier_authorization')
-          AND EXISTS (SELECT 1 FROM ml_dce_emissions d WHERE d.ml_account_id = ml_orders.ml_account_id
-                      AND d.shipping_id = ml_orders.shipping_id AND d.status = 'emitida') THEN 'invoiced'
+          AND (EXISTS (SELECT 1 FROM ml_dce_emissions d WHERE d.ml_account_id = ml_orders.ml_account_id
+                       AND d.shipping_id = ml_orders.shipping_id AND d.status = 'emitida')
+               OR EXISTS (SELECT 1 FROM erp_invoices e WHERE e.ml_account_id = ml_orders.ml_account_id AND e.status = 'emitida'
+                          AND (e.order_id = ml_orders.order_id OR e.order_ids @> jsonb_build_array(ml_orders.order_id)))) THEN 'invoiced'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'invoice_pending' THEN 'approved'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' AND ml_orders.shipment->>'substatus' = 'ready_to_print' THEN 'invoiced'
         WHEN ml_orders.shipment->>'status' = 'ready_to_ship' THEN 'preparing'
@@ -361,6 +364,7 @@ module Painel
       emission = order.shipping_id && @dce[order.shipping_id]
       active = emission && MlDceEmission::STATUSES.first(2).include?(emission.status)
       block = Ml::Dce.block_reason(@accounts_by_id[order.ml_account_id], key, shipment, active)
+      waiting = key == "invoiced" && %w[invoice_pending waiting_for_carrier_authorization].include?(shipment&.dig("substatus"))
       {
         key: key, label: key ? STAGE_LABELS[key] : nil, document: document, late: late || false,
         post_deadline: deadline, release_date: release,
@@ -369,10 +373,21 @@ module Painel
         dce: emission&.summary,
         # etiqueta: "ready" (gerar, Faturado/Declarado), "reprint" (já gerada, ainda no ML como printed) ou nil
         label_state: Ml::ShippingLabels.state(shipment),
-        # DC-e confirmada, o ML ainda gerando o CT-e: em Faturado/Declarado, mas sem etiqueta até liberar
-        waiting_ml: key == "invoiced" && %w[invoice_pending waiting_for_carrier_authorization].include?(shipment&.dig("substatus")),
+        # documento emitido e o ML ainda não liberou a etiqueta: em Faturado/Declarado, sem etiqueta até liberar
+        waiting_ml: waiting,
+        waiting_reason: waiting ? waiting_reason(document, emission) : nil,
+        # o que já foi emitido e o que falta (conta com DC-e: DC-e e nota no ERP; demais: só a nota no ERP)
+        docs: { dce: document == "dce" ? (emission&.status == "emitida" ? "emitida" : emission&.status == "processando" ? "processando" : "pendente") : nil,
+                nfe: @erp_invoices&.dig(order.order_id, :status) == "emitida" ? "emitida" : "pendente" },
         ml_url: "https://www.mercadolivre.com.br/vendas/#{order.pack_id || order.order_id}/detalhe"
       }
+    end
+
+    def waiting_reason(document, emission)
+      return "Aguardando o ML liberar a etiqueta" if emission&.status == "emitida"
+      return "Falta a DC-e para o ML liberar a etiqueta" if document == "dce"
+
+      "Aguardando a NF-e chegar ao ML para liberar a etiqueta"
     end
 
     def parse_time(value)

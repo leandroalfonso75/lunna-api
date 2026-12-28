@@ -282,3 +282,23 @@ atualizava de 60 em 60 s. Desde então:
 - DC-e confirmada com o envio ainda em `invoice_pending`: a venda já aparece em **Faturado/Declarado** com "Aguardando o
   ML liberar a etiqueta" (`stage.waiting_ml`); Gerar etiquetas fica bloqueado até o ML liberar.
 - A janela da DC-e avisa a tela a cada emissão concluída e a lista se atualiza na hora, e de novo em 8 s e 20 s.
+
+## Perfil fiscal, NF-e + DC-e e documento faltante (28/12/2026)
+
+Pedidos do dono no mesmo dia:
+- **DC-e só para Pessoa Física e PJ não contribuinte** (developers.mercadolivre.com.br/pt_br/integracao-dce). O ML não
+  informa se a PJ é contribuinte (conferido com GET em `/users/me`: só `identification.type` e `company.state_tax_id`, a
+  Inscrição Estadual; não há campo de contribuinte, e as rotas de dados fiscais não aceitam GET). Por isso
+  `ml_accounts.fiscal_profile` (pf, pj_nao_contribuinte, pj_contribuinte; nulo = automático): conta CPF é PF automática;
+  CNPJ começa como PJ contribuinte e o administrador troca em **Configurações > Contas > Perfil fiscal**, que mostra se o
+  cadastro no ML tem Inscrição Estadual (`state_tax_id_present`, lido na sincronização). `MlAccount#content_declaration?`
+  segue o perfil; nas contas sem DC-e não aparece botão, rótulo nem aviso de DC-e (a LUNNA_SHOP, CNPJ com IE, fica sem).
+- **Documento faltante:** emitido só um dos documentos (a DC-e pelo Lunna, ou a nota no ERP pelo Lunna), a venda vai para
+  Faturado/Declarado mesmo com o envio ainda em `invoice_pending`; ali `stage.waiting_ml` + `waiting_reason` ("Falta a
+  DC-e para o ML liberar a etiqueta", "Aguardando o ML liberar a etiqueta") e `stage.docs` ("DC-e ✓ · NF-e pendente" na
+  linha). Os botões Emitir nota no ERP e Emitir DC-e continuam valendo ali; a DC-e só enquanto o ML ainda espera o
+  documento (`invoice_pending`; liberada a etiqueta, o ML já tem o documento). Erro do ML vira a mensagem da emissão.
+- **Botão Emitir NF-e e DC-e** (barra das vendas marcadas, aba Aprovado, conta com DC-e): a janela da nota no ERP com uma
+  confirmação só (documentos fiscais, sem volta); depois da nota, a DC-e de cada carrinho com nota (emitida agora ou
+  antes) pelo `POST /api/sales/content_declarations`, com os dois resultados separados. Carrinho em que a nota deu erro
+  fica sem DC-e. Só libera se todas as marcadas estiverem aptas à DC-e.

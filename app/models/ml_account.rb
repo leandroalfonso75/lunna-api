@@ -59,9 +59,20 @@ class MlAccount < ApplicationRecord
   def lunna_stock? = cost_source == "lunna"
   def group? = false
 
-  # Conta CPF (pessoa física): o ML pede a Declaração de Conteúdo (DC-e) no lugar da NF-e (28/12/2026). O tipo vem do
-  # perfil no ML (Ml::Sync::Profile); sem leitura ainda, vale NF-e.
-  def content_declaration? = doc_type == "CPF"
+  # DC-e no lugar da NF-e (28/12/2026): só vendedor Pessoa Física (CPF) e PJ não contribuinte, conforme
+  # developers.mercadolivre.com.br/pt_br/integracao-dce. O ML não diz se a PJ é contribuinte: CPF é PF automático; CNPJ
+  # começa como contribuinte e o administrador troca em Configurações > Contas (fiscal_profile). Sem leitura, NF-e.
+  FISCAL_PROFILES = %w[pf pj_nao_contribuinte pj_contribuinte].freeze
+  validates :fiscal_profile, inclusion: { in: FISCAL_PROFILES }, allow_nil: true
+  validate { errors.add(:fiscal_profile, "de conta CPF é sempre Pessoa Física") if doc_type == "CPF" && fiscal_profile.present? && fiscal_profile != "pf" }
+
+  def effective_fiscal_profile
+    return "pf" if doc_type == "CPF"
+
+    self[:fiscal_profile].presence || "pj_contribuinte"
+  end
+
+  def content_declaration? = %w[pf pj_nao_contribuinte].include?(effective_fiscal_profile) && doc_type.present?
   def fiscal_document = content_declaration? ? "dce" : "nfe"
   # Formato das etiquetas de envio da conta (pdf ou zpl), o último escolhido em Vendas › Gerar etiquetas.
   def label_format = (self[:settings] || {})["label_format"].presence || "pdf"

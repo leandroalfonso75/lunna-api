@@ -10,12 +10,14 @@ class MlAccountsController < ApplicationController
     render json: { ml_accounts: Current.company.ml_accounts.order(:created_at).map { |account| ml_account_payload(account) } }
   end
 
-  # PATCH /api/ml_accounts/:id → configurações da conta (admin): ROAS Objetivo do Ads ligado/desligado e o valor.
+  # PATCH /api/ml_accounts/:id → configurações da conta (admin): ROAS Objetivo do Ads ligado/desligado e o valor;
+  # perfil fiscal (pf, pj_nao_contribuinte, pj_contribuinte; vazio = automático), que decide se a conta usa DC-e.
   def update
     return render_errors([ "sem permissão" ], status: :forbidden) unless Current.user&.admin?
 
     account = Current.company.ml_accounts.find(params[:id])
-    attrs = params.permit(:ads_roas_target_enabled, :ads_roas_target, :cost_source).to_h
+    attrs = params.permit(:ads_roas_target_enabled, :ads_roas_target, :cost_source, :fiscal_profile).to_h
+    attrs["fiscal_profile"] = attrs["fiscal_profile"].presence if attrs.key?("fiscal_profile")
     attrs["ads_roas_target"] = attrs["ads_roas_target"].to_s.tr(",", ".").presence if attrs.key?("ads_roas_target")
     if ActiveModel::Type::Boolean.new.cast(attrs["ads_roas_target_enabled"]) && (attrs["ads_roas_target"] || account.ads_roas_target).blank?
       return render_errors([ "Informe o ROAS Objetivo para ligar." ], status: :unprocessable_content)
