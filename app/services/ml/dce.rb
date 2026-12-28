@@ -130,22 +130,31 @@ module Ml
       nil # {"coverages":[]}: ainda sem DC-e
     end
 
-    def self.covered?(info) = info.is_a?(Hash) && COVERED.include?(info["status"].to_s) &&
-                              Array(info["documents"]).any? { |d| d["document_type"] == "DCE" && d["status"] != "rejected" }
-
-    def self.failed?(info)
-      info.is_a?(Hash) && (info["status"].to_s.casecmp?("error") ||
-        Array(info["documents"]).any? { |d| d["document_type"] == "DCE" && d["status"] == "rejected" })
+    # Emitida: status "COVERED" (o que o ML devolve de verdade, 28/12/2026) ou "completed" (o da documentação), com algum
+    # documento e nenhum recusado. O tipo do documento vem "DCE" nas vendas reais e "NFe" no exemplo da documentação.
+    def self.covered?(info)
+      docs = info.is_a?(Hash) ? Array(info["documents"]) : []
+      COVERED.any? { |s| s.casecmp?(info&.dig("status").to_s) } && docs.any? && docs.none? { |d| d["status"] == "rejected" }
     end
 
+    def self.failed?(info)
+      info.is_a?(Hash) && (info["status"].to_s.casecmp?("error") || Array(info["documents"]).any? { |d| d["status"] == "rejected" })
+    end
+
+    # O campo error vem em todo documento, vazio quando não há erro.
     def self.error_of(info)
-      doc = Array(info["documents"]).find { |d| d["error"].present? } || {}
-      msg = doc.dig("error", "message").presence || info["sub_status"].presence || "erro na emissão"
+      msg = Array(info["documents"]).filter_map { |d| d.dig("error", "message").presence }.first ||
+            info["sub_status"].presence || "erro na emissão"
       "O Mercado Livre recusou a DC-e: #{msg}"
     end
 
+    def self.dce_document(documents)
+      docs = Array(documents)
+      docs.find { |d| d["document_type"].to_s.casecmp?("DCE") } || docs.find { |d| !d["document_type"].to_s.casecmp?("CTE") } || {}
+    end
+
     def self.finish!(emission, info)
-      dce = Array(info["documents"]).find { |d| d["document_type"] == "DCE" } || {}
+      dce = dce_document(info["documents"])
       emission.update!(status: "emitida", ml_status: info["status"], dce_key: dce["dce_key"], error: nil,
                        documents: Array(info["documents"]).map { |d| d.slice("dce_key", "document_type", "status", "files") },
                        emitted_at: Time.current)

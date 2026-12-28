@@ -14,7 +14,7 @@ class MlDceEmission < ApplicationRecord
           Array(ids).map(&:to_s))
   }
 
-  def dce_document = Array(documents).find { |d| d["document_type"] == "DCE" }
+  def dce_document = Ml::Dce.dce_document(documents).presence
 
   # Arquivos para baixar pelo Lunna: DC-e e CT-e, em PDF e XML.
   def files

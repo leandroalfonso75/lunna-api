@@ -83,6 +83,19 @@ RSpec.describe Ml::Dce do
     expect(emission.reload).to have_attributes(status: "erro", error: "O Mercado Livre recusou a DC-e: Peso inválido")
   end
 
+  it "aceita também o formato do exemplo da documentação (status completed, documento NFe, error vazio)" do
+    doc_example = { status: "completed", sub_status: "issued", documents: [
+      { dce_key: "doc-789", document_type: "NFe", status: "issued", files: [ { location: "https://x", format: "pdf" } ],
+        error: { code: "", message: "" } } ] }.to_json
+    stub_request(:get, info_url).to_return(none, { status: 200, body: doc_example })
+    stub_request(:post, emit_url).to_return(status: 200, body: { id: "94e95c5fc1356f8e4c2bf779dce40000" }.to_json)
+
+    described_class.process!(emission)
+
+    expect(emission.reload).to have_attributes(status: "emitida", dce_key: "doc-789", coverage_id: "94e95c5fc1356f8e4c2bf779dce40000")
+    expect(emission.files).to eq([ { document: "NFe", key: "doc-789", format: "pdf" } ])
+  end
+
   it "LUNNA_ML_DCE_WRITES=off: nada é enviado ao ML" do
     stub_request(:get, info_url).to_return(none)
     post = stub_request(:post, emit_url)
