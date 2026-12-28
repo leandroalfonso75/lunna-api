@@ -157,4 +157,61 @@ RSpec.describe "/api/sales/erp_invoices", type: :request do
     expect(olist).to have_received(:create_order).once
     expect(ErpInvoice.where(order_id: 9001).count).to eq(1)
   end
+  describe "carrinho: uma nota com todos os produtos (28/12/2026)" do
+    before do
+      create(:olist_product, company: company, sku: "SKU-2", cost_price: 9, status: "A", kind: "S", olist_id: 778)
+      MlOrder.where(order_id: 9001).update_all(pack_id: 555, shipping_id: 700)
+      MlOrder.create!(order_id: 9003, ml_account: account, status: "paid", date_created: 1.day.ago, total_amount: 25, pack_id: 555, shipping_id: 700)
+      MlOrderItem.create!(order_id: 9003, item_id: "MLB1", sku: "SKU-2", title: "Stick BR02", quantity: 1, unit_price: 25)
+      MlOrder.create!(order_id: 9004, ml_account: account, status: "cancelled", date_created: 1.day.ago, total_amount: 5, pack_id: 555)
+      allow(olist).to receive(:contacts).and_return({ "itens" => [ { "id" => 31, "situacao" => "A" } ] })
+      allow(olist).to receive(:create_order).and_return({ "id" => 41, "numeroPedido" => "1500" })
+      allow(olist).to receive(:generate_invoice).and_return({ "id" => 51, "numero" => 321, "serie" => 1 })
+      allow(olist).to receive(:authorize_invoice).and_return({ "situacao" => 6, "chaveAcesso" => "3526" })
+      allow(olist).to receive(:invoice_link).and_return({ "link" => "https://danfe" })
+      allow(olist).to receive(:add_order_markers)
+      allow(olist).to receive(:update_order_status)
+    end
+
+    it "marcar uma venda do carrinho já leva a outra: a conferência mostra uma nota com os dois produtos e o valor somado" do
+      post "/api/sales/erp_invoices/preview", params: { account_id: account.id, order_ids: [ 9003 ] }, headers: auth_headers(admin)
+
+      expect(json["sales"].size).to eq(1)
+      cart = json["sales"].first
+      expect(cart).to include("order_id" => 9001, "order_ids" => [ 9001, 9003 ], "pack_id" => 555, "total" => 85.0, "ready" => true)
+      expect(cart["items"].map { |i| [ i["key"], i["sku"], i["quantity"] ] }).to eq([ [ "9001:MLB1", "SKU-1", 2 ], [ "9003:MLB1", "SKU-2", 1 ] ])
+    end
+
+    it "emite um pedido e uma nota para o carrinho inteiro; a nota aparece nas duas vendas e não sai outra" do
+      post "/api/sales/erp_invoices",
+        params: { account_id: account.id, order_ids: [ 9001, 9003 ], mode: "outro", values: { "9001" => { "9001:MLB1" => "10", "9003:MLB1" => "7,5" } } },
+        headers: auth_headers(admin)
+
+      expect(json["results"].size).to eq(1)
+      expect(json["results"].first).to include("ok" => true, "order_ids" => [ 9001, 9003 ])
+      expect(json["results"].first["message"]).to include("Carrinho: 2 vendas na mesma nota")
+      expect(olist).to have_received(:create_order).once.with(hash_including(
+        numeroOrdemCompra: "555", observacoes: "Saída de estoque — venda LOJA_B carrinho 555 (vendas 9001, 9003)",
+        itens: [ hash_including(produto: { id: 777 }, quantidade: 2, valorUnitario: 10.0), hash_including(produto: { id: 778 }, quantidade: 1, valorUnitario: 7.5) ]))
+      expect(ErpInvoice.last).to have_attributes(order_id: 9001, order_ids: [ 9001, 9003 ], amount: 27.5)
+
+      get "/api/sales", params: { account_id: account.id }, headers: auth_headers(admin)
+      notes = json["sales"].to_h { |r| [ r["order_id"], r.dig("erp_invoice", "number") ] }
+      expect(notes).to include(9001 => 321, 9003 => 321)
+
+      post "/api/sales/erp_invoices", params: { account_id: account.id, order_ids: [ 9003 ] }, headers: auth_headers(admin)
+      expect(json["results"].first).to include("ok" => false)
+      expect(json["results"].first["message"]).to include("já tem nota emitida no ERP (nº 321)")
+      expect(olist).to have_received(:create_order).once
+    end
+
+    it "nota antiga feita só para uma venda do carrinho bloqueia o carrinho e avisa qual venda tem a nota" do
+      ErpInvoice.create!(company: company, ml_account: account, order_id: 9003, order_ids: [ 9003 ], status: "emitida", number: 3411)
+
+      post "/api/sales/erp_invoices/preview", params: { account_id: account.id, order_ids: [ 9001 ] }, headers: auth_headers(admin)
+
+      expect(json["sales"].first["problems"]).to include("nota já emitida no ERP (nº 3411) na venda 9003 do carrinho")
+      expect(json["sales"].first["ready"]).to be(false)
+    end
+  end
 end

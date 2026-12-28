@@ -31,10 +31,12 @@ module Ml
         ).order(Arel.sql("shipment_synced_at ASC NULLS FIRST, date_created DESC"))
       end
 
-      # Relê o envio na próxima rodada (ex.: logo depois de emitir a nota no ERP ou abrir a DC-e no ML).
+      # Relê o envio na próxima rodada (ex.: logo depois de emitir a nota, a DC-e ou a etiqueta). Todas as vendas do mesmo
+      # envio (carrinho) entram, porque cada uma guarda a sua cópia do envio.
       def self.refresh_soon!(orders)
         ids = Array(orders).map { |o| o.respond_to?(:order_id) ? o.order_id : o }
-        MlOrder.where(order_id: ids).where.not(shipping_id: nil).update_all(shipment_synced_at: nil)
+        shipping_ids = MlOrder.where(order_id: ids).where.not(shipping_id: nil).select(:shipping_id)
+        MlOrder.where(shipping_id: shipping_ids).update_all(shipment_synced_at: nil)
       end
 
       def self.call(client, account, limit:, since: nil)

@@ -241,3 +241,22 @@ Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, em
     label_format), que devolve o arquivo.
   - Pendência: a documentação pede assinar o tópico `shipments` nas notificações do ML; o Lunna não usa notificações e
     relê os envios ativos a cada 5 min.
+
+## Nota fiscal no ERP: uma por carrinho (28/12/2026)
+
+Botão **Emitir nota fiscal no ERP** (desde 17/12/2026, `Olist::SaleInvoice`, `erp_invoices`, `POST /api/sales/erp_invoices`
+e `/preview`): para as vendas marcadas, o Lunna cria um pedido no ERP (marcador "Saída <conta>"), gera a nota, manda
+autorizar e passa o pedido para "Enviado".
+- **Carrinho** (pedido do dono em 28/12/2026): o ML exige uma nota por envio com todos os itens, e as vendas do mesmo
+  carrinho (`pack_id`) viajam juntas. Marcar uma venda do carrinho já leva as outras (mesma conta, não canceladas): um
+  pedido e uma nota no ERP com todos os produtos e o valor somado (`numeroOrdemCompra` = carrinho; observação
+  "venda <conta> carrinho <pack> (vendas a, b)"). A conferência mostra "Carrinho com N vendas: será emitida 1 nota com
+  M produtos". A nota fica em todas as vendas (`erp_invoices.order_ids`; `order_id` = a de menor número) e nenhuma
+  outra é emitida para o carrinho, nem quando uma nota antiga (de antes da regra) cobre só uma das vendas: a tela avisa
+  em qual venda ela está.
+- Cada linha da nota tem `key` = venda + anúncio (o carrinho pode ter o mesmo anúncio em duas vendas, ex.: duas cores);
+  no modo "outro valor", `values[venda principal][key]`.
+- Antes da regra, em produção, dois carrinhos da MANUORTIZ ficaram com nota de um produto só: carrinho 2000016782729553
+  (NF 3411, venda 2000020355889936, 22/12; a venda 2000020355895492 ficou sem nota) e carrinho 2000016781723903
+  (NF 3412, venda 2000020354816042, 22/12; as vendas 2000020354807270 e 2000020354814126 ficaram sem nota).
+- A DC-e segue a mesma ideia: uma por envio (ver acima); a janela avisa que as vendas do carrinho vão juntas.
