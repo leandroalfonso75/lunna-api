@@ -160,6 +160,9 @@ Pedido do dono: mostrar o quanto o rebate do Mercado Livre rende e a margem de c
   - Vendas já importadas: `Ml::SaleFeeRebatesBackfillJob.perform_later(conta_id)` (ou com `since: "2026-12-01"`), em
     lotes com pausa de 15 s. O faturamento aceita poucas chamadas por minuto e devolve o 429 como 400
     ("...[ML_DETAILS_BY_ORDER][429]"): o backfill espera 60 s e tenta o mesmo lote de novo.
+    O token do ML é renovado antes de cada lote (uma rodada pode passar do que resta do token: em 27/12/2026 a carga
+    parou com "token inválido"). Se o ML recusar o token (401), o job marca o token como vencido e se reagenda em 1 min
+    para renovar, até 3 vezes seguidas.
   - Card **Ganhos com Rebate**: soma do rebate das vendas não canceladas no período/filtro (`summary.fee_rebate`), com
     "Desconto na tarifa do ML em N vendas" e, se faltar leitura, "x ainda sem leitura" (`orders_without_rebate`).
     Cada venda traz `economics.fee_rebate` (null = não lido) e `fee_gross`.

@@ -6,7 +6,8 @@
 module Ml
   module Sync
     module SaleFeeRebates
-      Result = Struct.new(:count, :notes, :remaining, keyword_init: true)
+      # unauthorized: o ML recusou o token (401) no meio da leitura; quem chamou decide se tenta de novo.
+      Result = Struct.new(:count, :notes, :remaining, :unauthorized, keyword_init: true)
       BATCH = 50
       PAUSE = 15         # segundos entre lotes: o faturamento do ML aceita poucas chamadas por minuto
       LIMIT_WAIT = 60    # o ML devolve o 429 do faturamento como 400 ("...[ML_DETAILS_BY_ORDER][429]"): espera e tenta de novo
@@ -26,7 +27,9 @@ module Ml
       end
 
       # batches: quantos lotes nesta chamada; sleeper/pause: espera entre lotes (limite de taxa do faturamento do ML).
-      def self.call(client, account, batches: 1, since: nil, sleeper: ->(s) { sleep(s) }, pause: PAUSE)
+      # renew: chamado antes de cada lote, devolve o cliente com o token renovado (uma rodada longa da carga pode
+      # passar da validade do token do ML; em 27/12/2026 a carga parou com o token vencido no meio de uma rodada).
+      def self.call(client, account, batches: 1, since: nil, sleeper: ->(s) { sleep(s) }, pause: PAUSE, renew: nil)
         notes = []
         done = 0
         batches.times do |i|
@@ -34,13 +37,14 @@ module Ml
           break if orders.empty?
 
           sleeper.call(pause) if i.positive?
+          client = renew.call if renew
           response = fetch(client, orders.map(&:order_id), sleeper, retries: batches > 1 ? LIMIT_RETRIES : 0)
           done += store(account, orders, response)
         end
         Result.new(count: done, notes: notes, remaining: pending(account, since: since).count)
       rescue Ml::Client::Error => e
         notes << "rebate da tarifa: #{e.message.truncate(160)}"
-        Result.new(count: done, notes: notes, remaining: pending(account, since: since).count)
+        Result.new(count: done, notes: notes, remaining: pending(account, since: since).count, unauthorized: e.status == 401)
       end
 
       def self.fetch(client, ids, sleeper, retries:)
