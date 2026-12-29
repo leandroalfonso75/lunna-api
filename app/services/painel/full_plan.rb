@@ -158,6 +158,9 @@ module Painel
       "nunca"
     end
 
+    # Página do produto de catálogo no Mercado Livre, onde o anúncio vencedor aparece em destaque (botão "Ver catálogo").
+    def catalog_url(product_id) = product_id.present? ? "https://www.mercadolivre.com.br/p/#{product_id}" : nil
+
     # situação do anúncio de catálogo (lida a cada 30 min, Ml::Sync::CatalogStatus): ganhando, perdendo ou fora do catálogo
     def catalog_of(members)
       cat = members.find { |m| m.catalog_listing == true && m.status == "active" }
@@ -165,7 +168,8 @@ module Painel
 
       status = { "winning" => "ganhando", "sharing_first_place" => "ganhando", "competing" => "perdendo" }[cat.catalog_status] || "fora"
       { item_id: cat.item_id, status: status, price: cat.price&.to_f, price_to_win: cat.catalog_price_to_win&.to_f,
-        winner_price: cat.catalog_winner_price&.to_f, checked_at: cat.catalog_checked_at }
+        winner_price: cat.catalog_winner_price&.to_f, checked_at: cat.catalog_checked_at,
+        product_id: cat.catalog_product_id, url: catalog_url(cat.catalog_product_id) }
     end
 
     def sales(items, days)
