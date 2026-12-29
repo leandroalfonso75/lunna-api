@@ -19,8 +19,8 @@ Campanhas e anúncios de publicidade (**Product Ads**) do Mercado Livre dos últ
   Ao clicar abre a configuração (metas, orçamento, datas), o resultado (vendas diretas, indiretas e orgânicas) e um
   gráfico por dia, com o atalho "Ver os anúncios ativos desta campanha" (abre a aba Anúncios já filtrada pela campanha e
   por "Ativos"). Abaixo dos três cards fica a **Evolução semanal** (ver abaixo).
-- **Aba Anúncios:** os anúncios em campanha, **agrupados pelo anúncio pai** (ver abaixo), com foto, campanha,
-  investimento, vendas, ACOS, ROAS, unidades, cliques e impressões. Filtros por campanha, situação (ativo/pausado),
+- **Aba Anúncios:** os anúncios em campanha, **agrupados pelo anúncio pai** (ver abaixo), com foto, coluna
+  **Campanha**, investimento, vendas, ACOS, ROAS, unidades, cliques e impressões. Filtros por campanha, situação (ativo/pausado),
   desempenho e busca por título, código ou SKU; ordenação por qualquer coluna; totais do filtro no rodapé.
 - **Sinais por anúncio:** "Gastou e não vendeu" (investimento ≥ R$ 10 e nenhuma unidade), "ACOS acima da meta" (mais de
   20% acima da meta da campanha) e "Dentro da meta".
@@ -57,6 +57,13 @@ Cada variação é um anúncio MLB próprio e o pai é a família (`ml_ad_items.
   `ads_total` = anúncios dentro delas). A busca por MLB, SKU (`Painel::ItemSkus`) ou título de uma variação encontra o
   pai, devolve as variações encontradas em `matched_item_ids` (primeiro na lista) e a tela já abre o pai nelas; o nome
   ou o código da família encontra o pai inteiro. As métricas do pai são sempre as de todas as variações.
+
+## Coluna Campanha (29/12/2026, pedido do usuário)
+A lista de anúncios tem a coluna própria **Campanha** (antes o nome aparecia só embaixo do título), ordenável
+(`sort=campaign`: nome em ordem alfabética, Z-A no descendente; dentro da campanha, maior investimento primeiro). A linha
+do anúncio pai mostra a campanha dele (o pai inteiro fica numa campanha só). Quando a mesma família também está em
+outra campanha (ex.: o anúncio de catálogo), a linha avisa "também em: …" (`other_campaigns`, calculado sobre todos os
+anúncios da conta, mesmo com o filtro de campanha). Campanha pausada ou removida aparece com a situação ao lado do nome.
 
 ## Evolução semanal da campanha (27/12/2026, pedido do usuário)
 `GET /api/ads/campaigns/:id/weekly` (`Painel::AdsWeekly`), lido só quando a campanha é aberta na tela; em "Todas as
