@@ -12,7 +12,7 @@ module Painel
     DEFAULT_PERIOD = "30d"
     MAX_DAYS = 90
     PER_PAGES = [ 25, 50, 100 ].freeze
-    ITEM_SORTS = %w[cost total_amount acos roas clicks prints units organic_units real_units cost_per_real_sale title price].freeze
+    ITEM_SORTS = %w[cost total_amount acos roas clicks prints units organic_units real_units cost_per_real_sale title price campaign].freeze
     # Campos que, na lista de anúncios, vêm das linhas diárias (ml_ad_item_dailies, as mesmas da seção Vendas); anúncio
     # sem linha no período = zero
     DAILY_ZERO = { "cost" => 0.0, "clicks" => 0, "prints" => 0, "total_amount" => 0.0, "units_quantity" => 0 }.freeze
@@ -88,7 +88,7 @@ module Painel
         raw = raw.merge(daily[item.item_id] || DAILY_ZERO) if daily
         item_payload(item, raw, campaigns, real_units: real[item.item_id].to_i, skus: skus[item.item_id] || [])
       end
-      rows = group_by_parent(ads.zip(children), campaigns)
+      rows = with_other_campaigns(group_by_parent(ads.zip(children), campaigns), campaigns)
       rows = rows.select { |r| r[:status] == @params[:status].to_s } if %w[active paused].include?(@params[:status].to_s)
       rows = apply_search(rows)
       rows = rows.select { |r| r[:flag] && r[:flag][:key] == @params[:flag].to_s } if @params[:flag].present?
@@ -277,6 +277,27 @@ module Painel
       end
     end
 
+    # Coluna "Campanha" (29/12/2026): o anúncio pai inteiro fica numa campanha, mas o anúncio de catálogo da mesma família
+    # pode estar em outra; a linha avisa em quais outras campanhas a família também está (`other_campaigns`).
+    def with_other_campaigns(rows, campaigns)
+      families = rows.filter_map { |r| r[:family_id].presence }.uniq
+      return rows.map { |r| r.merge(other_campaigns: []) } if families.empty?
+
+      by_family = @account.ml_ad_items.where(family_id: families).distinct.pluck(:family_id, :campaign_id)
+                          .group_by(&:first).transform_values { |pairs| pairs.map(&:last).uniq }
+      rows.map do |row|
+        ids = Array(by_family[row[:family_id]]) - [ row[:campaign][:id] ]
+        others = ids.map do |id|
+          { id: id, name: campaigns[id]&.name || "Campanha encerrada", status: campaigns[id]&.status, status_label: campaign_status_label(campaigns[id]) }
+        end
+        row.merge(other_campaigns: others.sort_by { |c| c[:name].to_s })
+      end
+    end
+
+    def campaign_status_label(campaign)
+      campaign ? CAMPAIGN_STATUS.fetch(campaign.status, [ campaign.status.to_s ]).first : nil
+    end
+
     def parent_payload(list, campaigns)
       first = list.first.first
       variations = list.map(&:last).sort_by { |v| [ -v[:metrics][:cost], v[:item_id] ] }
@@ -309,7 +330,8 @@ module Painel
       {
         item_id: item.item_id, title: item.title, thumbnail: item.thumbnail, permalink: item.permalink, price: item.price&.to_f,
         status: item.status, status_label: STATUS_LABELS.fetch(item.status, item.status), family_id: item.family_id, skus: skus,
-        campaign: { id: item.campaign_id, name: campaign&.name || "Campanha encerrada", status: campaign&.status },
+        campaign: { id: item.campaign_id, name: campaign&.name || "Campanha encerrada", status: campaign&.status,
+                    status_label: campaign_status_label(campaign) },
         listing_type: item.listing_type_id, logistic_type: item.logistic_type, catalog: item.catalog_listing,
         buy_box_winner: item.buy_box_winner, recommended: item.recommended, has_discount: item.has_discount,
         metrics: metrics, flag: item_flag(metrics, campaign)
@@ -359,6 +381,8 @@ module Painel
 
     def sort_items(rows)
       key = item_sort
+      return sort_by_campaign(rows) if key == "campaign"
+
       rows.sort_by do |r|
         value = case key
         when "title" then r[:title].to_s.downcase
@@ -373,6 +397,14 @@ module Painel
           [ nil_last, item_dir == "asc" ? (value || 0) : -(value || 0) ]
         end
       end
+    end
+
+    # Por campanha: nome em ordem alfabética (Z-A no descendente) e, dentro da campanha, maior investimento primeiro.
+    def sort_by_campaign(rows)
+      groups = rows.group_by { |r| r[:campaign][:name].to_s.downcase }
+      names = groups.keys.sort
+      names.reverse! if item_dir == "desc"
+      names.flat_map { |name| groups[name].sort_by { |r| [ -r[:metrics][:cost].to_f, r[:key].to_s ] } }
     end
 
     def paging

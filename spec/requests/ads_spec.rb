@@ -262,6 +262,37 @@ RSpec.describe "/api/ads", type: :request do
     end
   end
 
+  describe "coluna Campanha (29/12/2026)" do
+    before do
+      campaign(1, name: "Maquiagens")
+      campaign(2, name: "Catálogo")
+      ad("MLB11", 1, { "cost" => 30.0 }, family: [ "F1", "Base" ])
+      ad("MLB12", 1, { "cost" => 20.0 }, family: [ "F1", "Base" ])
+      ad("MLB13", 2, { "cost" => 5.0 }, family: [ "F1", "Base" ])
+      ad("MLB20", 2, { "cost" => 40.0 }, title: "Gloss")
+      ad("MLB30", 1, { "cost" => 10.0 }, title: "Rímel")
+    end
+
+    it "ordena pela campanha (nome e, dentro dela, maior investimento) e avisa a família que está em outra campanha" do
+      get "/api/ads/items", params: { account_id: account.id, sort: "campaign", dir: "asc" }, headers: auth_headers(member)
+
+      expect(json["sort"]).to eq("campaign")
+      expect(json["items"].map { |i| i["key"] }).to eq([ "MLB20", "MLB13", "F1:1", "MLB30" ])
+      parent = json["items"].find { |i| i["key"] == "F1:1" }
+      expect(parent["campaign"]).to include("id" => 1, "name" => "Maquiagens")
+      expect(parent["other_campaigns"]).to eq([ { "id" => 2, "name" => "Catálogo", "status" => "active", "status_label" => "Ativa" } ])
+      expect(json["items"].find { |i| i["key"] == "MLB13" }["other_campaigns"].map { |c| c["name"] }).to eq([ "Maquiagens" ])
+      expect(json["items"].find { |i| i["key"] == "MLB30" }["other_campaigns"]).to eq([])
+
+      get "/api/ads/items", params: { account_id: account.id, sort: "campaign", dir: "desc" }, headers: auth_headers(member)
+      expect(json["items"].map { |i| i["key"] }).to eq([ "F1:1", "MLB30", "MLB20", "MLB13" ])
+
+      # filtrando por uma campanha, o aviso continua mostrando a outra
+      get "/api/ads/items", params: { account_id: account.id, campaign_id: 1 }, headers: auth_headers(member)
+      expect(json["items"].find { |i| i["key"] == "F1:1" }["other_campaigns"].map { |c| c["name"] }).to eq([ "Catálogo" ])
+    end
+  end
+
   describe "GET /api/ads/campaigns/:id/weekly" do
     let(:today) { Date.new(2026, 12, 27) }
     let(:base) { [ "F1", "Base Stick" ] }
