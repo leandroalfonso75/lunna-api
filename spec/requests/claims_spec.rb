@@ -389,6 +389,95 @@ RSpec.describe "/api/claims", type: :request do
     end
   end
 
+  describe "anexos (fotos do comprador e anexo na resposta)" do
+    let(:base) { "https://api.mercadolibre.com/post-purchase/v1/claims" }
+    let(:players) { [ { "role" => "respondent", "type" => "seller", "available_actions" => [ { "action" => "send_message_to_complainant" } ] } ] }
+    let(:photo) { { "filename" => "233_abc-1.jpg", "original_filename" => "foto do defeito.jpg", "type" => "image/jpeg", "size" => 9 } }
+    let(:png) { "data:image/png;base64,#{Base64.strict_encode64('PNGDATA')}" }
+
+    before do
+      allow(Ml::OAuth).to receive(:refresh!)
+      claim(1, action_responsible: "seller", players: players, details_synced_at: Time.current,
+               messages: [ { "sender_role" => "complainant", "message" => "Veio quebrado", "message_date" => 1.hour.ago.iso8601, "attachments" => [ photo ] } ])
+      claim(2, players: [], action_responsible: "complainant")
+    end
+
+    it "mostra a foto do comprador pelo Lunna (o token do ML não sai) e só arquivos desta reclamação" do
+      dl = stub_request(:get, "#{base}/1/attachments/233_abc-1.jpg/download").to_return(status: 200, body: "JPEGBYTES", headers: { "Content-Type" => "image/jpeg" })
+
+      get "/api/claims/1", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(json["messages"].first["attachments"]).to eq([ photo ])
+
+      get "/api/claims/1/attachments/233_abc-1.jpg", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to eq("JPEGBYTES")
+      expect(response.media_type).to eq("image/jpeg")
+      expect(response.headers["Content-Disposition"]).to include("inline")
+      expect(response.headers["Cache-Control"]).to include("private")
+      expect(dl).to have_been_made.once
+
+      get "/api/claims/1/attachments/outro.jpg", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response).to have_http_status(:not_found)
+      get "/api/claims/2/attachments/233_abc-1.jpg", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response).to have_http_status(:not_found)
+      expect(dl).to have_been_made.once
+    end
+
+    it "tipo que não é imagem nem PDF vai como download" do
+      stub_request(:get, "#{base}/1/attachments/233_abc-1.jpg/download").to_return(status: 200, body: "<html>", headers: { "Content-Type" => "text/html" })
+      account.ml_claims.find_by(claim_id: 1).update!(messages: [ { "attachments" => [ photo.merge("type" => "text/html") ] } ])
+
+      get "/api/claims/1/attachments/233_abc-1.jpg", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response.media_type).to eq("application/octet-stream")
+      expect(response.headers["Content-Disposition"]).to include("attachment")
+    end
+
+    it "ML fora do ar: avisa sem quebrar" do
+      stub_request(:get, "#{base}/1/attachments/233_abc-1.jpg/download").to_return(status: 500, body: "erro")
+      get "/api/claims/1/attachments/233_abc-1.jpg", params: { account_id: account.id }, headers: auth_headers(member)
+      expect(response).to have_http_status(:bad_gateway)
+      expect(json["errors"].first).to include("não entregou o anexo")
+    end
+
+    it "anexo na resposta: valida, sobe ao ML e vai pelo filename junto da mensagem, com confirmação" do
+      post "/api/claims/1/attachments", params: { account_id: account.id, data: "data:text/plain;base64,eA==", name: "a.txt" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to include("JPG, PNG ou PDF")
+      post "/api/claims/2/attachments", params: { account_id: account.id, data: png, name: "x.png" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to include("não libera resposta")
+      post "/api/claims/1/attachments", params: { account_id: account.id, data: png, name: "x.png" }, headers: auth_headers(member), as: :json
+      expect(response).to have_http_status(:forbidden)
+
+      up = stub_request(:post, "#{base}/1/attachments").with { |r| r.body.include?("PNGDATA") && r.body.include?('filename="nota_fiscal.png"') }
+                                                     .to_return(status: 200, body: { user_id: 1, filename: "44739b8c.png", render_url: "https://s3/x" }.to_json)
+      post "/api/claims/1/attachments", params: { account_id: account.id, data: png, name: "nota fiscal.png" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:created)
+      expect(json).to eq("id" => "44739b8c.png", "name" => "nota_fiscal.png", "size" => 7)
+      expect(up).to have_been_made.once
+
+      allow(Ml::Sync::ClaimsCenter).to receive(:fetch_details).and_return({})
+      sent = stub_request(:post, "#{base}/1/actions/send-message")
+        .with(body: { receiver_role: "complainant", message: "Segue a nota.", attachments: [ "44739b8c.png" ] }.to_json).to_return(status: 201, body: "{}")
+      post "/api/claims/1/reply", params: { account_id: account.id, receiver_role: "complainant", message: "Segue a nota.", confirm: true,
+                                            attachments: [ { id: "44739b8c.png", name: "nota_fiscal.png" } ] }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:created)
+      expect(sent).to have_been_made.once
+      expect(MlClaimReply.last.message).to eq("Segue a nota.\n[anexos: nota_fiscal.png]")
+    end
+
+    it "no máximo 5 anexos por resposta; recusa do ML ao subir vira português" do
+      files = (1..6).map { |i| { id: "f#{i}.png", name: "f#{i}.png" } }
+      post "/api/claims/1/reply", params: { account_id: account.id, receiver_role: "complainant", message: "Oi", confirm: true, attachments: files },
+                                  headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json["errors"].first).to include("No máximo 5 anexos")
+      expect(MlClaimReply.count).to eq(0)
+
+      stub_request(:post, "#{base}/1/attachments").to_return(status: 400, body: { error: "invalid_extension", message: "bad" }.to_json)
+      post "/api/claims/1/attachments", params: { account_id: account.id, data: png, name: "x.png" }, headers: auth_headers(admin), as: :json
+      expect(json["errors"].first).to eq("O Mercado Livre recusou o anexo: o tipo do arquivo não é aceito.")
+    end
+  end
+
   describe "assistente de contestação" do
     before do
       MlOrder.create!(order_id: 10, ml_account: account, status: "paid", date_created: 12.days.ago, total_amount: 80,

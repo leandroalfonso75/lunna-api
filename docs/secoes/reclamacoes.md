@@ -123,8 +123,8 @@ reclamações; filtros e regras serão definidos depois, com os dados já no Lun
   142 sem custo, 54 com custos (R$ 2.609,21: devolução R$ 2.306, envio retido R$ 295, tarifas R$ 8) e 17 em andamento.
 - Busca por nº da reclamação ou da venda, comprador (apelido ou nome), produto, SKU ou motivo. Paginação de 50.
 - Linha de andamento da importação (total, abertas, quantas já têm detalhes completos, quando a lista foi lida).
-- Ao clicar: o detalhe completo — o que fazer e prazo (`detail`), venda, mensagens (texto sem HTML; anexos só como
-  nome/tipo/tamanho, os arquivos não são baixados), histórico da situação, ações, resolução esperada, evidências,
+- Ao clicar: o detalhe completo — o que fazer e prazo (`detail`), venda, mensagens (texto sem HTML; fotos e PDFs
+  anexados aparecem desde 29/12/2026, ver abaixo), histórico da situação, ações, resolução esperada, evidências,
   devolução, partes que o ML não devolveu na última leitura e, recolhido, os dados completos como vieram da API.
 - Venda fora dos 3 meses guardados no Lunna aparece como "fora do Lunna" (a reclamação existe, a venda não).
 
@@ -253,3 +253,19 @@ reclamações; filtros e regras serão definidos depois, com os dados já no Lun
 - A confirmação automática do assistente do ML ("Entendido. Vamos oferecer…"), que chega até 60 s depois da mensagem do
   vendedor, não conta como mensagem nova (`ClaimsQuery::AUTO_REPLY_WINDOW`).
 - `Ml::ClaimRefreshJob` roda na fila `claims`, com um worker próprio (`config/queue.yml`), e não espera mais a sincronização.
+
+## Fotos do comprador e anexo na resposta (29/12/2026)
+
+- **Fotos e PDFs das mensagens:** cada mensagem (no detalhe e na última mensagem do cartão "A atender") mostra os
+  anexos. Foto vira miniatura que abre grande ao clicar; PDF e outros viram link que abre numa nova guia.
+  O arquivo vem de `GET /api/claims/:id/attachments/:filename`. O Lunna busca no ML
+  (`GET /post-purchase/v1/claims/{id}/attachments/{filename}/download`, só leitura) a cada pedido, sem guardar, e o
+  navegador guarda em cache por um dia (`Cache-Control: private`). Só são servidos arquivos que aparecem nas mensagens
+  importadas daquela reclamação, e o token do ML não sai do servidor. Tipos fora de imagem/PDF vão como download.
+- **Anexo na resposta:** no formulário "Enviar mensagem", o botão "Anexar arquivo" sobe o arquivo ao ML na hora
+  (`POST /api/claims/:id/attachments` → `POST /post-purchase/v1/claims/{id}/attachments`, multipart `file`; o ML
+  devolve `filename`). Nada chega ao comprador antes de enviar a resposta com confirmação, que leva os nomes em
+  `attachments` (`POST .../actions/send-message`). Regras iguais às das Mensagens (`Ml::AttachmentData`): JPG, PNG ou
+  PDF, até 5 MB cada, até 5 por resposta. Espaços no nome viram `_` (o ML só aceita letras, números, ponto, hífen e
+  sublinhado). Os nomes ficam em `ml_claim_replies.message`, como `[anexos: ...]`.
+- **Ordem dos botões no cartão:** primeiro "Responder", depois "Já respondi no Mercado Livre".

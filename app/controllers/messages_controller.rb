@@ -10,11 +10,8 @@ class MessagesController < ApplicationController
   include CurrentAccount
 
   PER_PAGE = 20
-  # Anexos (21/12/2026): os tipos que o Mercado Livre recebe nas mensagens (o próprio ML recusa o resto) e o limite
-  # que a tela mostra ao usuário
-  ATTACHMENT_TYPES = { "image/jpeg" => "jpg", "image/png" => "png", "application/pdf" => "pdf" }.freeze
-  ATTACHMENT_MAX_BYTES = 5.megabytes
-  MAX_ATTACHMENTS = 5
+  # Anexos (21/12/2026): tipos e limites em Ml::AttachmentData (os mesmos das reclamações)
+  MAX_ATTACHMENTS = Ml::AttachmentData::MAX_FILES
   VIEWS = %w[aguardando todas].freeze
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
@@ -87,16 +84,11 @@ class MessagesController < ApplicationController
     conv = Current.account.ml_conversations.find_by!(pack_id: params[:pack_id])
     return render_errors([ "O Mercado Livre não deixa enviar mensagens nesta conversa." ], status: :unprocessable_content) unless conv.can_send?
 
-    m = params[:data].to_s.match(%r{\Adata:([\w/+.-]+);base64,(.+)\z}m)
-    ext = m && ATTACHMENT_TYPES[m[1]]
-    return render_errors([ "Tipo de arquivo não aceito. Envie JPG, PNG ou PDF." ], status: :unprocessable_content) unless ext
+    file = Ml::AttachmentData.parse(params[:data], params[:name])
+    return render_errors([ file.error ], status: :unprocessable_content) if file.error
 
-    bytes = Base64.decode64(m[2])
-    return render_errors([ "Arquivo maior que 5 MB." ], status: :unprocessable_content) if bytes.bytesize > ATTACHMENT_MAX_BYTES
-
-    name = params[:name].to_s.strip.gsub(/[^\w.\- ]/, "_").first(80).presence || "anexo.#{ext}"
-    name = "#{name}.#{ext}" unless name.downcase.end_with?(".#{ext}", (ext == "jpg" ? ".jpeg" : ".#{ext}"))
-    res = client.upload_message_attachment(bytes, filename: name, mime: m[1])
+    bytes, name = file.bytes, file.name
+    res = client.upload_message_attachment(bytes, filename: name, mime: file.mime)
     id = res["id"].presence || res["file_id"].presence
     return render_errors([ "O Mercado Livre não devolveu o anexo. Tente de novo." ], status: :unprocessable_content) if id.blank?
 
@@ -104,12 +96,7 @@ class MessagesController < ApplicationController
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Conversa não encontrada." ], status: :not_found)
   rescue Ml::Client::Error => e
-    msg = case e.message
-    when /invalid_extension|extension/i then "o tipo do arquivo não é aceito"
-    when /invalid_size|size|too large/i then "o arquivo é grande demais"
-    else e.message.to_s.split(" — ", 2).last.to_s.first(200)
-    end
-    render_errors([ "O Mercado Livre recusou o anexo: #{msg}." ], status: :unprocessable_content)
+    render_errors([ "O Mercado Livre recusou o anexo: #{Ml::AttachmentData.ml_reason(e)}." ], status: :unprocessable_content)
   end
 
   # A IA lê a conversa inteira (o que o comprador e a loja já escreveram), a venda, o envio e o produto, e sugere a

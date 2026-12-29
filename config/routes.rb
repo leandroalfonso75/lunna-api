@@ -228,6 +228,8 @@ Rails.application.routes.draw do
     get "claims/:id/partial_refund_offers", to: "claims#partial_refund_offers"
     get "claims/:id/return_cost", to: "claims#return_cost"
     post "claims/:id/reply", to: "claims#reply"
+    post "claims/:id/attachments", to: "claims#upload_attachment"
+    get "claims/:id/attachments/:filename", to: "claims#attachment", constraints: { filename: %r{[^/]+} }, format: false
     post "claims/:id/refresh", to: "claims#refresh"
     get "claims/:id/actions", to: "claims#actions"
     post "claims/:id/return_invoice_declared", to: "claims#declare_return_invoice"
