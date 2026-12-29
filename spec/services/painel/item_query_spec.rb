@@ -285,4 +285,34 @@ RSpec.describe Painel::ItemQuery do
       expect(ids({})).to eq(%w[MLB1])
     end
   end
+
+  describe "coluna Vendas (29/12/2026)" do
+    let!(:a) { create(:item_metric, ml_account: account, item_id: "MLB1", units_30d: 5, visits_7d: 1) }
+    let!(:b) { create(:item_metric, ml_account: account, item_id: "MLB2", units_30d: 40, visits_7d: 1) }
+    let!(:c) { create(:item_metric, ml_account: account, item_id: "MLB3", units_30d: 12, visits_7d: 1) }
+
+    before do
+      create(:ml_item, ml_account: account, item_id: "MLB1", sold_quantity: 900)
+      create(:ml_item, ml_account: account, item_id: "MLB2", sold_quantity: 60)
+      create(:ml_item, ml_account: account, item_id: "MLB3", sold_quantity: nil)
+    end
+
+    def ids(params) = call(params)[:items].map { |i| i[:id] }
+
+    it "mostra o total do ML e as unidades dos últimos 30 dias de cada anúncio" do
+      row = call(id: "MLB1")[:items].first
+      expect(row).to include(sales_total: 900, sales_30d: 5)
+    end
+
+    it "ordena pelo total (sem total no fim, nas duas direções) e pelos 30 dias" do
+      expect(ids(sort: "sales_total")).to eq(%w[MLB1 MLB2 MLB3])
+      expect(ids(sort: "sales_total", dir: "asc")).to eq(%w[MLB2 MLB1 MLB3])
+      expect(ids(sort: "units_30d")).to eq(%w[MLB2 MLB3 MLB1])
+      expect(ids(sort: "units_30d", dir: "asc")).to eq(%w[MLB1 MLB3 MLB2])
+    end
+
+    it "ordenar pelo total pagina sobre a lista inteira" do
+      expect(call(sort: "sales_total", per_page: 1, page: 2)[:items].map { |i| i[:id] }).to eq(%w[MLB2])
+    end
+  end
 end

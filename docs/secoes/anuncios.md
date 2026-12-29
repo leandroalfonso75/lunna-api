@@ -11,6 +11,20 @@ Tabela de anúncios do Mercado Livre com o **lucro antes Ads por unidade**.
   vendas, faturado, após tarifa), **Resultado por unidade**, Estoque e cadastro, Qualidade.
 - Ordenação por preço, estoque, cobertura, qualidade, título, SKU e **% de lucro antes Ads** (as colunas de custo e
   despesas não ordenam).
+- **Vendas** (depois de Estoque): total do ML e os últimos 30 dias; ordena pelo total (clique em "Vendas") ou pelos 30
+  dias (clique em "30d"). Ver "Coluna Vendas" abaixo. A aba Catálogo continua com a sua coluna "Vendas 30d".
+
+## Coluna Vendas (29/12/2026, pedido do dono; a mesma em Anúncios e na Curva ABC)
+- Unidades vendidas, total em destaque e "30d: N" embaixo; regra única na API (`Painel::SalesColumn`, campos
+  `sales_total` e `sales_30d`), e a mesma dica (`lunna-web/app/lib/salesColumn.ts`).
+- **Total**: `ml_items.sold_quantity`, o total do Mercado Livre desde a criação do anúncio (os pedidos importados só
+  começam em dez/2025). Conferido com a API do ML em 29/12/2026: é o número exato para o dono do anúncio (não por faixa),
+  conta unidades (não pedidos), soma as variações do anúncio e inclui parte das canceladas (MLB4954103843: 503 = 473
+  pagas + 29 canceladas + 1 reembolso parcial; MLB5344110015: 118, com 115 pagas e 8 canceladas). Cada anúncio tem o
+  seu: catálogo e tradicional do mesmo produto contam separado. Sem leitura do ML aparece "—".
+- **30d**: `item_metrics.units_30d`, unidades dos pedidos pagos dos últimos 30 dias completos (até ontem, fuso de São
+  Paulo). Não depende de filtro da tela.
+- Os dois números são unidades; o total do ML pode ser um pouco maior que os pedidos pagos por contar canceladas.
 
 ## Conta do lucro antes Ads (por unidade vendida)
 `preço de venda − custo − comissão − frete/taxas − despesas operacionais − imposto`
