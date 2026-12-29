@@ -39,8 +39,15 @@ RSpec.describe "Curva ABC (/api/abc)", type: :request do
         "id", "title", "status_label", "sku", "full", "curve", "group", "rank", "share_pct", "cum_pct",
         "visits_30d", "units_30d", "units_change_pct", "units_change_state", "is_new", "conversion_30d",
         "revenue_30d", "profit_month", "profit_is_before_cost", "margin_pct", "margin_state",
-        "suggestions_count", "urgent_count", "profit_state", "skus", "products", "catalog"
+        "suggestions_count", "urgent_count", "profit_state", "skus", "products", "catalog", "sales_total", "sales_30d"
       )
+    end
+
+    it "coluna Vendas: total do ML desde a criação (sold_quantity) e unidades pagas dos últimos 30 dias, como em Anúncios" do
+      MlItem.find("MLB1").update!(sold_quantity: 340)
+      get "/api/abc", params: { account_id: account.id }, headers: auth_headers(user)
+      row = json["rows"].find { |r| r["id"] == "MLB1" }
+      expect(row).to include("sales_total" => 340, "sales_30d" => 20)
     end
 
     it "curve=A filtra as linhas mas mantém o summary com as três curvas" do

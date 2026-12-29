@@ -15,15 +15,17 @@ module Painel
     COMPUTED_SORTS = %i[net_profit_pct net_profit_after_ads_pct].freeze
     # Curva ABC (a mesma da seção Curva ABC, Abc::Classifier) e data de criação no ML (pedido do usuário em 24/11/2026):
     # ordenadas em Ruby sobre a lista inteira. Curva: A, B, C (asc) ou C, B, A; sem curva (finalizado sem venda) no fim.
-    EXTRA_SORTS = %i[curve date_created].freeze
+    # Coluna Vendas (29/12/2026, Painel::SalesColumn): total do ML (ml_items.sold_quantity) em Ruby; 30d é coluna de
+    # item_metrics (units_30d) e ordena em SQL.
+    EXTRA_SORTS = %i[curve date_created sales_total].freeze
     CURVE_RANK = { "A" => 0, "B" => 1, "C" => 2 }.freeze
-    SORTABLE_COLUMNS = (NUMERIC_FILTERS + %i[title status sku] + COMPUTED_SORTS + EXTRA_SORTS).freeze
+    SORTABLE_COLUMNS = (NUMERIC_FILTERS + %i[title status sku units_30d] + COMPUTED_SORTS + EXTRA_SORTS).freeze
     ASC_DEFAULT_COLUMNS = %i[title status sku coverage_days curve].freeze
 
     # "Finalizados/inativos sem faturamento nos últimos 60 dias" (SPEC 6):
     # payload enxuto, sem under_review (esse ainda precisa de atenção).
     LEAN_STATUSES = %w[closed inactive].freeze
-    LEAN_KEEP = %i[id title status status_label sku price stock listing_type_label full links lean curve date_created catalog catalog_sync
+    LEAN_KEEP = %i[id title status status_label sku price stock listing_type_label full links lean curve date_created sales_total sales_30d catalog catalog_sync
                    family].freeze
 
     def self.call(account, params) = new(account, params).call
@@ -90,7 +92,11 @@ module Painel
     # Curva ou data de criação; sem valor vai sempre para o fim; desempate por visitas e id, como no SQL.
     def sorted_by_extra(relation, column, dir, page, per_page)
       metrics = relation.to_a
-      value = column == :curve ? ->(m) { CURVE_RANK[curves[m.item_id]] } : ->(m) { created_dates[m.item_id]&.to_i }
+      value = case column
+      when :curve then ->(m) { CURVE_RANK[curves[m.item_id]] }
+      when :sales_total then ->(m) { sold_totals[m.item_id] }
+      else ->(m) { created_dates[m.item_id]&.to_i }
+      end
       with, without = metrics.partition { |m| !value.call(m).nil? }
       sign = dir == "desc" ? -1 : 1
       ranked = with.sort_by { |m| [ sign * value.call(m), -m.visits_7d.to_i, m.item_id ] } +
@@ -107,8 +113,16 @@ module Painel
 
     def catalog_sync = @catalog_sync ||= Painel::CatalogSync.for(@account)
 
-    def created_dates
-      @created_dates ||= @account.ml_items.pluck(:item_id, :date_created).to_h
+    def created_dates = item_columns[:created]
+
+    def sold_totals = item_columns[:sold]
+
+    # Uma leitura de ml_items para a lista inteira: data de criação e total vendido no ML.
+    def item_columns
+      @item_columns ||= begin
+        rows = @account.ml_items.pluck(:item_id, :date_created, :sold_quantity)
+        { created: rows.to_h { |id, created, _| [ id, created ] }, sold: rows.to_h { |id, _, sold| [ id, sold ] } }
+      end
     end
 
     def sorted_by_economics(relation, column, dir, page, per_page)
@@ -296,6 +310,7 @@ module Painel
         units_7d: metric.units_7d, prev_units_7d: metric.prev_units_7d, units_today: metric.units_today,
         conversion_7d: metric.conversion_7d&.to_f, prev_conversion_7d: metric.prev_conversion_7d&.to_f,
         units_delta: metric.units_delta, units_delta_direction: units_delta_direction(metric.units_delta),
+        **Painel::SalesColumn.payload(sold_totals[metric.item_id], metric.units_30d),
         revenue_7d: metric.revenue_7d.to_f, net_after_fee_7d: metric.net_after_fee_7d.to_f,
         economics: economics,
         coverage_days: metric.coverage_days&.to_f, coverage_state: coverage_state(metric.coverage_days),

@@ -6,6 +6,10 @@ Classifica os anúncios por faturamento (A, B, C) e mostra lucro, margem e suges
 - Resumo por curva, abas A/B/C, tabela com lucro e margem por unidade e no mês, e detalhe com **plano de ação com IA**.
 - A IA (OpenRouter) usa a chave e o modelo configurados pela empresa em Configurações > Empresa.
 
+- Coluna **Vendas** (no lugar de "Vendas 30d", 29/12/2026): total do ML desde a criação em destaque e "30d: N"
+  embaixo, a mesma de Anúncios (`Painel::SalesColumn`; regra em `docs/secoes/anuncios.md`, "Coluna Vendas"). A tabela
+  não ordena por coluna; a ordem continua pela curva (faturamento de 30 dias).
+
 ## Regras (resumo; base em `docs/SPEC.md` seção 8 e `docs/DECISOES.md`)
 - Cortes da curva e margem mínima por empresa (`abc_cut_a`, `abc_cut_b`, `min_margin_pct`).
 - Lucro/sobra por unidade e no mês (`Abc::Economics`): preço − tarifa − frete − imposto − custo (custo manual `ml_costs`).

@@ -156,6 +156,7 @@ module Abc
         sku: metric.sku, full: metric.full, curve: entry[:curve], group: entry[:group],
         rank: entry[:rank], share_pct: entry[:share_pct], cum_pct: entry[:cum_pct],
         visits_30d: metric.visits_30d, units_30d: metric.units_30d,
+        **Painel::SalesColumn.payload(entry[:item]&.sold_quantity, metric.units_30d), # coluna Vendas, a mesma de Anúncios
         units_change_pct: entry[:units_change_pct], units_change_state: entry[:units_change_state],
         is_new: entry[:is_new], conversion_30d: metric.conversion_30d&.to_f, revenue_30d: metric.revenue_30d.to_f,
         profit_month: month[:profit], profit_is_before_cost: month[:profit_is_before_cost],
