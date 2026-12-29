@@ -60,8 +60,9 @@ module Painel
         count = matched.count
         next if count.zero?
 
+        # por conta (29/12/2026): em "Todas as contas", a janela "Em qual conta você quer ver?" mostra o número de cada uma
         { key: rule.key, title: rule.title, description: rule.description, severity: rule.severity,
-          count: count, item_ids: matched.pluck(:item_id) }
+          count: count, by_account: matched.group(:ml_account_id).count, item_ids: matched.pluck(:item_id) }
       end
     end
   end

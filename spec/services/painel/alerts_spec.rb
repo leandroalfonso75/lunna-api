@@ -14,6 +14,18 @@ RSpec.describe Painel::Alerts do
     expect(result.first[:item_ids]).to eq(metrics.pluck(:item_id))
   end
 
+  it "conta por conta (by_account) para a janela de escolha da conta em \"Todas as contas\"" do
+    other = create(:ml_account, company: account.company)
+    create(:item_metric, ml_account: account, status: "under_review")
+    create(:item_metric, ml_account: other, status: "under_review")
+    create(:item_metric, ml_account: other, status: "under_review")
+
+    alert = described_class.call(ItemMetric.where(ml_account_id: [ account.id, other.id ])).find { |a| a[:key] == "under_review" }
+
+    expect(alert[:count]).to eq(3)
+    expect(alert[:by_account]).to eq(account.id => 1, other.id => 2)
+  end
+
   describe "sales_drop: pu7 - u7 >= 3" do
     it "3 entra" do
       item = create(:item_metric, ml_account: account, status: "active", units_7d: 5, prev_units_7d: 8)
