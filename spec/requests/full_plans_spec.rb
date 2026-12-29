@@ -69,7 +69,8 @@ RSpec.describe "POST /api/full_plan", type: :request do
                    logistic_type: "fulfillment", available_quantity: 11, status: "active", price: 329.8, user_product_id: "UP1", inventory_refs: refs, sold_quantity: 6)
     MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB71", title: "Escova catálogo", sku: "ESC", family_id: "FX", family_name: "Escova",
                    logistic_type: "fulfillment", available_quantity: 11, status: "active", price: 329.8, user_product_id: "UP1", inventory_refs: refs, sold_quantity: 32,
-                   catalog_listing: true, catalog_status: "competing", catalog_price_to_win: 248, catalog_winner_price: 251.9)
+                   catalog_listing: true, catalog_status: "competing", catalog_price_to_win: 248, catalog_winner_price: 251.9,
+                   catalog_product_id: "MLB36730116")
     MlItem.create!(ml_account: account, seller_id: account.seller_id, item_id: "MLB72", title: "Saiu do Full", sku: "OLD", status: "active", price: 1,
                    logistic_type: "xd_drop_off", inventory_refs: [ { "sku" => "OLD", "inventory_id" => "INVO" } ])
     sale(70, "MLB70", "ESC", 6, 10)
@@ -84,7 +85,8 @@ RSpec.describe "POST /api/full_plan", type: :request do
     expect(json["rows"].count { |r| r["sku"] == "ESC" }).to eq(1)
     expect(esc).to include("item_id" => "MLB70", "sales_30d" => 33, "full_stock" => 11, "full_status" => "full", "inventory_id" => "INVX")
     expect(esc["listings"].map { |l| [ l["item_id"], l["catalog"] ] }).to eq([ [ "MLB70", false ], [ "MLB71", true ] ])
-    expect(esc["catalog"]).to include("status" => "perdendo", "price_to_win" => 248.0, "winner_price" => 251.9)
+    expect(esc["catalog"]).to include("status" => "perdendo", "price_to_win" => 248.0, "winner_price" => 251.9,
+                                      "product_id" => "MLB36730116", "url" => "https://www.mercadolivre.com.br/p/MLB36730116")
     # ritmo: tradicional 6/30 = 0,2 + catálogo perdendo min(27/30, 3/7) = 0,4286 → 0,63 × 30 = 19 − 11 no Full = 8
     expect(esc["per_day"]).to eq(0.63)
     expect(esc["send"]).to eq(8)

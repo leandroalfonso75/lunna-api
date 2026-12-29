@@ -122,3 +122,6 @@ Seção criada em 14/11/2026 a pedido do usuário, logo abaixo de Produtos no me
 - **Catálogo:** "Ganhando catálogo" ou "Perdendo catálogo · preço para ganhar R$ X" (dado de `Ml::Sync::CatalogStatus`,
   a cada 30 min). Catálogo perdendo: o ritmo de vendas desse anúncio é o menor entre o do período e o dos últimos 7 dias
   (sem venda em 7 dias, zero); o tradicional do mesmo produto segue normal. O Lunna não guarda desde quando perde.
+- **Ver catálogo (29/12/2026):** abaixo do selo de catálogo, botão que abre em nova aba a página do produto de catálogo
+  no Mercado Livre (`https://www.mercadolivre.com.br/p/<catalog_product_id>`), onde aparece o anúncio vencedor. A API
+  manda `catalog.product_id` e `catalog.url` (o `permalink` de `/products` vem vazio, por isso o Lunna monta o link).
