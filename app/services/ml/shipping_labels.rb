@@ -6,13 +6,18 @@
 # (GET /shipments/{id}): só ready_to_print (ou printed, que é reimpressão) gera; qualquer outra recusa o pedido todo,
 # com o motivo de cada venda. Full não tem etiqueta do vendedor. Uma conta por vez (cada conta tem o seu acesso ao ML).
 # O formato escolhido fica guardado na conta (settings["label_format"]). LUNNA_ML_LABEL_WRITES=off desliga.
+#
+# Contas com DC-e (29/12/2026): o ML manda a DACE junto com cada etiqueta. A janela oferece "Gerar somente etiqueta de
+# envio" (padrão) ou "Gerar etiqueta e DC-e"; a escolha fica na conta (settings["label_content"]). "Somente etiqueta" passa
+# o arquivo por Ml::LabelSplitter, que devolve o completo quando não consegue separar com segurança.
 module Ml
   class ShippingLabels
     MAX = 50
     FORMATS = { "pdf" => "pdf", "zpl" => "zpl2" }.freeze
     PRINTABLE = %w[ready_to_print printed].freeze
 
-    Result = Struct.new(:ok, :carts, :blocked, :format, keyword_init: true)
+    Result = Struct.new(:ok, :carts, :blocked, :format, :dce_option, :content, :labels, keyword_init: true)
+    CONTENTS = %w[label label_dce].freeze
 
     # Situação da etiqueta pela leitura guardada do envio: "ready" (gerar), "reprint" (já gerada) ou nil.
     def self.state(shipment)
@@ -64,18 +69,34 @@ module Ml
       end
       blocked << { order_id: carts[MAX][:order_ids].first, reason: "até #{MAX} envios por vez" } if carts.size > MAX
 
-      Result.new(ok: blocked.empty? && carts.any?, carts: carts, blocked: blocked, format: account_of(orders)&.label_format)
+      account = account_of(orders)
+      Result.new(ok: blocked.empty? && carts.any?, carts: carts, blocked: blocked, format: account&.label_format,
+                 dce_option: account&.content_declaration? || false, content: account&.label_content)
     end
 
     # Gera o arquivo de todas as etiquetas. => [corpo, content-type, nome do arquivo, Result]
-    def generate(order_ids, format:)
+    # content: "label" (sem a DACE) ou "label_dce"; só vale nas contas com DC-e. Result#labels: :label_only (DACE tirada),
+    # :no_dce (o arquivo não tinha DACE), :full_fallback (não deu para separar: arquivo completo) ou :full (pedido assim).
+    def generate(order_ids, format:, content: nil)
       format = FORMATS.key?(format.to_s) ? format.to_s : "pdf"
       result = preview(order_ids)
       return [ nil, nil, nil, result ] unless result.ok
 
       account = @accounts[MlOrder.find_by(order_id: result.carts.first[:order_ids].first).ml_account_id]
-      body, type = client_for(account).shipment_labels(result.carts.map { |c| c[:shipping_id] }, response_type: FORMATS[format])
-      account.update_columns(settings: (account.settings || {}).merge("label_format" => format))
+      shipping_ids = result.carts.map { |c| c[:shipping_id] }
+      body, type = client_for(account).shipment_labels(shipping_ids, response_type: FORMATS[format])
+      saved = { "label_format" => format }
+      result.labels = :full
+      if account.content_declaration?
+        content = CONTENTS.include?(content.to_s) ? content.to_s : account.label_content
+        saved["label_content"] = content
+        if content == "label"
+          split = Ml::LabelSplitter.call(body, format: format, shipping_ids: shipping_ids)
+          body = split.body
+          result.labels = split.status
+        end
+      end
+      account.update_columns(settings: (account.settings || {}).merge(saved))
       Ml::Sync::Shipments.refresh_soon!(result.carts.flat_map { |c| c[:order_ids] }) # vão para Preparando envio
       Ml::ShipmentRefreshJob.perform_later(account.id, result.carts.map { |c| c[:shipping_id] }, wait_while: %w[ready_to_print])
       name = "etiquetas-#{account.nickname.to_s.parameterize}-#{Time.current.in_time_zone('America/Sao_Paulo').strftime('%Y%m%d-%H%M')}"

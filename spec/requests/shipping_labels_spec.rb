@@ -57,6 +57,78 @@ RSpec.describe "Vendas: gerar etiquetas", type: :request do
     expect(MlOrder.where(order_id: [ 1, 3 ]).pluck(:shipment_synced_at)).to all(be_nil)
   end
 
+  describe "conta com DC-e (29/12/2026): somente etiqueta ou etiqueta e DC-e" do
+    let(:label_zpl) { "^XA\n^MCY\n^FX  Shipment_Number_Bar_Code  ^FS\n^FO100,200^BCN,160,N,N,N^FD>:90000000900^FS\n^XZ" }
+    let(:dace_zpl) { "^XA\n^CI28\n^FH^FDDACE RESUMIDA - DECLARA_C3_87AO^FS\n^FDChave de Acesso DC-e^FS\n^XZ" }
+
+    def zip(files) = Zip::OutputStream.write_buffer { |z| files.each { |n, t| z.put_next_entry(n); z.write(t) } }.string
+
+    def unzip(data)
+      out = {}
+      Zip::File.open_buffer(StringIO.new(data)) { |z| z.each { |e| out[e.name] = e.get_input_stream.read } }
+      out
+    end
+
+    before do
+      require "zip"
+      account.update!(doc_type: "CPF")
+      sale(1, shipping_id: 90000000900, substatus: "ready_to_print")
+      live(90000000900, "ready_to_print")
+    end
+
+    it "a janela oferece a escolha, com Somente etiqueta na primeira vez" do
+      post "/api/sales/shipping_labels/preview", params: { account_id: account.id, order_ids: [ 1 ] }, headers: auth_headers(editor)
+      expect(json).to include("dce_option" => true, "content" => "label")
+    end
+
+    it "somente etiqueta: a DACE sai do arquivo, a escolha fica na conta e o cabeçalho diz o que saiu" do
+      stub_request(:get, labels_url).to_return(status: 200, headers: { "Content-Type" => "application/zip" },
+        body: zip("Etiqueta de envio.txt" => "#{label_zpl}\n#{dace_zpl}\n", "Controle.pdf" => "%PDF lista"))
+
+      post "/api/sales/shipping_labels", params: { account_id: account.id, order_ids: [ 1 ], label_format: "zpl", label_content: "label" }, headers: auth_headers(editor)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.headers["X-Lunna-Labels"]).to eq("label_only")
+      expect(unzip(response.body)).to eq("Etiqueta de envio.txt" => "#{label_zpl}\n")
+      expect(account.reload.label_content).to eq("label")
+    end
+
+    it "etiqueta e DC-e: o arquivo sai como veio do ML e a escolha fica guardada" do
+      original = zip("Etiqueta de envio.txt" => "#{label_zpl}\n#{dace_zpl}\n")
+      stub_request(:get, labels_url).to_return(status: 200, body: original, headers: { "Content-Type" => "application/zip" })
+
+      post "/api/sales/shipping_labels", params: { account_id: account.id, order_ids: [ 1 ], label_format: "zpl", label_content: "label_dce" }, headers: auth_headers(editor)
+
+      expect(response.body.b).to eq(original.b)
+      expect(response.headers["X-Lunna-Labels"]).to eq("full")
+      expect(account.reload.label_content).to eq("label_dce")
+      post "/api/sales/shipping_labels/preview", params: { account_id: account.id, order_ids: [ 1 ] }, headers: auth_headers(editor)
+      expect(json["content"]).to eq("label_dce")
+    end
+
+    it "não deu para separar: entrega o arquivo completo e avisa" do
+      original = zip("Etiqueta de envio.txt" => "#{dace_zpl}\n") # sem a etiqueta do envio
+      stub_request(:get, labels_url).to_return(status: 200, body: original, headers: { "Content-Type" => "application/zip" })
+
+      post "/api/sales/shipping_labels", params: { account_id: account.id, order_ids: [ 1 ], label_format: "zpl", label_content: "label" }, headers: auth_headers(editor)
+
+      expect(response.body.b).to eq(original.b)
+      expect(response.headers["X-Lunna-Labels"]).to eq("full_fallback")
+    end
+
+    it "conta sem DC-e: sem a escolha e o arquivo sai como veio" do
+      account.update!(doc_type: "CNPJ")
+      stub_request(:get, labels_url).to_return(status: 200, body: "%PDF-etiqueta", headers: { "Content-Type" => "application/pdf" })
+
+      post "/api/sales/shipping_labels/preview", params: { account_id: account.id, order_ids: [ 1 ] }, headers: auth_headers(editor)
+      expect(json["dce_option"]).to be(false)
+      post "/api/sales/shipping_labels", params: { account_id: account.id, order_ids: [ 1 ], label_content: "label" }, headers: auth_headers(editor)
+      expect(response.body).to eq("%PDF-etiqueta")
+      expect(response.headers["X-Lunna-Labels"]).to eq("full")
+      expect(account.reload.settings).not_to have_key("label_content")
+    end
+  end
+
   it "alguma venda sem etiqueta a gerar recusa tudo, com o motivo de cada uma, sem pedir etiqueta ao ML" do
     sale(1, shipping_id: 900, substatus: "ready_to_print")
     sale(2, shipping_id: 902, substatus: "invoice_pending")

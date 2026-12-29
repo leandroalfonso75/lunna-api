@@ -101,7 +101,7 @@ Implementado em `Painel::SalesQuery#economics`.
 - `app/controllers/sales_controller.rb` (`GET /api/sales`, `GET /api/sales/:id`, `POST /api/sales/sync`)
 - `app/services/painel/sales_query.rb` (filtros, ordenação, totais, lucro, custo de Ads), `sale_issues.rb` (motivo do
   cancelamento/reclamação/devolução em texto)
-- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`, `dce_emission_job.rb`; etiquetas em `app/services/ml/shipping_labels.rb` e `app/controllers/shipping_labels_controller.rb`; DC-e em `app/services/ml/dce.rb`, `app/models/ml_dce_emission.rb`, `app/controllers/content_declarations_controller.rb`; cliente em `app/services/ml/client.rb`
+- `app/services/ml/sync/orders.rb`, `shipments.rb`, `claims.rb`, `sale_fee_rebates.rb`; `app/jobs/ml/sales_backfill_job.rb`, `sale_fee_rebates_backfill_job.rb`, `dce_emission_job.rb`; etiquetas em `app/services/ml/shipping_labels.rb`, `label_splitter.rb` (tirar a DACE) e `app/controllers/shipping_labels_controller.rb`; DC-e em `app/services/ml/dce.rb`, `app/models/ml_dce_emission.rb`, `app/controllers/content_declarations_controller.rb`; cliente em `app/services/ml/client.rb`
 - Migrations `20261017200001_add_sale_details_to_ml_orders.rb`, `20261027010001_add_claims_to_ml_orders.rb`
 
 ## Pendências
@@ -238,7 +238,28 @@ Pedido do dono: abas iguais às de Pedidos de Venda do Olist e, na conta CPF, em
   - O formato escolhido (PDF ou ZPL) fica na conta (`ml_accounts.settings["label_format"]`). Depois de gerar, os envios
     entram na frente da fila de releitura. `LUNNA_ML_LABEL_WRITES=off` desliga no ambiente.
   - Rotas: `POST /api/sales/shipping_labels/preview` (order_ids[]) e `POST /api/sales/shipping_labels` (order_ids[],
-    label_format), que devolve o arquivo.
+    label_format, label_content), que devolve o arquivo; o cabeçalho `X-Lunna-Labels` diz o que saiu (`label_only`,
+    `no_dce`, `full_fallback` ou `full`).
+  - **Somente etiqueta ou etiqueta e DC-e** (29/12/2026, pedido do dono): nas contas com DC-e (`content_declaration?`) o
+    ML manda a DACE (declaração auxiliar da DC-e) junto com cada etiqueta, e quase nunca se usa. A janela pergunta
+    "Gerar somente etiqueta de envio" (marcada na primeira vez) ou "Gerar etiqueta e DC-e"; a escolha fica na conta
+    (`settings["label_content"]`: `label` | `label_dce`). Contas CNPJ contribuinte não têm a escolha (lá o arquivo só traz
+    a etiqueta) e o arquivo sai como vem do ML. Não há parâmetro do ML para vir só a etiqueta: quem separa é o Lunna
+    (`Ml::LabelSplitter`), sem mexer nas etiquetas:
+    - ZPL (.zip com `Etiqueta de envio.txt` e `Controle.pdf`): blocos `^XA...^XZ` alternando etiqueta (Code 128 do nº do
+      envio, `^FD>:<envio>`) e DACE ("DACE RESUMIDA", "Chave de Acesso DC-e", `chDCe=`). Saem os blocos da DACE e o
+      `Controle.pdf` (lista de separação); os blocos de etiqueta ficam byte a byte iguais.
+    - PDF: A4 paisagem com painéis de ~256 x 422 pt lado a lado (etiqueta, DACE, etiqueta...) e, no fim, a lista de
+      separação em A4 retrato. Cada painel é achado pela borda e reconhecido pelo texto; cada etiqueta vira um Form XObject
+      (vetor, recortado pela borda, escala 100%) e as etiquetas são remontadas em A4 paisagem, uma por coluna (até 3 por
+      página), no mesmo lugar vertical. A DACE e a lista de separação saem. O Lunna relê o PDF montado e confere a borda
+      de cada etiqueta.
+    - Segurança: cada envio pedido precisa ter exatamente uma etiqueta (pelo nº do envio) e nada pode ficar sem
+      reconhecer (bloco, página ou texto fora de painel, etiqueta e DACE no mesmo painel, PDF girado). Senão o arquivo
+      vem completo, como veio do ML, e a janela avisa.
+    - Conferido em 29/12/2026 com arquivos reais da MANUORTIZ: ZPL de 9 envios (DACE identificada em todos) e PDF/ZPL de
+      1 envio (etiqueta idêntica pixel a pixel, códigos de barras e QR lidos iguais). PDF com vários envios só com
+      arquivos fictícios: confira na primeira impressão com várias vendas.
   - Pendência: a documentação pede assinar o tópico `shipments` nas notificações do ML; o Lunna não usa notificações e
     relê os envios ativos a cada 5 min.
 
