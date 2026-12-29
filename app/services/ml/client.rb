@@ -256,19 +256,7 @@ module Ml
     # Anexo de mensagem de pós-venda (multipart, campo "file") => { "id" => "..." }. Só guarda o arquivo no ML: nada vai
     # ao comprador até a mensagem ser enviada com o id. Escrita: uma tentativa só.
     def upload_message_attachment(bytes, filename:, mime:)
-      boundary = "LunnaBoundary#{SecureRandom.hex(12)}"
-      body = +""
-      body << "--#{boundary}\r\n"
-      body << "Content-Disposition: form-data; name=\"file\"; filename=\"#{filename.to_s.tr('"', '')}\"\r\n"
-      body << "Content-Type: #{mime}\r\n\r\n"
-      body.force_encoding(Encoding::BINARY)
-      body << bytes.b << "\r\n--#{boundary}--\r\n".b
-      response = connection.post("/messages/attachments?tag=post_sale&site_id=MLB", body, "Content-Type" => "multipart/form-data; boundary=#{boundary}")
-      return JSON.parse(response.body) if success?(response)
-
-      raise_for(response, "/messages/attachments", size: 2000)
-    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
-      raise Error.new(status: nil, path: "/messages/attachments", body: e.message)
+      upload_file("/messages/attachments?tag=post_sale&site_id=MLB", bytes, filename: filename, mime: mime)
     end
 
     # Sai de uma promoção do anúncio.
@@ -307,8 +295,29 @@ module Ml
     end
 
     # Responde na reclamação (escrita no ML, não se desfaz): receiver_role "complainant" (comprador) ou "mediator".
-    def claim_send_message(claim_id, receiver_role:, message:)
-      write(:post, "/post-purchase/v1/claims/#{claim_id}/actions/send-message", {}, { receiver_role: receiver_role, message: message })
+    # attachments: nomes devolvidos por upload_claim_attachment ("filename"), 29/12/2026.
+    def claim_send_message(claim_id, receiver_role:, message:, attachments: [])
+      body = { receiver_role: receiver_role, message: message }
+      body[:attachments] = attachments if attachments.present?
+      write(:post, "/post-purchase/v1/claims/#{claim_id}/actions/send-message", {}, body)
+    end
+
+    # Anexo de resposta da reclamação (multipart, campo "file") => { "user_id", "filename", "render_url" }. Só guarda o
+    # arquivo no ML: nada vai ao comprador até a mensagem ser enviada com o filename. Escrita: uma tentativa só.
+    def upload_claim_attachment(claim_id, bytes, filename:, mime:)
+      upload_file("/post-purchase/v1/claims/#{claim_id}/attachments", bytes, filename: filename, mime: mime)
+    end
+
+    # Arquivo anexado numa mensagem da reclamação (foto ou PDF do comprador, do mediador ou do vendedor). Só leitura.
+    # => { body: bytes, content_type: }
+    def claim_attachment_download(claim_id, filename)
+      path = "/post-purchase/v1/claims/#{claim_id}/attachments/#{ERB::Util.url_encode(filename)}/download"
+      response = connection.get(path)
+      return { body: response.body, content_type: response.headers["content-type"].to_s } if success?(response)
+
+      raise_for(response, path)
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: path, body: e.message)
     end
 
     # Resolve a reclamação (escrita no ML, não se desfaz): allow_return, refund, partial_refund (percentage), open_dispute.
@@ -612,6 +621,23 @@ module Ml
       raise_for(response, path, size: 4000)
     rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
       raise Error.new(status: nil, path: path, body: e.message)
+    end
+
+    # Sobe um arquivo (multipart, campo "file"). Escrita: uma tentativa só.
+    def upload_file(path, bytes, filename:, mime:)
+      boundary = "LunnaBoundary#{SecureRandom.hex(12)}"
+      body = +""
+      body << "--#{boundary}\r\n"
+      body << "Content-Disposition: form-data; name=\"file\"; filename=\"#{filename.to_s.tr('"', '')}\"\r\n"
+      body << "Content-Type: #{mime}\r\n\r\n"
+      body.force_encoding(Encoding::BINARY)
+      body << bytes.b << "\r\n--#{boundary}--\r\n".b
+      response = connection.post(path, body, "Content-Type" => "multipart/form-data; boundary=#{boundary}")
+      return JSON.parse(response.body) if success?(response)
+
+      raise_for(response, path.split("?").first, size: 2000)
+    rescue Faraday::ConnectionFailed, Faraday::TimeoutError => e
+      raise Error.new(status: nil, path: path.split("?").first, body: e.message)
     end
 
     def raise_for(response, path, size: BODY_EXCERPT_SIZE)

@@ -3,35 +3,42 @@
 #   - só administradores, com confirmação explícita (confirm: true) a cada envio;
 #   - só para quem o ML libera agora (ação send_message_to_complainant / send_message_to_mediator do vendedor);
 #   - fica registrada em ml_claim_replies (quem, quando, para quem, texto, resultado) antes e depois da chamada;
-#   - depois de enviada, a reclamação é relida (mensagens e situação).
+#   - depois de enviada, a reclamação é relida (mensagens e situação);
+#   - anexos (29/12/2026): sobem antes ao ML (POST /api/claims/:id/attachments) e vão pelo "filename" na mensagem,
+#     até Ml::AttachmentData::MAX_FILES; os nomes ficam no registro, junto do texto.
 module Painel
   class ClaimReply
     Result = Struct.new(:ok, :message, :reply, keyword_init: true)
     MAX_LENGTH = 3500
     RECEIVER_ACTIONS = { "complainant" => "send_message_to_complainant", "mediator" => "send_message_to_mediator" }.freeze
 
-    def self.call(account, claim_id, receiver:, text:, user:)
-      new(account, claim_id, receiver, text, user).call
+    def self.call(account, claim_id, receiver:, text:, user:, attachments: [])
+      new(account, claim_id, receiver, text, user, attachments).call
     end
 
-    def initialize(account, claim_id, receiver, text, user)
+    # attachments: [{ "id" => filename no ML, "name" => nome mostrado }]
+    def initialize(account, claim_id, receiver, text, user, attachments = [])
       @account = account
       @claim = account.ml_claims.find_by!(claim_id: claim_id)
       @receiver = receiver.to_s
       @text = text.to_s.strip
       @user = user
+      @files = Array(attachments).map { |a| a.to_h.stringify_keys }.select { |a| a["id"].present? }
     end
 
     def call
       return Result.new(ok: false, message: "Escreva a mensagem.") if @text.blank?
       return Result.new(ok: false, message: "A mensagem passou de #{MAX_LENGTH} caracteres.") if @text.size > MAX_LENGTH
+      if @files.size > Ml::AttachmentData::MAX_FILES
+        return Result.new(ok: false, message: "No máximo #{Ml::AttachmentData::MAX_FILES} anexos por resposta.")
+      end
       unless ClaimsQuery.reply_targets(@claim).include?(@receiver)
         return Result.new(ok: false, message: "O Mercado Livre não libera mensagem para #{@receiver == 'mediator' ? 'o mediador' : 'o comprador'} nesta reclamação agora.")
       end
 
-      reply = @account.ml_claim_replies.create!(claim_id: @claim.claim_id, user: @user, receiver_role: @receiver, message: @text, status: "pending")
+      reply = @account.ml_claim_replies.create!(claim_id: @claim.claim_id, user: @user, receiver_role: @receiver, message: logged_text, status: "pending")
       client = Ml::Client.new(access_token: fresh_token)
-      response = client.claim_send_message(@claim.claim_id, receiver_role: @receiver, message: @text)
+      response = client.claim_send_message(@claim.claim_id, receiver_role: @receiver, message: @text, attachments: @files.map { |a| a["id"].to_s })
       reply.update!(status: "sent", response: response.is_a?(Hash) ? response : {})
       refresh(client)
       # Respondeu pelo Lunna: sai de "A atender" na hora, como no "Já respondi" (24/11/2026). O ML leva de segundos a minutos
@@ -48,6 +55,11 @@ module Painel
     end
 
     private
+
+    def logged_text
+      names = @files.map { |a| a["name"].presence || a["id"] }
+      names.any? ? "#{@text}\n[anexos: #{names.join(', ')}]" : @text
+    end
 
     def fresh_token
       Ml::OAuth.refresh!(@account)

@@ -1,9 +1,14 @@
 # Seção Reclamações (somente leitura do que foi importado do Mercado Livre; ver Painel::ClaimsQuery).
 # GET /api/claims?account_id=&q=&page=&per_page= → lista, mais novas primeiro, com a venda ligada e o andamento da importação
 # GET /api/claims/:id?account_id=               → uma reclamação com tudo o que o ML informou
-# POST /api/claims/:id/reply?account_id=         → responde no ML (admin; receiver_role, message, confirm: true)
+# POST /api/claims/:id/reply?account_id=         → responde no ML (admin; receiver_role, message, attachments, confirm: true)
+# POST /api/claims/:id/attachments?account_id=   → guarda no ML um anexo da resposta (data, name) => { id, name, size }
+# GET  /api/claims/:id/attachments/:filename      → foto/PDF anexado numa mensagem (o Lunna busca no ML; o token não sai)
 class ClaimsController < ApplicationController
   include CurrentAccount
+
+  # Anexos mostrados na tela (os demais tipos vão como download)
+  INLINE_TYPES = %w[image/jpeg image/png image/gif image/webp application/pdf].freeze
 
   # Alterar: permissão "ver e alterar" da seção (SectionAuthorization, desde 08/12/2026).
 
@@ -142,7 +147,9 @@ class ClaimsController < ApplicationController
       return render_errors([ "Confirmação obrigatória: envie confirm=true para responder no Mercado Livre." ], status: :unprocessable_content)
     end
 
-    result = Painel::ClaimReply.call(Current.account, params[:id].to_i, receiver: params[:receiver_role], text: params[:message], user: Current.user)
+    files = Array(params[:attachments]).map { |a| a.respond_to?(:permit) ? a.permit(:id, :name).to_h : a.to_h }
+    result = Painel::ClaimReply.call(Current.account, params[:id].to_i, receiver: params[:receiver_role], text: params[:message],
+                                     user: Current.user, attachments: files)
     if result.ok
       render json: { ok: true, message: result.message, claim: Painel::ClaimsQuery.detail(Current.account, params[:id].to_i) }, status: :created
     else
@@ -150,6 +157,54 @@ class ClaimsController < ApplicationController
     end
   rescue ActiveRecord::RecordNotFound
     render_errors([ "Reclamação não encontrada." ], status: :not_found)
+  end
+
+  # Anexo da resposta (29/12/2026): guarda o arquivo no ML e devolve o nome dele lá ("id"), que vai junto da resposta.
+  # Nada chega ao comprador antes de a resposta ser enviada (com confirmação). Mesmos tipos e limites das Mensagens.
+  def upload_attachment
+    claim = Current.account.ml_claims.find_by!(claim_id: params[:id].to_i)
+    if Painel::ClaimsQuery.reply_targets(claim).empty?
+      return render_errors([ "O Mercado Livre não libera resposta nesta reclamação agora." ], status: :unprocessable_content)
+    end
+
+    file = Ml::AttachmentData.parse(params[:data], params[:name], spaces: false)
+    return render_errors([ file.error ], status: :unprocessable_content) if file.error
+
+    Ml::OAuth.refresh!(Current.account)
+    res = Ml::Client.new(access_token: Current.account.reload.access_token)
+                    .upload_claim_attachment(claim.claim_id, file.bytes, filename: file.name, mime: file.mime)
+    id = res["filename"].presence || res["file_name"].presence
+    return render_errors([ "O Mercado Livre não devolveu o anexo. Tente de novo." ], status: :unprocessable_content) if id.blank?
+
+    render json: { id: id.to_s, name: file.name, size: file.bytes.bytesize }, status: :created
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Reclamação não encontrada." ], status: :not_found)
+  rescue Ml::OAuth::Error
+    render_errors([ "A conta do Mercado Livre precisa ser autorizada de novo." ], status: :unprocessable_content)
+  rescue Ml::Client::Error => e
+    render_errors([ "O Mercado Livre recusou o anexo: #{Ml::AttachmentData.ml_reason(e)}." ], status: :unprocessable_content)
+  end
+
+  # Foto ou PDF anexado numa mensagem da reclamação (29/12/2026). Só arquivos que aparecem nas mensagens importadas
+  # desta reclamação; o Lunna busca no ML a cada pedido (não guarda) e a tela guarda em cache por um dia.
+  def attachment
+    claim = Current.account.ml_claims.find_by!(claim_id: params[:id].to_i)
+    file = Array(claim.messages).flat_map { |m| Array(m.is_a?(Hash) ? m["attachments"] : nil) }
+                                .find { |a| a.is_a?(Hash) && a["filename"].to_s == params[:filename].to_s }
+    return render_errors([ "Anexo não encontrado nesta reclamação." ], status: :not_found) unless file
+
+    Ml::OAuth.refresh!(Current.account)
+    data = Ml::Client.new(access_token: Current.account.reload.access_token).claim_attachment_download(claim.claim_id, file["filename"])
+    type = [ data[:content_type].split(";").first.to_s.strip, file["type"].to_s ].find { |t| INLINE_TYPES.include?(t) }
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    send_data data[:body], type: type || "application/octet-stream", disposition: type ? "inline" : "attachment",
+                           filename: file["original_filename"].presence || file["filename"]
+  rescue ActiveRecord::RecordNotFound
+    render_errors([ "Reclamação não encontrada." ], status: :not_found)
+  rescue Ml::OAuth::Error
+    render_errors([ "A conta do Mercado Livre precisa ser autorizada de novo." ], status: :unprocessable_content)
+  rescue Ml::Client::Error
+    render_errors([ "O Mercado Livre não entregou o anexo agora." ], status: :bad_gateway)
   end
 
   # POST /api/claims/:id/refresh → relê a reclamação no ML agora (ex.: respondida direto no painel do ML) e de novo em 10 s.
