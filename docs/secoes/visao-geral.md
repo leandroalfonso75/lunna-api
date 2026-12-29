@@ -29,3 +29,16 @@ Primeira tela do painel: resumo da conta do Mercado Livre selecionada.
 
 ## Pendências
 Nenhuma conhecida.
+
+## "Precisa da sua atenção": destino filtrado e escolha da conta (29/12/2026, pedido do dono)
+- O quadro fica sempre aberto, com todos os cards (sem "Ver mais").
+- Cada card abre a página já filtrada, com o mesmo número:
+  - alertas dos anúncios (`Painel::Alerts`: em revisão, vendas caíram, estoque para menos de 14 dias, visitas sem venda,
+    qualidade abaixo de 70, pausados que vendiam) → Anúncios com `?alert=<chave>` (chip removível, mesma regra da API;
+    o estoque abaixo de 14 dias é a cobertura de cada anúncio, por isso vai para Anúncios e não para Estoque);
+  - promoções abaixo da margem mínima, ofertas melhores e para revisar → Promoções, guia Anúncios, `?filtro=abaixo_minima |
+    trocar | para_revisar` (chip removível; contador = resumo);
+  - reclamações, perguntas e mensagens → as próprias páginas.
+- Em "Todas as contas" com mais de uma conta, o card pergunta "Em qual conta você quer ver?" e mostra o número de cada
+  conta (`by_account` nos alertas; promoções e atendimento lidos conta a conta). Só uma conta com o alerta, ou uma conta
+  escolhida no filtro da Visão geral: vai direto. As páginas de destino são por conta.
