@@ -29,6 +29,9 @@ gem "rails-i18n"
 
 # Texto de PDF (importar o envio ao Full do Mercado Livre, "preparation-instructions.pdf")
 gem "pdf-reader"
+# Etiquetas de envio sem a DACE da DC-e (Vendas › Gerar etiquetas): tirar páginas do PDF e refazer o .zip do ZPL
+gem "combine_pdf", require: false
+gem "rubyzip", require: false
 
 # Use Rack CORS for handling Cross-Origin Resource Sharing (CORS), making cross-origin Ajax possible
 gem "rack-cors"

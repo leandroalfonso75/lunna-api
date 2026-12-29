@@ -10,6 +10,7 @@ Rails.application.config.middleware.insert_before 0, Rack::Cors do
 
     resource "*",
       headers: :any,
+      expose: %w[X-Lunna-Labels], # Vendas › Gerar etiquetas: o que saiu no arquivo (com ou sem a DACE)
       methods: [ :get, :post, :patch, :put, :delete, :options ]
   end
 end
